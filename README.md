@@ -71,6 +71,8 @@ npm run cloud:test
 
 ## Зворотний зв’язок
 
+Контактна пошта проєкту — [Vitya1243.dev@gmail.com](mailto:Vitya1243.dev@gmail.com).
+
 Про помилки й ідеї можна написати в [GitHub Issues](https://github.com/Vitya1243/SchoolTodayPlus/issues). Для повідомлень про вразливості див. [SECURITY.md](SECURITY.md). Публічна гілка `main` оновлюється автоматично. Якщо пропонуєте зміну, почніть з issue, щоб узгодити, як включити її в наступне оновлення.
 
 Код поширюється за [ліцензією MIT](LICENSE). Залежності мають власні ліцензії.
