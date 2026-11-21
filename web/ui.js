@@ -1,0 +1,361 @@
+import { isHiddenSection } from "./other-availability.js";
+export const labels = {
+  daybook: "Щоденник",
+  diary: "Успішність",
+  other: "Інше",
+  profile: "Профіль",
+  laboratory: "Лабораторія",
+  timetable: "Розклад",
+  tasks: "Домашні завдання",
+  lessons: "Уроки",
+  calendar: "Календар",
+  messages: "Повідомлення",
+  notifications: "Сповіщення",
+  news: "Новини",
+  wall: "Стіна класу",
+  polls: "Опитування",
+  courses: "Курси",
+  ebooks: "Е-бібліотека",
+  library: "Бібліотека",
+  "my-library": "Моя бібліотека",
+  evaluation: "Свідоцтво досягнень",
+  timesheet: "Табель",
+  points: "Заохочення",
+  workshops: "Гуртки",
+  meals: "Харчування",
+};
+export const groups = [
+  {
+    title: "Навчання",
+    ids: ["calendar", "courses"],
+  },
+  {
+    title: "Спілкування",
+    ids: ["messages", "notifications", "news", "wall", "polls"],
+  },
+  { title: "Результати", ids: ["timesheet", "evaluation", "points"] },
+  { title: "Матеріали", ids: ["ebooks", "library", "my-library"] },
+  { title: "Шкільне життя", ids: ["workshops", "meals"] },
+];
+export function el(tag, text, className) {
+  const n = document.createElement(tag);
+  if (text !== undefined) n.textContent = String(text);
+  if (className) n.className = className;
+  return n;
+}
+const paths = {
+  pin: ["m16 3 5 5-4 1-3 5-4-4 5-3z", "M3 21l7-7M7 9l8 8"],
+  search: ["M21 21l-5-5", "M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0"],
+  edit: ["m15 4 5 5-11 11-6 1 1-6z", "m13 6 5 5"],
+  folder: ["M3 6h7l2 3h9v11H3z", "M3 6V4h7l2 2h8v3"],
+  down: ["m6 9 6 6 6-6"],
+  lock: ["M6 10h12v11H6z", "M8 10V7a4 4 0 0 1 8 0v3"],
+  info: ["M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0", "M12 11v6M12 7h.01"],
+  daybook: [
+    "M4 4h6a3 3 0 0 1 3 3v14a3 3 0 0 0-3-3H4z",
+    "M13 7a3 3 0 0 1 3-3h4v14h-4a3 3 0 0 0-3 3",
+  ],
+  diary: ["M5 19V12M12 19V5M19 19V9M3 21h18"],
+  other: ["M4 5h16M4 12h16M4 19h16"],
+  profile: ["M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0", "M4 21a8 8 0 0 1 16 0"],
+  laboratory: ["M9 3h6M10 3v6L4 20h16L14 9V3M7 15h10"],
+  back: ["m15 5-7 7 7 7"],
+  next: ["m9 5 7 7-7 7"],
+  refresh: ["M20 7V3l-3 3a8 8 0 1 0 3 10M20 7h-5"],
+  bell: ["M18 8a6 6 0 0 0-12 0c0 6-3 7-3 9h18c0-2-3-3-3-9M10 21h4"],
+  check: ["m5 12 4 4L19 6"],
+  clock: ["M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0", "M12 7v5l3 2"],
+  photo: ["M3 4h18v16H3z", "m3 16 6-6 4 4 3-3 5 5", "M17 8h.01"],
+  file: ["M5 3h9l5 5v13H5z", "M14 3v6h5", "M8 13h8M8 17h6"],
+  paperclip: [
+    "m8 13 6-6a3 3 0 0 1 4 4l-8 8a5 5 0 0 1-7-7l9-9a2 2 0 0 1 3 3l-9 9a1 1 0 0 0 2 2l7-7",
+  ],
+  zoom: [
+    "M15 15 21 21",
+    "M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0",
+    "M10 6v8M6 10h8",
+  ],
+  share: ["M12 16V3m-4 4 4-4 4 4", "M7 11H4v10h16V11h-3"],
+  close: ["m6 6 12 12M18 6 6 18"],
+  send: ["m3 3 19 9-19 9 4-9z", "M7 12h15"],
+  calendar: ["M4 5h16v16H4z", "M8 3v4M16 3v4M4 10h16M8 14h2M14 14h2M8 18h2"],
+  message: ["M4 4h16v12H9l-5 4z", "M8 8h8M8 12h5"],
+  books: ["M3 4h5v17H3zM10 4h5v17h-5zM17 5l4-1 3 16-4 1z"],
+  award: ["M17 8a5 5 0 1 1-10 0 5 5 0 0 1 10 0", "m8 12-1 9 5-3 5 3-1-9"],
+  utensils: ["M5 3v7a3 3 0 0 0 6 0V3M8 3v18", "M19 3c-4 3-4 9 0 9V3v18"],
+  course: ["m2 8 10-5 10 5-10 5z", "M6 10v7l6 3 6-3v-7M22 8v8"],
+  list: ["M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"],
+  chart: ["M4 20V10h4v10M10 20V4h4v16M16 20v-7h4v7"],
+  globe: [
+    "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M3 12h18",
+    "M12 3c-5 5-5 13 0 18 5-5 5-13 0-18",
+  ],
+};
+export function icon(name) {
+  const n = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  for (const [k, v] of Object.entries({
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    "stroke-width": "1.6",
+    "stroke-linecap": "round",
+    "stroke-linejoin": "round",
+    "aria-hidden": "true",
+    class: "icon",
+  }))
+    n.setAttribute(k, v);
+  for (const d of paths[name] || paths.next) {
+    const p = document.createElementNS(n.namespaceURI, "path");
+    p.setAttribute("d", d);
+    n.append(p);
+  }
+  return n;
+}
+export function button(text, action, className = "") {
+  const b = el("button", text, className);
+  b.type = "button";
+  b.dataset.read = "true";
+  if (action) b.addEventListener("click", action);
+  return b;
+}
+export function primaryFor(target) {
+  if (target.id === "laboratory") return "profile";
+  return (
+    target.primary ||
+    { daybook: "daybook", diary: "diary", profile: "profile", other: "other" }[
+      target.id
+    ] ||
+    "other"
+  );
+}
+const navigationStyleKey = "vtoday-navigation-style";
+let fallbackNavigationStyle = "floating";
+export function navigationStyle() {
+  if (globalThis.vTodayAppearance?.navigationStyle)
+    return globalThis.vTodayAppearance.navigationStyle();
+  try {
+    const value = globalThis.localStorage?.getItem(navigationStyleKey);
+    if (["regular", "floating"].includes(value)) return value;
+  } catch {}
+  return fallbackNavigationStyle;
+}
+export function saveNavigationStyle(value) {
+  if (globalThis.vTodayAppearance?.setNavigationStyle)
+    return globalThis.vTodayAppearance.setNavigationStyle(value);
+  if (!["regular", "floating"].includes(value)) return false;
+  fallbackNavigationStyle = value;
+  try {
+    globalThis.localStorage.setItem(navigationStyleKey, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+export function updateBottomNav(nav, sections, current) {
+  const buttons = [...nav.querySelectorAll("button[data-primary]")];
+  const index = buttons.findIndex((b) => b.dataset.primary === current);
+  nav.style.setProperty("--tab-count", buttons.length);
+  nav.style.setProperty("--active-tab", Math.max(0, index));
+  for (const b of buttons) {
+    const id = b.dataset.primary,
+      active = id === current;
+    b.classList.toggle("active", active);
+    if (active) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
+    b.disabled =
+      id !== "other" && !sections?.some((s) => s.id === id && s.available);
+  }
+}
+function bindNavigationTap(nav, activate) {
+  let pointerTouch = false;
+  const target = (e) => {
+    const b = e.target.closest?.("button[data-primary]");
+    return b && nav.contains(b) && !b.disabled ? b : null;
+  };
+  const start = (b) => {
+    activate(b.dataset.primary);
+  };
+  nav.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (e.isPrimary === false || e.button !== 0) return;
+      const b = target(e);
+      if (!b) return;
+      pointerTouch = e.pointerType === "touch";
+      start(b);
+    },
+    { passive: true },
+  );
+  // Safari may deliver Touch Events without Pointer Events. When both arrive,
+  // the preceding pointerdown already activated this contact.
+  nav.addEventListener(
+    "touchstart",
+    (e) => {
+      if (e.touches.length !== 1) return;
+      const b = target(e);
+      if (!b) return;
+      if (!pointerTouch) start(b);
+      pointerTouch = false;
+    },
+    { passive: true },
+  );
+  const release = () => {
+    pointerTouch = false;
+  };
+  nav.addEventListener("pointerup", release, { passive: true });
+  nav.addEventListener("pointercancel", release, { passive: true });
+  nav.addEventListener("click", (e) => {
+    const b = target(e);
+    if (!b) return;
+    // Physical presses already activate on down. Ignore their clicks even
+    // when delivered late/out of order; semantic keyboard/AT clicks remain.
+    if (e.detail > 0 || e.pointerType === "touch") {
+      e.preventDefault();
+      return;
+    }
+    activate(b.dataset.primary); // Keyboard, assistive tech, HTMLElement.click.
+  });
+}
+export function bottomNav(sections, actions, current) {
+  const nav = el("nav", undefined, "bottom-nav");
+  nav.setAttribute("aria-label", "Основні розділи");
+  for (const id of ["daybook", "diary", "other", "profile"]) {
+    const b = button("");
+    b.append(icon(id), el("span", labels[id]));
+    b.dataset.primary = id;
+    b.setAttribute("aria-label", labels[id]);
+    nav.append(b);
+  }
+  bindNavigationTap(nav, (id) => (actions.tab || actions.section)(id));
+  updateBottomNav(nav, sections, current);
+  return nav;
+}
+export function renderOther(sections, actions) {
+  const root = el("div", undefined, "other-view");
+  root.refreshAvailability = () => {
+    const expanded = root.querySelector(".other-hidden")?.open;
+    root.replaceChildren();
+    const hidden = [];
+    for (const group of groups) {
+      const items = group.ids.filter((id) =>
+        sections?.some((s) => s.id === id && s.available),
+      );
+      if (!items.length) continue;
+      const list = el("div", undefined, "menu-list");
+      for (const id of items) {
+        const b = button("", () => actions.section(id), "menu-row");
+        const symbols = {
+          timetable: "clock",
+          tasks: "check",
+          lessons: "list",
+          calendar: "calendar",
+          courses: "course",
+          messages: "message",
+          notifications: "bell",
+          news: "file",
+          wall: "message",
+          polls: "chart",
+          timesheet: "file",
+          evaluation: "award",
+          points: "award",
+          ebooks: "globe",
+          library: "books",
+          "my-library": "daybook",
+          workshops: "course",
+          meals: "utensils",
+        };
+        const symbol = icon(symbols[id]);
+        symbol.classList.add("menu-symbol");
+        b.append(symbol, el("span", labels[id]), icon("next"));
+        if (isHiddenSection(actions.otherAvailability?.()[id])) hidden.push(b);
+        else list.append(b);
+      }
+      if (list.children.length)
+        root.append(el("h2", group.title, "group-title"), list);
+    }
+    if (hidden.length) {
+      const details = el("details", undefined, "other-hidden"),
+        list = el("div", undefined, "menu-list");
+      list.append(...hidden);
+      details.append(
+        el("summary", `Приховані розділи · ${hidden.length}`),
+        el(
+          "p",
+          "У стандартному перегляді поки немає даних. Тут можна відкрити будь-який розділ і змінити період.",
+          "muted settings-note",
+        ),
+        list,
+      );
+      details.open = !!expanded;
+      root.append(details);
+    }
+    if (!root.children.length)
+      root.append(el("p", "Інших доступних розділів немає.", "empty-state"));
+  };
+  root.mountOther = () => {
+    root.refreshAvailability();
+    actions.warmOther?.();
+  };
+  root.refreshAvailability();
+  return root;
+}
+const todayFormat = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Europe/Kiev",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+const weekdayFormat = new Intl.DateTimeFormat("uk-UA", {
+  weekday: "short",
+  timeZone: "UTC",
+});
+const dateFormat = new Intl.DateTimeFormat("uk-UA", {
+  day: "numeric",
+  month: "long",
+  timeZone: "UTC",
+});
+export function todayISO(now = new Date()) {
+  const parts = todayFormat.formatToParts(now);
+  return ["year", "month", "day"]
+    .map((t) => parts.find((p) => p.type === t).value)
+    .join("-");
+}
+export function weekday(iso) {
+  return weekdayFormat.format(new Date(iso + "T12:00:00Z"));
+}
+export function dateLabel(iso) {
+  return dateFormat.format(new Date(iso + "T12:00:00Z"));
+}
+export function defaultValues(form) {
+  return Object.fromEntries(
+    (form.fields || []).map((f) => [
+      f.name,
+      f.options
+        ? (
+            f.options.find((o) => o.selected && !o.disabled) ||
+            f.options.find((o) => !o.disabled)
+          )?.value
+        : f.type === "checkbox"
+          ? f.checked
+            ? f.value
+            : undefined
+          : f.value,
+    ]),
+  );
+}
+export function selectedDay(model, desired) {
+  return (
+    model.days.find((d) => d.date === desired || d.key === desired) ||
+    model.days.find((d) => d.date === todayISO()) ||
+    model.days[0]
+  );
+}
+export function calendarDays(model, showWeekends = false, desired) {
+  return (model.days || []).filter(
+    (d) =>
+      !d.date ||
+      showWeekends ||
+      d.date === desired ||
+      ![0, 6].includes(new Date(d.date + "T12:00:00Z").getUTCDay()),
+  );
+}

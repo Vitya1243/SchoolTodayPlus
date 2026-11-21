@@ -1,0 +1,787 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+import { randomUUID } from "node:crypto";
+
+const source = readFileSync(
+  new URL("../web/appearance.js", import.meta.url),
+  "utf8",
+);
+const key = "vtoday-theme-mode";
+const accentKey = "vtoday-accent-v3";
+test("diary density applies before paint, persists, validates and resets independently of account data", () => {
+  const s = boot();
+  assert.equal(s.api.diaryScale(), 85);
+  assert.equal(s.styles.get("--diary-scale"), 0.85);
+  s.data.set("vtoday-private-marker", "preserved");
+  for (const value of [70, 80, 85, 90, 100, 110]) {
+    assert.equal(s.api.setDiaryScale(value), true);
+    assert.equal(
+      boot({
+        diaryScale: s.data.get("vtoday-diary-scale-v1"),
+      }).api.diaryScale(),
+      value,
+    );
+  }
+  for (const value of [null, "", 0, 79, 120, "85;display:none"]) {
+    assert.equal(s.api.setDiaryScale(value), false);
+    assert.equal(s.api.diaryScale(), 110);
+  }
+  s.data.set("vtoday-diary-scale-v1", "70");
+  s.listeners.storage({ key: "vtoday-diary-scale-v1" });
+  assert.equal(s.api.diaryScale(), 70);
+  assert.equal(s.styles.get("--diary-scale"), 0.7);
+  s.api.reset();
+  assert.equal(s.api.diaryScale(), 85);
+  assert.equal(s.data.get("vtoday-private-marker"), "preserved");
+  assert.equal(boot({ diaryScale: "nonsense" }).api.diaryScale(), 85);
+  const blocked = boot({ writeBlocked: true });
+  assert.equal(blocked.api.setDiaryScale(70), false);
+  blocked.listeners.pageshow();
+  assert.equal(blocked.api.diaryScale(), 70);
+});
+function boot({
+  stored,
+  accent,
+  legacyAccent,
+  navigation,
+  background,
+  darkBackground,
+  glass,
+  diaryScale,
+  dark = false,
+  blocked = false,
+  writeBlocked = false,
+} = {}) {
+  const listeners = {},
+    mediaListeners = {};
+  const data = new Map(stored === undefined ? [] : [[key, stored]]);
+  if (accent !== undefined)
+    data.set(
+      typeof accent === "string" && accent.startsWith("{")
+        ? accentKey
+        : "vtoday-accent-v2",
+      accent,
+    );
+  if (legacyAccent !== undefined) data.set("vtoday-accent", legacyAccent);
+  if (navigation !== undefined) data.set("vtoday-navigation-style", navigation);
+  if (background !== undefined)
+    data.set("vtoday-light-background-v1", background);
+  if (darkBackground !== undefined)
+    data.set("vtoday-dark-background-v1", darkBackground);
+  if (glass !== undefined) data.set("vtoday-liquid-glass", glass);
+  if (diaryScale !== undefined) data.set("vtoday-diary-scale-v1", diaryScale);
+  const styles = new Map();
+  const root = {
+      dataset: {},
+      style: {
+        setProperty: (name, value) => styles.set(name, value),
+        removeProperty: (name) => styles.delete(name),
+      },
+    },
+    meta = {},
+    select = {};
+  const media = {
+    matches: dark,
+    addEventListener: (name, listener) => (mediaListeners[name] = listener),
+  };
+  const storage = {
+    getItem(name) {
+      if (blocked) throw Error("denied");
+      return data.get(name) ?? null;
+    },
+    setItem(name, value) {
+      if (blocked || writeBlocked) throw Error("denied");
+      data.set(name, value);
+    },
+    removeItem(name) {
+      if (blocked) throw Error("denied");
+      data.delete(name);
+    },
+  };
+  const window = {
+    matchMedia: () => media,
+    addEventListener: (name, listener) => (listeners[name] = listener),
+    dispatchEvent: (event) => listeners[event.type]?.(event),
+  };
+  runInNewContext(source, {
+    window,
+    localStorage: storage,
+    crypto: { randomUUID },
+    Event: class {
+      constructor(type) {
+        this.type = type;
+      }
+    },
+    document: {
+      documentElement: root,
+      querySelector: (selector) => ({
+        setAttribute: (_, value) => (meta[selector] = value),
+      }),
+      querySelectorAll: (selector) =>
+        selector === 'select[name="themeMode"]' ? [select] : [],
+    },
+  });
+  return {
+    api: window.vTodayAppearance,
+    root,
+    media,
+    mediaListeners,
+    listeners,
+    data,
+    select,
+    meta,
+    styles,
+  };
+}
+
+test("appearance resolves before app startup, follows the OS only in system mode, and survives reopening", () => {
+  const s = boot({ dark: true });
+  assert.equal(s.root.dataset.themeMode, "system");
+  assert.equal(s.root.dataset.theme, "dark");
+  assert.equal(s.meta['meta[name="theme-color"]'], "#111a20");
+  assert.equal(s.api.setMode("light"), true);
+  s.mediaListeners.change();
+  assert.equal(s.root.dataset.theme, "light");
+  assert.equal(
+    boot({ stored: s.data.get(key), dark: true }).root.dataset.theme,
+    "light",
+  );
+  s.api.setMode("system");
+  s.media.matches = false;
+  s.mediaListeners.change();
+  assert.equal(s.root.dataset.theme, "light");
+  s.media.matches = true;
+  s.mediaListeners.change();
+  assert.equal(s.root.dataset.theme, "dark");
+  assert.equal(s.api.setMode("untrusted-value"), false);
+  assert.equal(s.api.mode(), "system");
+});
+
+test("appearance handles cross-tab changes, bfcache return, cleared/invalid storage and denied persistence", () => {
+  const s = boot({ stored: "light", dark: true });
+  s.data.set(key, "dark");
+  s.listeners.storage({ key });
+  assert.equal(s.root.dataset.theme, "dark");
+  assert.equal(s.select.value, "dark");
+  s.data.set(key, "light");
+  s.listeners.pageshow();
+  assert.equal(s.root.dataset.theme, "light");
+  s.data.clear();
+  s.listeners.storage({ key: null });
+  assert.equal(s.api.mode(), "system");
+  assert.equal(boot({ stored: "invalid", dark: false }).api.mode(), "system");
+  const privateMode = boot({ blocked: true });
+  assert.equal(privateMode.api.setMode("dark"), false);
+  privateMode.listeners.pageshow();
+  assert.equal(privateMode.root.dataset.theme, "dark");
+});
+
+test("online/offline shells load appearance before blocking styles and precache both theme assets", () => {
+  const { styles } = JSON.parse(
+    readFileSync(new URL("../web/shell-version.json", import.meta.url), "utf8"),
+  );
+  const path = (name) =>
+    styles.find((value) => value.startsWith("/" + name + "."));
+  for (const file of ["index.html", "offline.html"]) {
+    const html = readFileSync(
+      new URL("../web/" + file, import.meta.url),
+      "utf8",
+    );
+    const bootAt = html.indexOf('<script src="/appearance.js"></script>');
+    assert.ok(bootAt > 0 && bootAt < html.indexOf(`href="${path("themes")}"`));
+    assert.ok(bootAt < html.indexOf(`href="${path("style")}"`));
+    assert.ok(
+      html.indexOf(`href="${path("glass")}"`) >
+        html.indexOf(`href="${path("style")}"`),
+    );
+  }
+  const sw = readFileSync(new URL("../web/sw.js", import.meta.url), "utf8");
+  for (const asset of ["appearance.js", "themes.css", "glass.css"])
+    assert.ok(sw.includes('"/' + asset + '"'));
+  for (const style of styles) assert.ok(sw.includes(JSON.stringify(style)));
+});
+
+test("glass is opt-in, applies before paint, persists independently and resets without losing colors or account settings", () => {
+  const s = boot({ glass: "on", stored: "dark", accent: "purple" });
+  assert.equal(s.root.dataset.glass, "on");
+  assert.equal(s.api.liquidGlass(), true);
+  const colors = JSON.stringify(s.api.customColors());
+  const tokens = JSON.stringify([...s.styles]);
+  s.data.set("vtoday-push-marker", "retained");
+  assert.equal(s.api.setLiquidGlass(false), true);
+  assert.equal(s.root.dataset.glass, "off");
+  assert.equal(JSON.stringify([...s.styles]), tokens);
+  assert.equal(s.api.mode(), "dark");
+  assert.equal(s.api.accent(), "purple");
+  assert.equal(s.api.setLiquidGlass("on"), false);
+  s.api.setLiquidGlass(true);
+  assert.equal(
+    boot({ glass: s.data.get("vtoday-liquid-glass") }).api.liquidGlass(),
+    true,
+  );
+  s.api.reset();
+  assert.equal(s.api.liquidGlass(), false);
+  assert.equal(s.data.get("vtoday-liquid-glass"), "off");
+  assert.equal(JSON.stringify(s.api.customColors()), colors);
+  assert.equal(s.data.get("vtoday-push-marker"), "retained");
+  for (const glass of [undefined, "invalid", "true", "<style>"])
+    assert.equal(boot({ glass }).root.dataset.glass, "off");
+});
+
+test("glass follows cross-tab/bfcache updates and remains usable when persistence is blocked", () => {
+  const s = boot();
+  s.data.set("vtoday-liquid-glass", "on");
+  s.listeners.storage({ key: "vtoday-liquid-glass" });
+  assert.equal(s.api.liquidGlass(), true);
+  s.data.delete("vtoday-liquid-glass");
+  s.listeners.pageshow();
+  assert.equal(s.api.liquidGlass(), false);
+  const denied = boot({ blocked: true });
+  assert.equal(denied.api.setLiquidGlass(true), false);
+  denied.listeners.pageshow();
+  assert.equal(denied.root.dataset.glass, "on");
+});
+
+const themes = readFileSync(
+  new URL("../web/themes.css", import.meta.url),
+  "utf8",
+);
+const darkTokens = Object.fromEntries(
+  [
+    ...themes
+      .split(':root[data-theme="dark"]')[1]
+      .matchAll(/--([\w-]+): (#[a-f0-9]+);/g),
+  ].map((m) => [m[1], m[2]]),
+);
+function luminance(hex) {
+  const rgb = hex
+    .slice(1)
+    .match(/../g)
+    .map((n) => parseInt(n, 16) / 255)
+    .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722;
+}
+function contrast(a, b) {
+  const x = luminance(a),
+    y = luminance(b);
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+
+test("glass text keeps contrast over the worst light/dark backdrop and assessment colors stay readable on opaque cards", () => {
+  const light = Object.fromEntries(
+    [
+      ...themes
+        .split(':root[data-theme="dark"]')[0]
+        .matchAll(/--([\w-]+): (#[a-f0-9]+);/g),
+    ].map((m) => [m[1], m[2]]),
+  );
+  const mix = (a, b, amount) => {
+    const rgb = (s) =>
+      (s.length === 4
+        ? s
+            .slice(1)
+            .split("")
+            .map((n) => n + n)
+        : s.slice(1).match(/../g)
+      ).map((n) => parseInt(n, 16));
+    const x = rgb(a),
+      y = rgb(b);
+    return (
+      "#" +
+      x
+        .map((v, i) =>
+          Math.round(v * amount + y[i] * (1 - amount))
+            .toString(16)
+            .padStart(2, "0"),
+        )
+        .join("")
+    );
+  };
+  // WCAG helper accepts six-digit colors.
+  light.surface = "#ffffff";
+  const s = boot();
+  for (const theme of ["light", "dark"]) {
+    const base = theme === "light" ? light : darkTokens;
+    const backdrop = theme === "light" ? "#000000" : "#ffffff";
+    const nav = mix(base.surface, backdrop, theme === "light" ? 0.88 : 0.92);
+    const dialog = mix(base.surface, backdrop, 0.92);
+    assert.ok(
+      contrast(mix(base.muted, base.ink, 0.8), nav) >= 4.5,
+      `${theme} inactive tabs`,
+    );
+    assert.ok(contrast(base.muted, dialog) >= 4.5, `${theme} dialog text`);
+    for (const accent of [
+      "standard",
+      "pink",
+      "orange",
+      "#ffffff",
+      "#000000",
+      "#ff00ff",
+    ]) {
+      const p = { ...base, ...s.api.palette(accent, theme) };
+      const card = mix(base.surface, p.mint, 0.98);
+      for (const role of [
+        "ink",
+        "muted",
+        "grade-regular",
+        "grade-homework",
+        "grade-independent",
+        "grade-control",
+        "grade-dictation",
+        "grade-thematic",
+        "grade-neutral",
+      ])
+        assert.ok(contrast(p[role], card) >= 4.5, `${theme} ${accent} ${role}`);
+    }
+  }
+});
+test("dark text, assessment semantics and critical UI states have readable contrast", () => {
+  for (const bg of ["bg", "surface", "grade-target-bg"]) {
+    for (const ink of [
+      "ink",
+      "muted",
+      "blue",
+      "mint",
+      "grade-regular",
+      "grade-homework",
+      "grade-independent",
+      "grade-control",
+      "grade-dictation",
+      "grade-thematic",
+      "grade-neutral",
+    ]) {
+      assert.ok(
+        contrast(darkTokens[ink], darkTokens[bg]) >= 4.5,
+        `${ink} on ${bg}`,
+      );
+    }
+  }
+  for (const [ink, bg] of [
+    ["homework-ink", "homework-bg"],
+    ["homework-label", "homework-bg"],
+    ["warning-ink", "warning-bg"],
+    ["today-ink", "today-bg"],
+    ["nav-active-ink", "nav-active-bg"],
+    ["on-accent", "primary-bg"],
+  ]) {
+    assert.ok(
+      contrast(darkTokens[ink], darkTokens[bg]) >= 4.5,
+      `${ink} on ${bg}`,
+    );
+  }
+});
+
+test("accent preferences validate input, persist before paint, follow theme changes and preserve the default palette", () => {
+  const s = boot({ accent: "purple", dark: true });
+  assert.equal(s.root.dataset.accent, "purple");
+  assert.equal(s.styles.get("--mint"), s.api.palette("purple", "dark").mint);
+  const darkInk = s.styles.get("--mint");
+  s.api.setMode("light");
+  assert.notEqual(s.styles.get("--mint"), darkInk);
+  assert.equal(s.api.setAccent("#Ab12Cd"), true);
+  assert.equal(s.api.accentColor(), "#ab12cd");
+  assert.equal(
+    boot({ accent: s.data.get(accentKey) }).api.accentColor(),
+    "#ab12cd",
+  );
+  for (const invalid of [
+    "#fff",
+    "red",
+    "#123456; color:red",
+    "url(https://example.invalid)",
+    null,
+    {},
+    "unknown",
+  ])
+    assert.equal(s.api.setAccent(invalid), false);
+  assert.equal(s.api.accentColor(), "#ab12cd");
+  s.styles.set("--visible-height", "800px");
+  s.api.setAccent("standard");
+  assert.deepEqual([...s.styles.keys()].sort(), [
+    "--diary-scale",
+    "--visible-height",
+  ]);
+  assert.equal(boot({ accent: "invalid" }).api.accent(), "standard");
+  const ephemeral = boot({ blocked: true });
+  assert.equal(ephemeral.api.setAccent("orange"), false);
+  ephemeral.listeners.pageshow();
+  assert.equal(ephemeral.api.accent(), "orange");
+});
+
+test("accent sync handles another tab and clearing storage independently of theme mode", () => {
+  const s = boot({ stored: "dark", accent: "blue" });
+  s.data.set(
+    accentKey,
+    JSON.stringify({ selected: "pink", colors: s.api.customColors() }),
+  );
+  s.listeners.storage({ key: accentKey });
+  assert.equal(s.api.accent(), "pink");
+  assert.equal(s.api.mode(), "dark");
+  s.data.set(
+    accentKey,
+    JSON.stringify({ selected: "green", colors: s.api.customColors() }),
+  );
+  s.listeners.pageshow();
+  assert.equal(s.api.accent(), "green");
+  s.data.delete(accentKey);
+  s.data.delete("vtoday-accent-v2");
+  s.listeners.storage({ key: accentKey });
+  assert.equal(s.api.accent(), "standard");
+  assert.deepEqual([...s.styles.keys()], ["--diary-scale"]);
+});
+
+test("every accent and extreme custom color keeps readable active states in both themes without changing assessment colors", () => {
+  const s = boot();
+  const seeds = [
+    ...s.api.accents.filter((p) => p.id !== "standard").map((p) => p.id),
+    "#ffffff",
+    "#000000",
+    "#ffff00",
+    "#00ff00",
+    "#0000ff",
+    "#ff00ff",
+    "#00ffff",
+    "#777777",
+    "#123456",
+  ];
+  for (const theme of ["light", "dark"]) {
+    for (const seed of seeds) {
+      const p = s.api.palette(seed, theme);
+      for (const bg of [
+        theme === "dark" ? "#1a272f" : "#ffffff",
+        p["nav-active-bg"],
+        p["selected-bg"],
+      ])
+        assert.ok(contrast(p.mint, bg) >= 4.5, `${seed} ${theme} active ink`);
+      assert.ok(
+        contrast(p["on-accent"], p["primary-bg"]) >= 4.5,
+        `${seed} ${theme} button`,
+      );
+      assert.ok(
+        contrast(p["on-accent"], p["primary-hover"]) >= 4.5,
+        `${seed} ${theme} button hover`,
+      );
+      for (const name of [
+        "bg",
+        "surface",
+        "ink",
+        "muted",
+        ...Object.keys(darkTokens).filter((n) =>
+          /^(today|warning|danger|grade-(?!target-))/.test(n),
+        ),
+      ])
+        assert.equal(name in p, false, `preserve semantic role ${name}`);
+      for (const name of [
+        "button-border",
+        "filter-border",
+        "input-border-legacy",
+        "input-border",
+        "surface-hover",
+        "post-border",
+        "post-bg",
+        "badge-border",
+        "lesson-border",
+        "personal-form-border",
+      ])
+        assert.ok(p[name], `complete decorative role ${name}`);
+      const gradeTokens =
+        theme === "dark"
+          ? darkTokens
+          : Object.fromEntries(
+              [
+                ...themes
+                  .split(':root[data-theme="dark"]')[0]
+                  .matchAll(/--([\w-]+): (#[a-f0-9]+);/g),
+              ].map((m) => [m[1], m[2]]),
+            );
+      for (const category of [
+        "regular",
+        "homework",
+        "independent",
+        "control",
+        "dictation",
+        "thematic",
+        "neutral",
+      ])
+        assert.ok(
+          contrast(gradeTokens["grade-" + category], p["grade-target-bg"]) >=
+            4.5,
+          `grade ${category} on selected row ${seed} ${theme}`,
+        );
+    }
+  }
+});
+
+test("standard is first and default; legacy mint migrates without changing appearance, new mint is a single hue", () => {
+  const fresh = boot();
+  assert.equal(fresh.api.accent(), "standard");
+  assert.equal(fresh.api.accents[0].id, "standard");
+  assert.equal(fresh.api.accents.length, 7);
+  assert.deepEqual([...fresh.styles.keys()], ["--diary-scale"]);
+  for (const dark of [false, true]) {
+    const migrated = boot({ legacyAccent: "mint", dark });
+    assert.equal(migrated.api.accent(), "standard");
+    assert.deepEqual([...migrated.styles.keys()], ["--diary-scale"]);
+    migrated.api.setAccent("mint");
+    assert.equal(migrated.styles.get("--mint"), migrated.styles.get("--blue"));
+    assert.ok(migrated.styles.size > 0);
+    assert.equal(
+      boot({
+        accent: migrated.data.get(accentKey),
+        legacyAccent: "mint",
+      }).api.accent(),
+      "mint",
+    );
+  }
+  for (const choice of ["purple", "orange"])
+    assert.equal(boot({ legacyAccent: choice }).api.accent(), choice);
+  assert.equal(boot({ legacyAccent: "#a1b2c3" }).api.accentColor(), "#a1b2c3");
+});
+
+test("custom colors survive preset selection, reload and reset; editing and selecting are independent", () => {
+  const s = boot({ accent: "#aabbcc" });
+  const first = s.api.customColors()[0];
+  assert.equal(first.color, "#aabbcc");
+  assert.equal(s.api.accent(), "custom:" + first.id);
+  s.api.setAccent("purple");
+  assert.equal(s.api.customColors()[0].color, "#aabbcc");
+  assert.equal(s.api.setAccent("custom:" + first.id), true);
+  assert.equal(s.api.accentColor(), "#aabbcc");
+  assert.equal(s.api.updateCustomColor(first.id, "#Ab1234"), true);
+  assert.equal(s.api.accentColor(), "#ab1234");
+  const copy = s.api.customColors();
+  copy[0].color = "#ffffff";
+  assert.equal(s.api.customColors()[0].color, "#ab1234");
+  s.api.reset();
+  assert.equal(s.api.accent(), "standard");
+  const reopened = boot({ accent: s.data.get(accentKey) });
+  assert.equal(reopened.api.accent(), "standard");
+  assert.equal(reopened.api.customColors()[0].color, "#ab1234");
+  assert.equal(reopened.api.setAccent("custom:" + first.id), true);
+  assert.equal(reopened.api.accentColor(), "#ab1234");
+});
+
+test("six stable custom identities support duplicate hues, deletion and an intentionally empty collection", () => {
+  const s = boot();
+  while (s.api.customColors().length < 6)
+    assert.equal(s.api.addCustomColor().saved, true);
+  assert.equal(s.api.addCustomColor(), null);
+  const colors = s.api.customColors();
+  assert.equal(new Set(colors.map((item) => item.id)).size, 6);
+  s.api.updateCustomColor(colors[0].id, "#556677");
+  s.api.updateCustomColor(colors[1].id, "#556677");
+  s.api.removeCustomColor(colors[0].id);
+  assert.equal(s.api.accent(), "custom:" + colors[1].id);
+  assert.equal(
+    s.api.customColors().find((item) => item.id === colors[1].id).color,
+    "#556677",
+  );
+  s.api.removeCustomColor(colors[1].id);
+  assert.equal(s.api.accent(), "standard");
+  assert.equal(s.api.removeCustomColor("missing"), false);
+  assert.equal(s.api.updateCustomColor("missing", "#123456"), false);
+  for (const item of s.api.customColors()) s.api.removeCustomColor(item.id);
+  assert.equal(s.api.customColors().length, 0);
+  assert.equal(
+    boot({ accent: s.data.get(accentKey) }).api.customColors().length,
+    0,
+  );
+  assert.equal(s.api.addCustomColor().saved, true);
+  assert.equal(s.api.customColors().length, 1);
+});
+
+test("custom state validates input and updates atomically across tabs; failed migration/reset never discards saved legacy color", () => {
+  const s = boot(),
+    id = "0123456789abcdef0123456789abcdef";
+  const record = JSON.stringify({
+    selected: "custom:" + id,
+    colors: [
+      { id, color: "#AbCdEf" },
+      { id, color: "#112233" },
+      { id: "bad", color: "url(x)" },
+    ],
+  });
+  s.data.set(accentKey, record);
+  s.listeners.storage({ key: accentKey });
+  assert.equal(s.api.customColors().length, 1);
+  assert.equal(s.api.accentColor(), "#abcdef");
+  assert.equal(s.styles.get("--mint"), s.api.palette("#abcdef", "light").mint);
+  assert.equal(s.api.updateCustomColor(id, "#fff; color:red"), false);
+  assert.equal(s.api.accentColor(), "#abcdef");
+  assert.equal(
+    boot({ accent: '{"colors":[],"selected":"custom:missing"}' }).api.accent(),
+    "standard",
+  );
+  const quota = boot({ accent: "#aabbcc", writeBlocked: true });
+  assert.equal(quota.api.reset(), false);
+  assert.equal(quota.data.get("vtoday-accent-v2"), "#aabbcc");
+  assert.equal(quota.api.customColors()[0].color, "#aabbcc");
+});
+
+test("reset restores every registered appearance preference, preserves unrelated data, and survives reload", () => {
+  const s = boot({
+    stored: "dark",
+    accent: "purple",
+    navigation: "regular",
+    legacyAccent: "blue",
+  });
+  s.data.set("vtoday-auth-change", "untouched-auth-marker");
+  s.data.set("vtoday-push-marker", "untouched-push-marker");
+  s.styles.set("--visible-height", "700px");
+  assert.equal(s.api.reset(), true);
+  assert.equal(s.api.mode(), "system");
+  assert.equal(s.api.accent(), "standard");
+  assert.equal(s.api.navigationStyle(), "floating");
+  assert.equal(s.meta["#navigation"], "floating");
+  assert.deepEqual([...s.styles.keys()].sort(), [
+    "--diary-scale",
+    "--visible-height",
+  ]);
+  assert.equal(s.data.has("vtoday-accent"), false);
+  assert.equal(s.data.get("vtoday-auth-change"), "untouched-auth-marker");
+  assert.equal(s.data.get("vtoday-push-marker"), "untouched-push-marker");
+  const reopened = boot({
+    stored: s.data.get(key),
+    accent: s.data.get(accentKey),
+    navigation: s.data.get("vtoday-navigation-style"),
+  });
+  assert.equal(reopened.api.mode(), "system");
+  assert.equal(reopened.api.accent(), "standard");
+  assert.equal(reopened.api.navigationStyle(), "floating");
+  const quota = boot({
+    stored: "dark",
+    accent: "pink",
+    navigation: "regular",
+    writeBlocked: true,
+  });
+  assert.equal(quota.api.reset(), false);
+  quota.listeners.pageshow();
+  assert.equal(quota.api.mode(), "system");
+  assert.equal(quota.api.accent(), "standard");
+  assert.equal(quota.api.navigationStyle(), "floating");
+});
+
+test("light background presets persist independently, adapt custom contrast and leave dark surfaces untouched", () => {
+  const s = boot();
+  assert.equal(s.api.background(), "standard");
+  assert.equal(s.api.backgroundColor(), "#f1f3f1");
+  s.api.setBackground("warm");
+  assert.equal(s.styles.get("--bg"), "#f2ede4");
+  s.api.setBackground("#d9e7e1");
+  assert.equal(s.api.background(), "custom");
+  assert.equal(s.api.customBackground(), "#d9e7e1");
+  s.api.setBackground("warm");
+  s.api.setBackground("custom");
+  assert.equal(s.api.customBackground(), "#d9e7e1");
+  const reopened = boot({
+    background: s.data.get("vtoday-light-background-v1"),
+  });
+  assert.equal(reopened.api.background(), "custom");
+  assert.equal(reopened.api.customBackground(), "#d9e7e1");
+  reopened.api.setBackground("#000000");
+  assert.notEqual(reopened.api.backgroundColor(), "#000000");
+  assert.equal(reopened.api.setBackground("url(bad)"), false);
+  reopened.api.setMode("dark");
+  assert.equal(reopened.styles.has("--bg"), false);
+  assert.equal(reopened.meta['meta[name="theme-color"]'], "#111a20");
+  reopened.api.reset();
+  assert.equal(reopened.api.background(), "standard");
+  assert.equal(reopened.api.customBackground(), "#000000");
+});
+
+test("existing light background choices keep their exact selection and custom color", () => {
+  for (const selected of ["standard", "mint", "gray", "warm", "custom"]) {
+    const record = JSON.stringify({ selected, custom: "#e2ebe8" });
+    const s = boot({ background: record });
+    assert.equal(s.api.background(), selected);
+    assert.equal(s.api.customBackground(), "#e2ebe8");
+    assert.equal(s.data.get("vtoday-light-background-v1"), record);
+    if (selected === "mint") assert.equal(s.styles.get("--bg"), "#e5eee9");
+  }
+});
+
+test("the old original light background migrates to standard without losing custom or dark choices", () => {
+  const record = JSON.stringify({ selected: "original", custom: "#e2ebe8" });
+  const darkRecord = JSON.stringify({ selected: "navy", custom: "#23202b" });
+  const s = boot({ background: record, darkBackground: darkRecord });
+  assert.equal(s.api.background(), "standard");
+  assert.equal(s.api.backgroundColor(), "#f1f3f1");
+  assert.equal(
+    s.api.backgrounds.some((p) => p.id === "original"),
+    false,
+  );
+  assert.equal(s.api.customBackground(), "#e2ebe8");
+  assert.equal(s.api.background("dark"), "navy");
+  assert.equal(s.data.get("vtoday-dark-background-v1"), darkRecord);
+  s.listeners.pageshow();
+  assert.equal(s.api.background(), "standard");
+  s.api.setBackground(s.api.background());
+  assert.equal(
+    JSON.parse(s.data.get("vtoday-light-background-v1")).selected,
+    "standard",
+  );
+  assert.equal(s.api.setBackground("original"), false);
+  s.api.setBackground("custom");
+  assert.equal(s.api.backgroundColor(), "#e2ebe8");
+});
+
+test("dark backgrounds persist independently and follow the resolved system theme", () => {
+  const s = boot();
+  s.api.setBackground("mint");
+  s.api.setBackground("navy", "dark");
+  assert.equal(s.styles.get("--bg"), "#e5eee9");
+  s.media.matches = true;
+  s.mediaListeners.change();
+  assert.equal(s.api.theme(), "dark");
+  assert.equal(s.styles.get("--bg"), "#101c2c");
+  assert.equal(s.meta['meta[name="theme-color"]'], "#101c2c");
+  s.api.setBackground("#23202b", "dark");
+  s.api.setBackground("graphite", "dark");
+  s.api.setBackground("custom", "dark");
+  assert.equal(s.api.backgroundColor("dark"), "#23202b");
+  s.api.setMode("light");
+  assert.equal(s.styles.get("--bg"), "#e5eee9");
+  const reopened = boot({
+    dark: true,
+    background: s.data.get("vtoday-light-background-v1"),
+    darkBackground: s.data.get("vtoday-dark-background-v1"),
+  });
+  assert.equal(reopened.styles.get("--bg"), "#23202b");
+  assert.equal(reopened.api.background(), "mint");
+  reopened.api.reset();
+  assert.equal(reopened.api.background("dark"), "standard");
+  assert.equal(reopened.api.customBackground("dark"), "#23202b");
+  assert.equal(reopened.styles.has("--bg"), false);
+  reopened.media.matches = false;
+  reopened.mediaListeners.change();
+  assert.equal(reopened.meta['meta[name="theme-color"]'], "#f1f3f1");
+});
+
+test("dark background validation, cross-tab updates and unavailable storage stay safe", () => {
+  const s = boot({ dark: true });
+  for (const preset of s.api.darkBackgrounds) {
+    s.api.setBackground(preset.id, "dark");
+    assert.equal(s.api.backgroundColor("dark"), preset.color);
+    assert.ok(contrast(s.api.backgroundColor("dark"), "#a9bac5") >= 4.7);
+  }
+  s.api.setBackground("#ffffff", "dark");
+  assert.notEqual(s.api.backgroundColor("dark"), "#ffffff");
+  assert.ok(contrast(s.api.backgroundColor("dark"), "#a9bac5") >= 4.7);
+  assert.equal(s.api.customBackground("dark"), "#ffffff");
+  assert.equal(s.api.setBackground("url(bad)", "dark"), false);
+  s.data.set(
+    "vtoday-dark-background-v1",
+    JSON.stringify({ selected: "forest", custom: "#131a20" }),
+  );
+  s.listeners.storage({ key: "vtoday-dark-background-v1" });
+  assert.equal(s.styles.get("--bg"), "#13221e");
+  s.data.delete("vtoday-dark-background-v1");
+  s.listeners.pageshow();
+  assert.equal(s.styles.has("--bg"), false);
+  const denied = boot({ dark: true, writeBlocked: true });
+  assert.equal(denied.api.setBackground("warm", "dark"), false);
+  denied.listeners.pageshow();
+  assert.equal(denied.styles.get("--bg"), "#221c1a");
+});

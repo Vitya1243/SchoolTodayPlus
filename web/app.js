@@ -1,0 +1,2980 @@
+import { clearLaboratoryReads } from "./laboratory-cache.js";
+// The SPA already restores each view; native popstate restoration would use
+// the zero window offset observed while a modal has fixed the body.
+if ("scrollRestoration" in window.history)
+  window.history.scrollRestoration = "manual";
+import { createLessonSheet } from "./lesson-sheet.js";
+import { otherSectionState } from "./other-availability.js";
+import {
+  renderMobile,
+  updateDaybook,
+  renderLesson,
+  layoutDaybook,
+  refreshHomeworkUI,
+} from "./mobile.js";
+import { resolveGradeLink } from "./grade-links.js";
+import { createAttachments } from "./attachments.js";
+import { legacyHomework } from "./attachment-model.js";
+import { mountPushSettings, syncPushAccount, clearPushDevice } from "./push.js";
+import { settingsTitles, mountSettings } from "./settings.js";
+import { activitySession } from "./activity.js";
+import {
+  DiaryWeeks,
+  diaryWeekKey,
+  weekContext,
+  modelWeek,
+  weekPreview,
+  launchDay,
+  diaryWeekTarget,
+} from "./diary-weeks.js";
+import {
+  loadPersonal,
+  rememberPersonal,
+  resetPersonal,
+  openPersonalEditor,
+  personalWeekModel,
+  peekPersonal,
+  primePersonal,
+  homeworkState,
+  toggleHomework,
+  flushHomework,
+} from "./personal.js";
+import {
+  mergePersonal,
+  weekStart,
+  validDate,
+  plusDays,
+} from "./personal-model.js";
+import {
+  ViewMemory,
+  routeKey,
+  motion,
+  keyboardViewport,
+  hasDraft,
+  resetReadFilters,
+} from "./experience.js";
+import {
+  bottomNav,
+  updateBottomNav,
+  navigationStyle,
+  primaryFor,
+  labels,
+  icon,
+  el,
+  selectedDay,
+  defaultValues,
+  todayISO,
+  calendarDays,
+} from "./ui.js";
+import {
+  saveView,
+  getView,
+  offlineScope,
+  clearOffline,
+  getPreferences,
+  savePreferences,
+  saveRoute,
+} from "./offline.js";
+const $ = (id) => document.getElementById(id);
+const boot = JSON.parse($("bootstrap").textContent);
+// Browser/PWA restoration can retain our own #profile/#diary URL. It is not
+// an explicit link. A newly opened URL has no application history target.
+// The laboratory's explicit nested link also survives a reload of that page.
+const urlHash = location.hash.slice(1);
+const launchHash = ["laboratory", "profile/laboratory"].includes(urlHash)
+  ? urlHash
+  : window.history.state?.target
+    ? ""
+    : urlHash;
+let clientToken = boot.clientToken || sessionStorage.getItem("vtodayClient");
+let csrf = boot.csrf;
+let session;
+let current;
+let history = [];
+let offline = false;
+let pendingConfirmation = null;
+if (clientToken) sessionStorage.setItem("vtodayClient", clientToken);
+let navigationVersion = 0;
+let pendingTabIntent = null;
+let authenticatedScope = null;
+let syncing = false;
+let pendingPush = new URL(location.href).searchParams.get("push");
+let lastResult;
+let diaryTemplate;
+let accountClass = "";
+let preferences = { showWeekends: false };
+let validatingSession = false;
+const attachmentFiles = createAttachments({
+  api,
+  getScope: () => session?.cacheScope,
+  online: () => navigator.onLine && !offline && !!session?.authenticated,
+  showNextHomework: () => preferences.showNextHomework !== false,
+});
+const reads = new Map();
+let availability = { scope: null, records: {}, cursor: 0 },
+  availabilityLoading,
+  availabilityBusy = false,
+  availabilityTimer;
+const availabilityIds = [
+  "workshops",
+  "polls",
+  "my-library",
+  "meals",
+  "points",
+  "news",
+  "evaluation",
+];
+function refreshOtherMenus() {
+  for (const view of memory.views.values()) view.node.refreshAvailability?.();
+  $("view")?.firstElementChild?.refreshAvailability?.();
+}
+function availabilityScope() {
+  if (availability.scope !== session?.cacheScope)
+    availability = { scope: session?.cacheScope, records: {}, cursor: 0 };
+  return availability;
+}
+function noteOther(scope, target, result, error = false) {
+  if (
+    scope !== session?.cacheScope ||
+    target.type !== "section" ||
+    !Object.hasOwn(labels, target.id) ||
+    ["daybook", "diary", "profile", "tasks", "lessons", "timetable"].includes(
+      target.id,
+    ) ||
+    target.classId ||
+    target.date
+  )
+    return;
+  const state = availabilityScope();
+  state.records[target.id] = {
+    version: 2,
+    state:
+      error || result?.stale ? "unknown" : otherSectionState(result?.value),
+    at: Date.now(),
+  };
+  saveView(scope, "other-availability-v1", {
+    records: state.records,
+    cursor: state.cursor,
+  }).catch(() => {});
+  refreshOtherMenus();
+}
+async function warmOther() {
+  const scope = session?.cacheScope;
+  if (!scope || current?.id !== "other" || availabilityBusy) return;
+  availabilityBusy = true;
+  try {
+    const state = availabilityScope();
+    if (availabilityLoading !== scope) {
+      availabilityLoading = scope;
+      const saved = await getView(scope, "other-availability-v1").catch(
+        () => null,
+      );
+      if (scope !== session?.cacheScope) return;
+      for (const [id, record] of Object.entries(saved?.records || {}))
+        if (
+          Object.hasOwn(labels, id) &&
+          record &&
+          record.version === 2 &&
+          ["empty", "nonempty", "unknown"].includes(record.state) &&
+          Number.isFinite(record.at) &&
+          (!state.records[id] || state.records[id].at < record.at)
+        )
+          state.records[id] = record;
+      state.cursor =
+        Number.isSafeInteger(saved?.cursor) && saved.cursor >= 0
+          ? saved.cursor
+          : 0;
+      refreshOtherMenus();
+    }
+    await new Promise((resolve) => setTimeout(resolve, 650));
+    const candidates = [
+      ...new Set([
+        ...availabilityIds,
+        ...Object.keys(state.records).filter(
+          (id) => state.records[id]?.state === "empty",
+        ),
+      ]),
+    ];
+    for (
+      let count = 0, checked = 0;
+      count < candidates.length && checked < 2;
+      count++
+    ) {
+      if (
+        scope !== session?.cacheScope ||
+        current?.id !== "other" ||
+        !navigator.onLine ||
+        !session.authenticated
+      )
+        return;
+      const id = candidates[state.cursor++ % candidates.length];
+      if (
+        !session.sections?.some((s) => s.id === id && s.available) ||
+        (Date.now() - (state.records[id]?.at || 0) >= 0 &&
+          Date.now() - (state.records[id]?.at || 0) < 300_000)
+      )
+        continue;
+      checked++;
+      await readTarget(
+        { type: "section", id, primary: "other" },
+        state.records[id]?.state === "empty",
+        { background: true },
+      ).catch(() => {});
+    }
+    if (scope === session?.cacheScope)
+      saveView(scope, "other-availability-v1", {
+        records: state.records,
+        cursor: state.cursor,
+      }).catch(() => {});
+  } finally {
+    availabilityBusy = false;
+    clearTimeout(availabilityTimer);
+    availabilityTimer = setTimeout(() => warmOther().catch(() => {}), 300_000);
+  }
+}
+let backgroundTimer;
+let personalRefreshTimer;
+const neighborSnapshots = new Set();
+const sectionKey = (target) =>
+  target.type +
+  ":" +
+  target.id +
+  (target.classId ? ":class:" + target.classId : "") +
+  (target.week ? ":week:" + target.week : "") +
+  (target.date ? ":" + target.date : "");
+function readTarget(target, refresh = false, { background = false } = {}) {
+  const scope = session.cacheScope;
+  const query = new URLSearchParams();
+  if (refresh) query.set("refresh", "1");
+  if (target.date) query.set("date", target.date);
+  if (target.classId) query.set("classId", target.classId);
+  const path =
+    "/api/" +
+    (target.type === "section" ? "sections/" : "resources/") +
+    encodeURIComponent(target.id) +
+    (query.size ? "?" + query : "");
+  const key = scope + "|" + path;
+  if (reads.has(key)) return reads.get(key);
+  const task = api(path, { background })
+    .then((result) => {
+      if (session?.authenticated && session.cacheScope === scope) {
+        memory.put(target, result, false);
+        saveView(scope, sectionKey(target), result).catch(() => {});
+        noteOther(scope, target, result);
+      }
+      return result;
+    })
+    .catch((error) => {
+      noteOther(scope, target, null, true);
+      throw error;
+    })
+    .finally(() => {
+      if (reads.get(key) === task) reads.delete(key);
+    });
+  reads.set(key, task);
+  return task;
+}
+function pendingView(target) {
+  stashView();
+  closeLessonPanel();
+  lastResult = null;
+  document.documentElement.classList.remove("diary-screen", "chat-screen");
+  $("app-header").hidden = false;
+  $("view-title").textContent = labels[target.id] || "Завантаження";
+  headerTools.append(refreshButton);
+  $("main-content").prepend(syncStatus);
+  syncStatus.hidden = true;
+  bellButton.hidden = true;
+  const node = el("div", undefined, "empty-state");
+  node.dataset.loadingPrimary = primaryFor(target);
+  node.setAttribute("role", "status");
+  node.setAttribute("aria-busy", "true");
+  node.textContent = "Завантаження…";
+  $("view").replaceChildren(node);
+}
+function updatePersonalInBackground() {
+  if (!session?.authenticated || offline) return;
+  clearTimeout(personalRefreshTimer);
+  const scope = session.cacheScope;
+  personalRefreshTimer = setTimeout(() => {
+    if (
+      !session?.authenticated ||
+      session.cacheScope !== scope ||
+      document.hidden ||
+      offline
+    )
+      return;
+    if (pendingTabIntent || refreshButton.disabled) {
+      updatePersonalInBackground();
+      return;
+    }
+    loadPersonal(api, scope, { background: true })
+      .then((state) => {
+        if (session?.authenticated && session.cacheScope === scope)
+          flushHomework(api, scope).catch(showError);
+        if (
+          !session?.authenticated ||
+          session.cacheScope !== scope ||
+          lastResult?.value.kind !== "daybook" ||
+          hasDraft($("view"))
+        )
+          return;
+        const value = mergePersonal(lastResult.value, state);
+        if (value === lastResult.value) return;
+        const result = { ...lastResult, value };
+        memory.put(current, result, false);
+        display(result, { scroll: window.scrollY });
+      })
+      .catch(() => {
+        if (
+          session?.authenticated &&
+          session.cacheScope === scope &&
+          lastResult?.value.kind === "daybook" &&
+          !$("notice").textContent
+        )
+          message(
+            "Власні записи тимчасово не синхронізовано. Спробуй оновити щоденник.",
+          );
+      });
+  }, 350);
+}
+function warmNeighborSnapshots(result) {
+  const scope = session.cacheScope;
+  const model = result.value,
+    context = weekContext(model),
+    week = modelWeek(model);
+  const key = scope + context + week;
+  if (neighborSnapshots.has(key)) return;
+  neighborSnapshots.add(key);
+  if (neighborSnapshots.size > 16)
+    neighborSnapshots.delete(neighborSnapshots.values().next().value);
+  const at = model.weeks.findIndex((w) => w.date === week);
+  for (const neighbor of [model.weeks[at - 1], model.weeks[at + 1]]) {
+    if (!neighbor?.date || diaryWeeks.get(context, neighbor.date)) continue;
+    getView(scope, diaryWeekKey(context, neighbor.date))
+      .then((saved) => {
+        if (
+          session?.cacheScope !== scope ||
+          !session.authenticated ||
+          !saved?.value ||
+          modelWeek(saved.value) !== neighbor.date ||
+          weekContext(saved.value) !== context
+        )
+          return;
+        diaryWeeks.remember(context, neighbor.date, saved);
+      })
+      .catch(() => {});
+  }
+}
+function warmSections(scope) {
+  // Two common roots only, one at a time, once per document. No messages,
+  // files, arbitrary resource handles or whole-year crawl.
+  let index = 0;
+  const next = async () => {
+    if (
+      !session?.authenticated ||
+      session.cacheScope !== scope ||
+      offline ||
+      !navigator.onLine ||
+      document.hidden ||
+      navigator.connection?.saveData
+    )
+      return;
+    if (pendingTabIntent || refreshButton.disabled) {
+      backgroundTimer = setTimeout(next, 1000);
+      return;
+    }
+    const id = ["diary", "profile"][index++];
+    if (!id) return;
+    const target = rootTarget(id);
+    if (!memory.get(target)) {
+      const result = await readTarget(target, false, {
+        background: true,
+      }).catch(() => null);
+      // The subjects overview is small and has no network/mount side effects.
+      // Profile avatars and detail pages are deliberately not prepared offscreen.
+      if (
+        result?.value.kind === "performance" &&
+        session?.cacheScope === scope &&
+        !pendingTabIntent &&
+        primaryFor(current || {}) !== id
+      ) {
+        const node = renderMobile(result.value, actions, {
+          session,
+          accountClass,
+        });
+        memory.remember(target, node, result, 0);
+      }
+    }
+    backgroundTimer = setTimeout(next, 500);
+  };
+  backgroundTimer = setTimeout(next, 1200);
+}
+async function syncPreferences() {
+  if (!session?.authenticated) return;
+  const scope = session.cacheScope;
+  const cachedPreferences = await getPreferences(scope).catch(() => ({
+    showWeekends: false,
+  }));
+  if (!session?.authenticated || session.cacheScope !== scope) return;
+  preferences = cachedPreferences;
+  if (!navigator.onLine) return;
+  try {
+    const state = await api("/api/settings", { background: true });
+    if (session.cacheScope !== scope || !session.authenticated) return;
+    if (state.available) {
+      const weekendsChanged =
+        preferences.showWeekends !== (state.showWeekends === true);
+      const changed =
+        weekendsChanged ||
+        (preferences.showNextHomework !== false) !==
+          (state.showNextHomework !== false);
+      if (changed) {
+        for (const [key, entry] of memory.views)
+          if (entry.result.value.kind === "daybook") memory.views.delete(key);
+      }
+      preferences = {
+        showWeekends: state.showWeekends === true,
+        markHomework: state.markHomework !== false,
+        showNextHomework: state.showNextHomework !== false,
+      };
+      savePreferences(scope, preferences).catch(() => {});
+      refreshHomeworkUI(document, actions);
+      if (
+        changed &&
+        lastResult?.value.kind === "daybook" &&
+        !pendingTabIntent
+      ) {
+        if (weekendsChanged) display(lastResult, { scroll: window.scrollY });
+        else {
+          updateDaybook(
+            $("view").firstElementChild,
+            lastResult.value,
+            actions,
+            current.day,
+          );
+          scheduleAttachments();
+        }
+      }
+    }
+  } catch {}
+}
+const memory = new ViewMemory();
+const diaryWeeks = new DiaryWeeks();
+const headerTools = document.querySelector(".header-actions");
+const syncStatus = $("sync-status");
+const refreshButton = $("refresh");
+const bellButton = el("button", undefined, "icon-button");
+bellButton.type = "button";
+bellButton.dataset.read = "true";
+bellButton.setAttribute("aria-label", "Сповіщення School Today");
+bellButton.append(icon("bell"));
+bellButton.hidden = true;
+bellButton.addEventListener("click", () => actions.section("notifications"));
+headerTools.append(bellButton);
+refreshButton.dataset.read = "true";
+const lessonSheet = $("lesson-sheet");
+let panelKey;
+let lessonDismissal = null;
+let panelScroll = 0;
+const rootTarget = (id) => ({
+  type: ["other", "laboratory"].includes(id) ? "local" : "section",
+  id,
+  primary: id === "laboratory" ? "profile" : id,
+});
+function stashView() {
+  if (!current || !lastResult || !$("view").firstElementChild) return;
+  memory.remember(
+    current,
+    $("view").firstElementChild,
+    lastResult,
+    lessonSheet.open ? panelScroll : window.scrollY,
+  );
+  const target = { ...current };
+  delete target.lesson;
+  memory.tabs.set(primaryFor(current), target);
+}
+function offlineControls(root, disabled) {
+  for (const b of root.querySelectorAll("button,input,select,textarea")) {
+    if (b.dataset.offlineDisabled === "true" && !disabled) {
+      b.disabled = false;
+      delete b.dataset.offlineDisabled;
+    }
+    if (disabled && !b.disabled && b.dataset.read !== "true") {
+      b.disabled = true;
+      b.dataset.offlineDisabled = "true";
+    }
+  }
+}
+const lessonMotion = createLessonSheet(
+  lessonSheet,
+  () => {
+    attachmentFiles.closeDetail();
+    document.documentElement.classList.remove("sheet-open");
+    window.scrollTo(0, panelScroll);
+    $("lesson-content").replaceChildren();
+    panelKey = null;
+  },
+  { onDismiss: (gesture) => actions.closeLesson({ drag: gesture }) },
+);
+function closeLessonPanel(options) {
+  return lessonMotion.close(options);
+}
+function openLessonPanel(lesson) {
+  if (panelKey === lesson.key && lessonSheet.open) return;
+  $("lesson-title").textContent = lesson.subject;
+  $("lesson-content").replaceChildren(
+    renderLesson(lesson, actions, {
+      detail: true,
+      date: current.day,
+      legacyHomework:
+        lastResult?.value.kind === "daybook" &&
+        legacyHomework(lastResult.value),
+    }),
+  );
+  offlineControls($("lesson-content"), offline);
+  if (!lessonSheet.open) {
+    panelScroll = window.scrollY;
+    document.documentElement.style.setProperty(
+      "--locked-top",
+      `${-panelScroll}px`,
+    );
+    document.documentElement.classList.add("sheet-open");
+    lessonMotion.open();
+  }
+  attachmentFiles.mount($("lesson-content"), { detail: true });
+  panelKey = lesson.key;
+  $("lesson-content").scrollTop = 0;
+}
+const message = (value) => {
+  $("notice").textContent = value || "";
+};
+const errors = {
+  "source-session-verification-unavailable":
+    "Не вдалося перевірити сеанс School Today. Дані входу збережено; спробуй ще раз трохи пізніше.",
+  "source-account-changed":
+    "School Today повернув інший акаунт. Для безпеки потрібен новий вхід.",
+  "source-authentication-response-unexpected":
+    "School Today повернув неочікувану сторінку авторизації. Спробуй ще раз пізніше.",
+  "source-report-response-unexpected":
+    "School Today не повернув очікуваних даних для формування звіту. Спробуй оновити розділ.",
+  "source-report-failed":
+    "School Today не зміг сформувати документ. Спробуй пізніше або перевір доступність звіту в оригінальному сервісі.",
+  "source-report-year-unexpected":
+    "School Today повернув інший навчальний рік. Запитаний табель не показано; спробуй оновити розділ.",
+  "timetable-access-restricted":
+    "School Today обмежує доступ до цього розкладу для твого акаунта.",
+  "calendar-class-selector-unresolved":
+    "School Today не надав доступного класу для календаря.",
+  "calendar-class-not-offered":
+    "Цей клас зараз недоступний у календарі твого акаунта.",
+  "source-document-format-unexpected":
+    "School Today повернув неочікуваний формат сторінки. Спробуй оновити розділ.",
+  "source-json-format-unexpected":
+    "Не вдалося прочитати дані School Today. Спробуй оновити розділ.",
+  "unclassified-source-route":
+    "Цей перехід поки не підтримується у SchoolToday+. Він може бути доступний в оригінальному School Today.",
+  "unsupported-write-operation":
+    "Ця дія поки доступна лише в оригінальному School Today.",
+  "source-form-outdated":
+    "Форму оновлено на сервері. Відкрий її знову перед надсиланням.",
+  "other-message-sender-not-allowed":
+    "Відправник цієї розмови не відповідає твоєму акаунту.",
+  "attachment-link-expired":
+    "Посилання на вкладення застаріло. Онови розділ із School Today.",
+  "session-expired": "Сесія School Today завершилася. Увійди знову.",
+  "school-session-required": "Потрібен вхід до School Today.",
+  "personal-login-required":
+    "Для синхронізації позначок ДЗ вийди зі SchoolToday+ й увійди знову.",
+  "personal-unavailable":
+    "Позначки виконаного ДЗ доступні у хмарній версії SchoolToday+.",
+  "personal-storage-limit":
+    "Досягнуто ліміту особистих записів. Синхронізуй відкладені зміни або видали непотрібні власні записи.",
+  "local-session-required": "Локальна сесія відсутня. Онови сторінку.",
+  "vtoday-access-blocked":
+    "Доступ цього акаунта до SchoolToday+ заблоковано. До School Today можна входити окремо.",
+  "admin-reauthentication-required":
+    "Для підтвердження e-mail вийди з SchoolToday+ й увійди знову.",
+  "required-upload-missing":
+    "Вибери потрібний файл перед підготовкою операції.",
+  offline: "Немає з’єднання. Для цього розділу ще немає збережених даних.",
+  "access-denied": "School Today не дозволив доступ до цього джерела.",
+  "section-not-in-account-menu": "Цей розділ відсутній у меню твого акаунта.",
+  "captcha-manual-step-required":
+    "School Today вимагає CAPTCHA. Автоматичний вхід зупинено.",
+  "upstream-network-unavailable": "School Today тимчасово недоступний.",
+  "confirmation-expired": "Підтвердження застаріло. Підготуй дію знову.",
+  "csrf-validation-failed": "Сторінка застаріла. Онови її перед входом.",
+  "already-authenticated":
+    "У цьому браузері вже виконано вхід. Для зміни акаунта спочатку вийди.",
+  "own-pupil-selection-unresolved":
+    "Не вдалося визначити власного учня. Ця версія підтримує перевірений формат учнівського кабінету.",
+  "cloud-rate-limited":
+    "Забагато спроб або запитів. Зачекай і спробуй пізніше.",
+  "cloud-state-unavailable":
+    "Сервер тимчасово недоступний. Спробуй ще раз пізніше.",
+  "source-week-unexpected":
+    "School Today повернув інший тиждень або період. Онови щоденник перед повторною спробою.",
+};
+let writesInFlight = 0;
+export function canReloadShell() {
+  if (
+    writesInFlight ||
+    hasDraft(document) ||
+    document.querySelector("dialog[open]")
+  )
+    return false;
+  if (
+    document.activeElement?.matches?.("input,textarea,[contenteditable=true]")
+  )
+    return false;
+  return ![...document.querySelectorAll("input,textarea")].some(
+    (f) =>
+      f.getClientRects().length &&
+      f.type !== "search" &&
+      !["hidden", "checkbox", "radio", "file"].includes(f.type) &&
+      f.value !== f.defaultValue,
+  );
+}
+export function shellUpdateNotice(text) {
+  message(text);
+}
+async function api(path, options = {}) {
+  const write = (options.method || "GET") !== "GET";
+  if (write) writesInFlight++;
+  try {
+    return await performApi(path, options);
+  } finally {
+    if (write) writesInFlight--;
+  }
+}
+async function performApi(
+  path,
+  {
+    method = "GET",
+    data,
+    form,
+    binary = false,
+    localRetry = false,
+    background = false,
+    signal,
+  } = {},
+) {
+  const requestScope = session?.cacheScope;
+  const requestToken = clientToken;
+  const headers = { "X-vToday-Session": clientToken || "" };
+  if (background) headers["X-vToday-Priority"] = "background";
+  if (method !== "GET") headers["X-CSRF-Token"] = csrf || "";
+  let body;
+  if (form) body = form;
+  else if (data !== undefined) {
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify(data);
+  }
+  let r;
+  try {
+    r = await fetch(path, {
+      method,
+      headers,
+      body,
+      credentials: "same-origin",
+      cache: "no-store",
+      signal,
+    });
+  } catch {
+    throw { code: "offline", network: true };
+  }
+  if (!r.ok) {
+    let e;
+    try {
+      e = await r.json();
+    } catch {
+      e = { code: "request-failed" };
+    }
+    if (
+      e.code === "local-session-required" &&
+      !localRetry &&
+      ["/api/auth/prepare", "/api/auth/login"].includes(path)
+    ) {
+      const page = await fetch("/", {
+        cache: "no-store",
+        credentials: "same-origin",
+      });
+      const doc = new DOMParser().parseFromString(
+        await page.text(),
+        "text/html",
+      );
+      const fresh = JSON.parse(doc.getElementById("bootstrap").textContent);
+      clientToken = fresh.clientToken;
+      csrf = fresh.csrf;
+      sessionStorage.setItem("vtodayClient", clientToken);
+      return api(path, { method, data, form, binary, localRetry: true });
+    }
+    if (
+      (r.status === 401 || e.code === "vtoday-access-blocked") &&
+      path !== "/api/session" &&
+      session?.authenticated &&
+      session.cacheScope === requestScope &&
+      clientToken === requestToken
+    ) {
+      session.authenticated = false;
+      await showSession();
+    }
+    throw { ...e, status: r.status };
+  }
+  if (binary) return r.blob();
+  const result = await r.json();
+  if (result.clientToken) {
+    clientToken = result.clientToken;
+    csrf = result.csrf;
+    sessionStorage.setItem("vtodayClient", clientToken);
+  }
+  return result;
+}
+function showError(e) {
+  const loading = $("view").querySelector("[data-loading-primary]");
+  if (loading) {
+    loading.setAttribute("aria-busy", "false");
+    loading.textContent =
+      "Не вдалося завантажити розділ. Спробуй відкрити його ще раз.";
+  }
+  message(
+    errors[e.code] || "Не вдалося виконати запит: " + (e.code || "unknown"),
+  );
+}
+async function showSession() {
+  if (!session.authenticated) clearLaboratoryReads(session);
+  document.documentElement.classList.remove("chat-screen");
+  clearTimeout(backgroundTimer);
+  clearTimeout(personalRefreshTimer);
+  if (!session.authenticated) activitySession(api, null);
+  csrf = session.csrf;
+  offline = false;
+  $("login").hidden = session.authenticated;
+  $("workspace").hidden = !session.authenticated;
+  $("app-header").hidden = !session.authenticated;
+  if (!session.authenticated) {
+    authenticatedScope = null;
+    pendingTabIntent = null;
+    lastResult = null;
+    accountClass = "";
+    reads.clear();
+    syncPushAccount(api, false).catch(() => {});
+    preferences = { showWeekends: false };
+    resetPersonal();
+    attachmentFiles.clear();
+    diaryTemplate = null;
+    await clearOffline().catch(() => {});
+    closeLessonPanel();
+    document.documentElement.classList.remove("diary-screen");
+    clearLaboratoryReads(session);
+    memory.clear();
+    diaryWeeks.clear();
+    headerTools.append(refreshButton);
+    $("main-content").prepend(syncStatus);
+    $("confirmation").close();
+    pendingConfirmation = null;
+    $("confirmation-fields").replaceChildren();
+    $("confirmation-notice").textContent = "";
+    navigationVersion++;
+    current = null;
+    history = [];
+    $("view").replaceChildren();
+    if (!session.form)
+      session = await api("/api/auth/prepare", { method: "POST", data: {} });
+    csrf = session.csrf;
+    $("login-fields").replaceChildren();
+    if (session.form?.captcha) {
+      message("School Today вимагає CAPTCHA. Автоматичний вхід зупинено.");
+      return;
+    }
+    if (session.form?.rejected)
+      message(
+        "School Today повернув відмову або наступний крок. Перевір введені дані.",
+      );
+    for (const f of session.form?.fields || []) {
+      const label = document.createElement("label");
+      label.textContent =
+        f.name === "Email"
+          ? "E-mail"
+          : f.name === "Password"
+            ? "Пароль"
+            : "Код підтвердження";
+      const input = document.createElement("input");
+      input.name = f.name;
+      input.type = f.type;
+      input.required = true;
+      input.autocomplete =
+        f.type === "password"
+          ? "current-password"
+          : f.type === "email"
+            ? "username"
+            : "one-time-code";
+      label.append(input);
+      $("login-fields").append(label);
+    }
+  } else {
+    if (authenticatedScope !== session.cacheScope) {
+      resetPersonal();
+      attachmentFiles.clear();
+      diaryTemplate = null;
+      lastResult = null;
+      accountClass = "";
+      preferences = { showWeekends: false };
+      current = null;
+      history = [];
+      authenticatedScope = session.cacheScope;
+      clearLaboratoryReads(session);
+      memory.clear();
+      diaryWeeks.clear();
+      neighborSnapshots.clear();
+      reads.clear();
+      nav(session.sections);
+      const scope = session.cacheScope;
+      const storedScope = await offlineScope().catch(() => null);
+      if (!session.authenticated || session.cacheScope !== scope) return;
+      if (storedScope && storedScope !== scope) await clearOffline();
+      const [savedPreferences, savedDiary] = await Promise.all([
+        getPreferences(scope).catch(() => ({ showWeekends: false })),
+        getView(scope, "section:daybook").catch(() => null),
+        primePersonal(scope),
+      ]);
+      if (!session.authenticated || session.cacheScope !== scope) return;
+      preferences = savedPreferences;
+      if (savedDiary?.value.kind === "daybook")
+        diaryTemplate = savedDiary.value;
+    }
+    nav(session.sections);
+    if (!current && !pendingTabIntent) await navigateLaunch();
+    if (pendingPush) await consumePushLaunch();
+    const scope = session.cacheScope;
+    const startBackground = async () => {
+      if (!session?.authenticated || session.cacheScope !== scope) return;
+      if (pendingTabIntent || refreshButton.disabled) {
+        backgroundTimer = setTimeout(startBackground, 250);
+        return;
+      }
+      activitySession(api, scope);
+      syncPushAccount(api, true).catch(() => {});
+      flushHomework(api, scope).catch(showError);
+      await syncPreferences();
+      if (session?.authenticated && session.cacheScope === scope)
+        warmSections(scope);
+    };
+    backgroundTimer = setTimeout(startBackground, 750);
+  }
+}
+function navigateLaunch() {
+  // A URL fragment is an explicit root link, never an IndexedDB route restore.
+  // Push resolution below remains authoritative, including its exact date/grade.
+  const hash = launchHash;
+  if (["laboratory", "profile/laboratory"].includes(hash))
+    return navigate(
+      window.history.state?.scope === session?.cacheScope &&
+        window.history.state?.target?.id === "laboratory"
+        ? window.history.state.target
+        : rootTarget("laboratory"),
+    );
+  const id = ["daybook", "diary", "other", "profile"].includes(hash)
+    ? hash
+    : "daybook";
+  return navigate(rootTarget(id), {
+    launchDay:
+      id === "daybook"
+        ? launchDay(todayISO(), preferences.showWeekends)
+        : undefined,
+  });
+}
+function nav(sections) {
+  sections = sections.filter((s) => s.id !== "laboratory");
+  session.sections = sections;
+  const selecting =
+    pendingTabIntent &&
+    (pendingTabIntent.version === undefined ||
+      pendingTabIntent.version === navigationVersion);
+  const selected = selecting
+    ? pendingTabIntent.primary
+    : primaryFor(current || { id: "daybook" });
+  $("navigation").dataset.style = navigationStyle();
+  const existing = $("navigation").querySelector(".bottom-nav");
+  if (existing) {
+    updateBottomNav(existing, sections, selected);
+    return;
+  }
+  $("navigation").replaceChildren(bottomNav(sections, actions, selected));
+}
+async function navigate(
+  target,
+  {
+    refresh = false,
+    back = false,
+    quiet = false,
+    direction = 0,
+    gradeLink,
+    launchDay: launchDate,
+  } = {},
+) {
+  const laboratoryRoot = $("view").querySelector(".lab-workspace");
+  if (
+    laboratoryRoot?.beforeLeave &&
+    !quiet &&
+    !(await laboratoryRoot.beforeLeave())
+  ) {
+    if (target.fromPop)
+      window.history.pushState(
+        {
+          target: { ...current },
+          scope: session.cacheScope,
+          depth: history.length,
+        },
+        "",
+        "#profile/laboratory",
+      );
+    return;
+  }
+  if (target.id === "laboratory")
+    target = session?.authenticated
+      ? { ...target, type: "local", primary: "profile" }
+      : { ...rootTarget("profile"), fromPop: target.fromPop };
+  if (target.type === "diary-week")
+    return openDiaryWeek(target, { refresh, back, quiet, direction });
+  diaryWeeks.cancelQueued();
+  const fromPop = !!target.fromPop;
+  const hadCurrent = !!current;
+  const version = ++navigationVersion;
+  if (!quiet) message("");
+  $("refresh").disabled = true;
+  let key =
+    target.type +
+    ":" +
+    target.id +
+    (target.classId ? ":class:" + target.classId : "");
+  if (target.week) key += ":week:" + target.week;
+  let result;
+  let revalidate = false;
+  let scope = session.cacheScope;
+  try {
+    if (
+      !session.authenticated &&
+      navigator.onLine &&
+      !validatingSession &&
+      target.type !== "local"
+    ) {
+      const recovered = await api("/api/session");
+      if (version !== navigationVersion) return;
+      if (!recovered.authenticated) {
+        session = recovered;
+        await showSession();
+        return;
+      }
+      if (session.cacheScope !== recovered.cacheScope) {
+        clearLaboratoryReads(session);
+        memory.clear();
+        diaryWeeks.clear();
+        current = null;
+        history = [];
+        target = rootTarget("daybook");
+        key = "section:daybook";
+      }
+      session = recovered;
+      csrf = recovered.csrf;
+      authenticatedScope = recovered.cacheScope;
+      scope = recovered.cacheScope;
+    }
+    let remembered = !refresh && memory.peek(target);
+    revalidate =
+      !["local", "personal-week"].includes(target.type) &&
+      !!remembered &&
+      (!memory.get(target) || remembered.offline);
+    const draft = !refresh && memory.views.get(routeKey(target));
+    if (!remembered && draft && hasDraft(draft.node)) {
+      remembered = { result: draft.result, offline: !navigator.onLine };
+      if (navigator.onLine)
+        message(
+          "Чернетку збережено. Оновлення розділу замінить її даними School Today.",
+        );
+    }
+    if (
+      !remembered &&
+      !refresh &&
+      target.type !== "local" &&
+      target.type !== "personal-week"
+    ) {
+      if (!quiet) pendingView(target);
+      const saved = await getView(session.cacheScope, sectionKey(target)).catch(
+        () => null,
+      );
+      if (version !== navigationVersion || session.cacheScope !== scope) return;
+      if (saved?.value) {
+        remembered = { result: saved, offline: !navigator.onLine };
+        const age = Date.now() - Date.parse(saved.updatedAt);
+        revalidate =
+          saved.stale || !Number.isFinite(age) || age < 0 || age >= memory.ttl;
+        if (saved.value.kind === "daybook" && saved.value.homeworkSchema !== 2)
+          revalidate = true;
+        if (
+          saved.value.kind === "messages" &&
+          saved.value.messengerVersion !== 1
+        )
+          revalidate = true;
+        // Upgrade only legacy secondary section snapshots in the background.
+        // Diary caches, session identity and immediately visible content stay intact.
+        if (
+          target.type === "section" &&
+          [
+            "tasks",
+            "lessons",
+            "courses",
+            "library",
+            "my-library",
+            "news",
+            "polls",
+            "timesheet",
+            "evaluation",
+            "points",
+            "meals",
+            "wall",
+          ].includes(target.id) &&
+          saved.value.kind === "document"
+        )
+          revalidate = true;
+        memory.put(target, saved, !navigator.onLine, { fresh: !revalidate });
+      }
+    }
+    if (remembered) {
+      result = remembered.result;
+      offline = !navigator.onLine || !session.authenticated;
+    } else if (target.type === "personal-week") {
+      result = {
+        value: personalWeekModel(
+          diaryTemplate || { weeks: [], filters: [] },
+          target.week,
+        ),
+        updatedAt: new Date().toISOString(),
+      };
+    } else if (target.type === "local") {
+      result = { value: { kind: target.id, title: labels[target.id] } };
+      memory.put(target, result, offline);
+    } else {
+      if (!quiet && !remembered) pendingView(target);
+      result = await readTarget(target, refresh);
+      if (version !== navigationVersion) return;
+      offline = false;
+    }
+  } catch (e) {
+    if (version !== navigationVersion) return;
+    if (!e.network) throw e;
+    result = await getView(
+      session.cacheScope,
+      key + (target.date ? ":" + target.date : ""),
+    );
+    if (!result) throw e;
+    offline = true;
+    memory.put(target, result, true);
+    message(
+      "Офлайн: показано останні збережені дані. Операції запису недоступні.",
+    );
+  } finally {
+    if (version === navigationVersion) $("refresh").disabled = false;
+  }
+  if (version !== navigationVersion) return;
+  if (launchDate && result.value.kind === "daybook") {
+    // Cached section data is a template, not permission to show an old week.
+    // Prefer its exact-week snapshot; refresh selectors only if this week was
+    // not offered by the older template. Never relabel old School Today lessons.
+    const week = weekStart(launchDate);
+    if (
+      modelWeek(result.value) !== week &&
+      !result.value.weeks?.some(
+        (w) => w.date === week && !w.disabled && !w.personalOnly,
+      ) &&
+      session.authenticated &&
+      !offline &&
+      navigator.onLine
+    ) {
+      try {
+        result = await readTarget(rootTarget("daybook"), true);
+      } catch (e) {
+        if (!e.network) throw e;
+        offline = true;
+      }
+      if (version !== navigationVersion || session.cacheScope !== scope) return;
+    }
+    diaryTemplate = result.value;
+    if (modelWeek(result.value) === week)
+      diaryWeeks.remember(weekContext(result.value), week, result);
+    return openDiaryWeek(diaryWeekTarget(result.value, launchDate), {
+      quiet: true,
+    });
+  }
+  const beforePersonal = result;
+  if (result.value.kind === "daybook") {
+    const value = mergePersonal(
+      result.value,
+      peekPersonal(session.cacheScope) || { available: false },
+    );
+    if (value !== result.value) result = { ...result, value };
+  }
+  if (version !== navigationVersion) return;
+  if (result !== beforePersonal || !memory.get(target))
+    memory.put(target, result, offline, { fresh: !revalidate });
+  if (result.value.kind === "daybook" && result !== beforePersonal)
+    saveView(session.cacheScope, key, result).catch(() => {});
+  if (gradeLink) {
+    if (!offline) {
+      for (const form of result.value.filters || []) {
+        const values = defaultValues(form);
+        let change = false;
+        for (const field of form.fields) {
+          const wanted = gradeLink.selections?.[field.name];
+          if (
+            wanted != null &&
+            values[field.name] !== wanted &&
+            field.options?.some((o) => o.value === wanted && !o.disabled)
+          ) {
+            values[field.name] = wanted;
+            change = true;
+          }
+        }
+        if (!change) continue;
+        result = await api("/api/filters", {
+          method: "POST",
+          data: { resourceId: form.id, values },
+        });
+        if (version !== navigationVersion) return;
+        target = {
+          type: "resource",
+          id: result.navigationResourceId,
+          primary: "diary",
+        };
+        memory.put(target, result, false);
+        saveView(session.cacheScope, "resource:" + target.id, result).catch(
+          () => {},
+        );
+        if (version !== navigationVersion) return;
+        break;
+      }
+    }
+    const match = resolveGradeLink(result.value, gradeLink);
+    target = { ...target, subject: match.subject, gradeTarget: gradeLink };
+  }
+  const hadVisibleContent = !!lastResult;
+  stashView();
+  const oldKey = current && routeKey(current);
+  const retainedScroll = lessonSheet.open ? panelScroll : window.scrollY;
+  closeLessonPanel();
+  if (current && !back) history.push(current);
+  current = { ...target };
+  delete current.fromPop;
+  display(result, {
+    direction,
+    animate: !quiet && oldKey !== routeKey(current),
+    scroll:
+      refresh || (hadVisibleContent && oldKey === routeKey(current))
+        ? retainedScroll
+        : undefined,
+  });
+  if (offline)
+    message(
+      "Офлайн: показано останні збережені дані. Операції запису недоступні.",
+    );
+  $("back").hidden =
+    (!history.length &&
+      !target.subject &&
+      !settingsTitles[target.id] &&
+      target.id !== "laboratory") ||
+    (!target.subject &&
+      !settingsTitles[target.id] &&
+      target.type !== "resource" &&
+      ["daybook", "diary", "profile", "other"].includes(target.id));
+  if (!fromPop)
+    window.history[back || !hadCurrent ? "replaceState" : "pushState"](
+      {
+        target: { ...current },
+        scope: session.cacheScope,
+        depth: history.length,
+      },
+      "",
+      target.id === "laboratory"
+        ? "#profile/laboratory"
+        : "#" + primaryFor(target),
+    );
+  if (result.value.kind === "daybook") updatePersonalInBackground();
+  if (
+    revalidate &&
+    session.authenticated &&
+    navigator.onLine &&
+    !hasDraft($("view"))
+  ) {
+    const active = () =>
+      version === navigationVersion &&
+      session?.authenticated &&
+      session.cacheScope === scope;
+    syncStatus.textContent += " · оновлення…";
+    setTimeout(() => {
+      if (!active()) return;
+      readTarget(target, false, { background: true })
+        .then((answer) => {
+          if (!active() || hasDraft($("view"))) return;
+          offline = false;
+          if (
+            !answer.stale &&
+            !lastResult?.stale &&
+            answer.updatedAt &&
+            answer.updatedAt === lastResult?.updatedAt &&
+            answer.value.kind === lastResult.value.kind
+          ) {
+            memory.put(target, lastResult, false);
+            syncStatus.textContent = syncStatus.textContent.replace(
+              " · оновлення…",
+              "",
+            );
+            return;
+          }
+          const value =
+            answer.value.kind === "daybook"
+              ? mergePersonal(
+                  answer.value,
+                  peekPersonal(scope) || { available: false },
+                )
+              : answer.value;
+          stashView();
+          display(value === answer.value ? answer : { ...answer, value }, {
+            scroll: window.scrollY,
+          });
+        })
+        .catch((e) => {
+          if (active()) {
+            if (e.network) offline = true;
+            if (e.network)
+              syncStatus.textContent =
+                "Офлайн · " +
+                syncStatus.textContent.replace(" · оновлення…", "");
+            showError(e);
+            offlineControls($("view"), offline);
+          }
+        });
+    }, 300);
+  }
+}
+function changeDiaryWeek(week, { edgeDay, calendarGesture = false } = {}) {
+  const model = lastResult?.value;
+  if (!week || week.disabled || model?.kind !== "daybook") return;
+  if (calendarGesture && pendingTabIntent?.version === navigationVersion) {
+    // A fresh tab tap takes priority over an old native coast, including when
+    // Safari delivered Touch Events without the outside pointerdown signal.
+    pendingTabIntent.week = {
+      week,
+      context: weekContext(model),
+      scope: session.cacheScope,
+    };
+    return;
+  }
+  const oldDate = current.day || modelWeek(model);
+  const weekday =
+    Math.min(
+      new Date(oldDate + "T12:00:00Z").getUTCDay() || 7,
+      preferences.showWeekends ? 7 : 5,
+    ) - 1;
+  const day = plusDays(
+    week.date,
+    edgeDay === "first"
+      ? 0
+      : edgeDay === "last"
+        ? preferences.showWeekends
+          ? 6
+          : 4
+        : weekday,
+  );
+  const target = diaryWeekTarget(model, day, week);
+  openDiaryWeek(target, {
+    direction: Math.sign(week.date.localeCompare(modelWeek(model) || oldDate)),
+    calendarGesture,
+  }).catch(showError);
+}
+async function openDiaryWeek(
+  target,
+  {
+    refresh = false,
+    back = false,
+    quiet = false,
+    direction = 0,
+    calendarGesture = false,
+  } = {},
+) {
+  const version = ++navigationVersion,
+    scope = session.cacheScope;
+  const gestureLoadAt = calendarGesture ? performance.now() + 120 : null;
+  const fromPop = !!target.fromPop,
+    hadCurrent = !!current;
+  diaryWeeks.cancelQueued();
+  let result = diaryWeeks.get(target.context, target.week);
+  const template = result?.value || diaryTemplate || lastResult?.value;
+  if (!template?.weeks) throw { code: "source-handle-not-found" };
+  const preview = weekPreview(
+    template,
+    {
+      date: target.week,
+      value: target.sourceWeek || target.week,
+      personalOnly: target.personalOnly,
+    },
+    peekPersonal(scope),
+  );
+  if (result) {
+    const value = mergePersonal(
+      result.value,
+      peekPersonal(scope) || { available: false },
+    );
+    if (value !== result.value) result = { ...result, value };
+  }
+  if (!quiet)
+    message(offline ? "Офлайн: показано збережені дані та власні уроки." : "");
+  stashView();
+  closeLessonPanel();
+  if (current && !back && routeKey(current) !== routeKey(target))
+    history.push(current);
+  current = { ...target };
+  delete current.fromPop;
+  const route = current;
+  if (!result) result = preview;
+  display(result, {
+    direction,
+    animate: !quiet && !calendarGesture,
+    calendarGesture,
+    // A data selection during native calendar momentum must not scroll the
+    // containing page (Safari can interrupt the inner scroller when it does).
+    scroll: quiet || calendarGesture ? window.scrollY : undefined,
+  });
+  $("back").hidden = true;
+  if (calendarGesture) motion(document.querySelector(".lesson-list"));
+  if (!fromPop)
+    window.history[back || !hadCurrent ? "replaceState" : "pushState"](
+      { target: { ...current }, scope, depth: history.length },
+      "",
+      "#daybook",
+    );
+  const active = () =>
+    version === navigationVersion &&
+    (session.authenticated || offline) &&
+    session.cacheScope === scope &&
+    routeKey(current) === routeKey(route);
+  // Render the selected dates first, then verify the server session when an
+  // offline launch reconnects. Cached handles must never cross account scopes.
+  if (
+    navigator.onLine &&
+    !validatingSession &&
+    (!session.authenticated || offline)
+  ) {
+    try {
+      const recovered = await api("/api/session");
+      if (!active()) return;
+      if (!recovered.authenticated || recovered.cacheScope !== scope) {
+        session = recovered;
+        await showSession();
+        return;
+      }
+      session = recovered;
+      csrf = recovered.csrf;
+      authenticatedScope = recovered.cacheScope;
+      offline = false;
+      if (!quiet) message("");
+    } catch (e) {
+      if (!active()) return;
+      if (e.code === "local-session-required") {
+        session.authenticated = false;
+        await showSession();
+        return;
+      }
+      if (e.network) offline = true;
+      else {
+        showError(e);
+        return;
+      }
+    }
+  }
+  if (
+    target.personalOnly ||
+    (!refresh && result.value.homeworkSchema === 2 && diaryWeeks.fresh(result))
+  ) {
+    updatePersonalInBackground();
+    return;
+  }
+  const key = diaryWeekKey(target.context, target.week);
+  if (!diaryWeeks.get(target.context, target.week)) {
+    const saved = await getView(scope, key).catch(() => null);
+    if (!active()) return;
+    if (
+      saved?.value?.kind === "daybook" &&
+      modelWeek(saved.value) === target.week &&
+      weekContext(saved.value) === target.context
+    ) {
+      result = {
+        ...saved,
+        value: mergePersonal(
+          saved.value,
+          peekPersonal(scope) || { available: false },
+        ),
+      };
+      display(result, { scroll: window.scrollY });
+      if (
+        !refresh &&
+        !offline &&
+        result.value.homeworkSchema === 2 &&
+        diaryWeeks.fresh(result)
+      )
+        return;
+    }
+  }
+  if (offline || !navigator.onLine || !target.sourceWeek || !target.filterId) {
+    if (active() && result.value.weekLoading)
+      display(
+        {
+          ...result,
+          value: { ...result.value, weekLoading: false, weekError: true },
+        },
+        { scroll: window.scrollY },
+      );
+    return;
+  }
+  // Let quick repeated gestures settle. Only one source read plus the latest
+  // requested week can be in flight/queued; intermediate selections are skipped.
+  if (!quiet)
+    await new Promise((resolve) =>
+      setTimeout(
+        resolve,
+        calendarGesture ? Math.max(0, gestureLoadAt - performance.now()) : 120,
+      ),
+    );
+  if (!active()) return;
+  try {
+    const loaded = await diaryWeeks.load(key, async () => {
+      if (session.cacheScope !== scope || !session.authenticated) return null;
+      let answer = await api("/api/filters", {
+        method: "POST",
+        data: {
+          resourceId: target.filterId,
+          values: { ...target.filterValues, WeekDay: target.sourceWeek },
+          contextFilter: target.contextFilter,
+          refresh,
+        },
+      });
+      if (session.cacheScope !== scope || !session.authenticated) return null;
+      if (
+        answer.value?.kind !== "daybook" ||
+        modelWeek(answer.value) !== target.week ||
+        weekContext(answer.value) !== target.context
+      )
+        throw { code: "source-week-unexpected" };
+      const personal = peekPersonal(scope);
+      if (personal) {
+        const value = mergePersonal(answer.value, personal);
+        if (value !== answer.value) answer = { ...answer, value };
+      }
+      if (session.cacheScope !== scope || !session.authenticated) return null;
+      diaryWeeks.remember(target.context, target.week, answer);
+      saveView(scope, key, answer).catch(() => {});
+      return answer;
+    });
+    if (loaded && active()) {
+      display(loaded, { scroll: window.scrollY });
+      updatePersonalInBackground();
+    }
+  } catch (e) {
+    if (!active()) return;
+    if (!session.authenticated) return;
+    const visible = lastResult || result;
+    const value = mergePersonal(
+      visible.value,
+      peekPersonal(scope) || { available: false },
+    );
+    display(
+      value.weekLoading
+        ? {
+            ...visible,
+            value: { ...value, weekLoading: false, weekError: true },
+          }
+        : { ...visible, value, stale: true },
+      { scroll: window.scrollY },
+    );
+    showError(e);
+  }
+}
+function withPersonal(result) {
+  if (result.value.kind !== "daybook") return result;
+  if (!result.value.personalWeek) diaryTemplate = result.value;
+  const value = mergePersonal(result.value, peekPersonal(session.cacheScope));
+  return value === result.value ? result : { ...result, value };
+}
+async function showPersonalWeek(date) {
+  if (!validDate(date)) return;
+  const start = weekStart(date),
+    model =
+      lastResult?.value?.kind === "daybook" ? lastResult.value : diaryTemplate;
+  const offered = model?.weeks?.find(
+    (w) => w.date === start && !w.personalOnly,
+  );
+  const previousDate = model?.days?.find((d) => d.date)?.date;
+  const direction = previousDate
+    ? Math.sign(start.localeCompare(weekStart(previousDate)))
+    : 0;
+  if (offered && model.weekFilter && !offline) {
+    await applyFilter(model.weekFilter.id, {
+      ...defaultValues(model.weekFilter),
+      WeekDay: offered.value,
+    });
+    if (lastResult?.value.days?.some((d) => d.date === date)) {
+      actions.day(date);
+      return;
+    }
+    await navigate(
+      {
+        type: "personal-week",
+        id: "daybook",
+        primary: "daybook",
+        week: start,
+        day: date,
+      },
+      { direction },
+    );
+  } else
+    await navigate(
+      {
+        type: "personal-week",
+        id: "daybook",
+        primary: "daybook",
+        week: start,
+        day: date,
+      },
+      { direction },
+    );
+}
+async function editPersonal(lesson, mode = "create", date) {
+  if (offline) {
+    message(
+      "Для збереження власних записів потрібне з’єднання з SchoolToday+.",
+    );
+    return;
+  }
+  closeLessonPanel();
+  if (current?.lesson) delete current.lesson;
+  try {
+    await openPersonalEditor({
+      api,
+      scope: session.cacheScope,
+      date,
+      lesson,
+      mode,
+      onLogout: logout,
+      onSaved: async (data, selectedDate) => {
+        await rememberPersonal(session.cacheScope, data);
+        // Invalidate only diary views. Drafts in messages and other sections survive.
+        for (const [key, entry] of memory.data)
+          if (entry.result.value.kind === "daybook") memory.data.delete(key);
+        for (const [key, entry] of memory.views)
+          if (entry.result.value.kind === "daybook") memory.views.delete(key);
+        const model = lastResult?.value;
+        if (model?.kind === "daybook") {
+          const start =
+            model.personalWeek ||
+            model.weeks.find((w) => w.value === model.selectedWeek)?.date;
+          if (weekStart(selectedDate) !== start) {
+            await showPersonalWeek(selectedDate);
+            return;
+          }
+          const result = { ...lastResult, value: mergePersonal(model, data) };
+          current = { ...current, day: selectedDate };
+          display(result, { animate: true, scroll: panelScroll });
+          memory.put(current, result, false);
+          await saveView(
+            session.cacheScope,
+            current.type +
+              ":" +
+              current.id +
+              (current.week ? ":week:" + current.week : ""),
+            result,
+          ).catch(() => {});
+        }
+      },
+    });
+  } catch (e) {
+    showError(e);
+  }
+}
+let attachmentTimer,
+  attachmentPlan = 0,
+  attachmentToday = "";
+function scheduleAttachments() {
+  clearTimeout(attachmentTimer);
+  const version = ++attachmentPlan;
+  if (lastResult?.value.kind !== "daybook") {
+    attachmentFiles.pause();
+    return;
+  }
+  attachmentTimer = setTimeout(
+    () => warmAttachments(version).catch(() => {}),
+    40,
+  );
+}
+async function warmAttachments(version) {
+  const scope = session?.cacheScope,
+    model = lastResult?.value;
+  if (!scope || model?.kind !== "daybook" || version !== attachmentPlan) return;
+  const selected = current.day,
+    today = todayISO();
+  attachmentToday = today;
+  const dates = [...new Set([selected, today, plusDays(today, 1)])],
+    context = weekContext(model);
+  const valid = () =>
+    scope === session?.cacheScope &&
+    version === attachmentPlan &&
+    lastResult?.value.kind === "daybook";
+  const plans = [];
+  const missing = [];
+  for (const date of dates) {
+    const week = weekStart(date);
+    let source =
+      modelWeek(model) === week && !model.weekLoading && !model.weekError
+        ? { value: model }
+        : diaryWeeks.get(context, week);
+    if (!source)
+      source = await getView(scope, diaryWeekKey(context, week)).catch(
+        () => null,
+      );
+    if (!valid()) return;
+    if (
+      source?.value?.kind === "daybook" &&
+      modelWeek(source.value) === week &&
+      weekContext(source.value) === context &&
+      !source.value.weekError &&
+      !source.value.weekLoading
+    ) {
+      const day = source.value.days.find((d) => d.date === date);
+      if (day)
+        plans.push({
+          date,
+          lessons: day.lessons.filter(
+            (lesson) => lesson.personal || !legacyHomework(source.value),
+          ),
+          priority: date === selected ? 70 : date === today ? 30 : 25,
+        });
+    } else missing.push(date);
+  }
+  if (!valid()) return;
+  let tag = attachmentFiles.planDays(plans);
+  attachmentFiles.mount($("view"));
+  // At most today/tomorrow's missing week, using offered source filters only.
+  for (const date of missing) {
+    if (
+      !valid() ||
+      !attachmentFiles.isCurrent(tag) ||
+      !navigator.onLine ||
+      offline
+    )
+      return;
+    const target = diaryWeekTarget(model, date),
+      key = diaryWeekKey(context, target.week);
+    if (!target.sourceWeek || !target.filterId || target.personalOnly) continue;
+    let result = diaryWeeks.get(context, target.week);
+    if (!result) {
+      // Never replace the foreground week's existing queued read.
+      if (diaryWeeks.active || diaryWeeks.queued) continue;
+      result = await attachmentFiles.background(
+        key,
+        () => {
+          // Recheck at execution, not just enqueue time. Background work must
+          // never displace a newly queued foreground week. Once started, this
+          // loader can be adopted by foreground singleflight: only account
+          // changes (not route/tag changes) may invalidate its result.
+          if (
+            !valid() ||
+            !attachmentFiles.isCurrent(tag) ||
+            diaryWeeks.active ||
+            diaryWeeks.queued
+          )
+            return null;
+          return diaryWeeks.load(key, async () => {
+            if (scope !== session?.cacheScope || !session.authenticated)
+              return null;
+            const answer = await api("/api/filters", {
+              method: "POST",
+              background: true,
+              data: {
+                resourceId: target.filterId,
+                values: { ...target.filterValues, WeekDay: target.sourceWeek },
+                contextFilter: target.contextFilter,
+              },
+            });
+            if (
+              scope !== session?.cacheScope ||
+              !session.authenticated ||
+              answer.value?.kind !== "daybook" ||
+              modelWeek(answer.value) !== target.week ||
+              weekContext(answer.value) !== context
+            )
+              return null;
+            diaryWeeks.remember(context, target.week, answer);
+            saveView(scope, key, answer).catch(() => {});
+            return answer;
+          });
+        },
+        15,
+        tag,
+      );
+    }
+    if (!valid() || !attachmentFiles.isCurrent(tag)) return;
+    const day = result?.value.days.find((d) => d.date === date);
+    if (day) {
+      plans.push({
+        date,
+        lessons: day.lessons.filter(
+          (lesson) => lesson.personal || !legacyHomework(result.value),
+        ),
+        priority: date === selected ? 70 : 25,
+      });
+      tag = attachmentFiles.planDays(plans);
+      attachmentFiles.mount($("view"));
+    }
+  }
+}
+function display(
+  result,
+  { direction = 0, animate = false, scroll, calendarGesture = false } = {},
+) {
+  const previousResult = lastResult;
+  document.documentElement.classList.remove("chat-screen");
+  $("back").setAttribute("aria-label", "Назад");
+  if (
+    current?.id === "laboratory" &&
+    (!current.laboratory ||
+      ["courses", "record"].includes(current.laboratory.type))
+  )
+    $("back").setAttribute("aria-label", "До профілю");
+  lastResult = result;
+  if (
+    session?.authenticated &&
+    current &&
+    !["admin", "laboratory"].includes(current.id)
+  ) {
+    const route =
+      current.type === "local" && current.id !== "other"
+        ? rootTarget(primaryFor(current))
+        : { ...current };
+    delete route.gradeTarget;
+    delete route.lesson;
+    delete route.subject;
+    saveRoute(session.cacheScope, route).catch(() => {});
+  }
+  if (
+    result.value.kind === "daybook" &&
+    !result.value.weekLoading &&
+    !result.value.weekError &&
+    !result.value.sourceUnavailable
+  ) {
+    diaryTemplate = result.value;
+    const week = modelWeek(result.value),
+      context = weekContext(result.value);
+    if (week) diaryWeeks.remember(context, week, result);
+    if (week && session.authenticated) warmNeighborSnapshots(result);
+  }
+  const gradeMatch = current.gradeTarget
+    ? resolveGradeLink(result.value, current.gradeTarget)
+    : null;
+  if (gradeMatch) current.subject = gradeMatch.subject;
+  if (result.value.kind === "daybook") {
+    accountClass = result.value.classLabel || accountClass;
+    const chosen = selectedDay(
+      {
+        days: calendarDays(result.value, preferences.showWeekends, current.day),
+      },
+      current.day,
+    );
+    if (chosen) current.day = chosen.date || chosen.key;
+  }
+  const subject = result.value.subjects?.find((s) => s.key === current.subject);
+  $("view-title").textContent =
+    subject?.name ||
+    (current.id === "admin" ? "Адмінпанель" : null) ||
+    settingsTitles[current.id] ||
+    labels[current.id] ||
+    (result.value.title !== "School Today" ? result.value.title : null) ||
+    result.resourceTitle ||
+    "Деталі";
+  syncStatus.textContent =
+    (offline
+      ? "Офлайн · "
+      : result.stale
+        ? "Застарілий кеш · "
+        : "Оновлено · ") +
+    (result.updatedAt
+      ? new Date(result.updatedAt).toLocaleTimeString("uk-UA", {
+          timeZone: "Europe/Kiev",
+          hour: "2-digit",
+          minute: "2-digit",
+        })
+      : "");
+  if (result.value.weekLoading) syncStatus.textContent = "Оновлення тижня…";
+  syncStatus.hidden = current.type === "local";
+  headerTools.append(refreshButton);
+  bellButton.hidden = current.id !== "other";
+  $("main-content").prepend(syncStatus);
+  const cached = memory.views.get(routeKey(current));
+  const reuse = cached?.result === result;
+  const hydrateSaved =
+    !reuse &&
+    cached?.result.value.kind === "daybook" &&
+    result.value.kind === "daybook" &&
+    weekContext(cached.result.value) === weekContext(result.value) &&
+    modelWeek(cached.result.value) === modelWeek(result.value) &&
+    cached.node.dataset.showWeekends === String(preferences.showWeekends);
+  const hydrate =
+    !reuse &&
+    previousResult?.value.kind === "daybook" &&
+    result.value.kind === "daybook" &&
+    weekContext(previousResult.value) === weekContext(result.value) &&
+    (calendarGesture ||
+      modelWeek(previousResult.value) === modelWeek(result.value)) &&
+    $("view").firstElementChild?.dataset.showWeekends ===
+      String(preferences.showWeekends) &&
+    $("view").firstElementChild?.matches(".daybook-view");
+  const node = hydrate
+    ? $("view").firstElementChild
+    : reuse || hydrateSaved
+      ? cached.node
+      : renderMobile(result.value, actions, {
+          ...current,
+          session,
+          accountClass,
+          showWeekends: preferences.showWeekends,
+        });
+  if (
+    hydrate ||
+    hydrateSaved ||
+    (reuse &&
+      result.value.kind === "daybook" &&
+      (cached.day !== current.day || previousResult !== result))
+  )
+    updateDaybook(node, result.value, actions, current.day);
+  const changed = $("view").firstElementChild !== node;
+  if (reuse) resetReadFilters(node);
+  if (changed) $("view").replaceChildren(node);
+  if (reuse)
+    for (const image of node.querySelectorAll("img")) image.refreshImage?.();
+  node.mountOther?.();
+  node.mountCalendar?.({ remounted: changed });
+  node
+    .querySelector(".other-calendar")
+    ?.mountCalendar?.({ remounted: changed });
+  node.mountReport?.();
+  node.querySelector(".other-report-progress")?.mountReport?.();
+  node.querySelector(".messenger")?.mount?.();
+  if (node.matches(".messenger")) node.mount?.();
+  refreshHomeworkUI(node, actions);
+  if (current.id === "laboratory") {
+    const scope = session.cacheScope;
+    import("./laboratory.js")
+      .then(({ mountLaboratory }) => {
+        const isCurrent = () =>
+          current?.id === "laboratory" &&
+          session?.authenticated &&
+          session.cacheScope === scope;
+        if (node.isConnected && isCurrent())
+          return mountLaboratory(node, api, session, isCurrent, {
+            target: current.laboratory,
+            mediaActions: actions,
+            remember: (view) => {
+              if (!node.isConnected || !isCurrent()) return;
+              current.laboratory = { ...view };
+              window.history.replaceState(
+                { ...window.history.state, target: { ...current } },
+                "",
+              );
+            },
+            navigate: (view, { replace = false } = {}) =>
+              navigate(
+                {
+                  ...rootTarget("laboratory"),
+                  laboratory: view,
+                  context: "lab:" + view.type + ":" + (view.id || ""),
+                },
+                { back: replace, direction: 1 },
+              ).catch(showError),
+          });
+      })
+      .catch(showError);
+  }
+  if (current.id === "admin") {
+    const scope = session.cacheScope;
+    import("./admin.js")
+      .then(({ mountAdmin }) => {
+        if (
+          current?.id === "admin" &&
+          node.isConnected &&
+          session?.authenticated &&
+          session.cacheScope === scope
+        )
+          return mountAdmin(node, api, session);
+      })
+      .catch(showError);
+  }
+  if (result.value.kind === "daybook")
+    layoutDaybook(node, { remounted: changed });
+  if (current.id === "settings-push")
+    mountPushSettings(node, api).catch(() => {});
+  const settingsScope = session.cacheScope;
+  if (settingsTitles[current.id])
+    mountSettings(node, api, {
+      onWeekends: (showWeekends) => {
+        if (!session.authenticated || session.cacheScope !== settingsScope)
+          return;
+        preferences = { ...preferences, showWeekends };
+        savePreferences(session.cacheScope, preferences).catch(() => {});
+        // Discard presentation only; source and personal records remain intact.
+        for (const [key, entry] of memory.views)
+          if (entry.result.value.kind === "daybook") memory.views.delete(key);
+        if (!showWeekends) {
+          const remembered = memory.tabs.get("daybook");
+          if (
+            remembered?.day &&
+            [0, 6].includes(new Date(remembered.day + "T12:00:00Z").getUTCDay())
+          )
+            delete remembered.day;
+        }
+      },
+      onHomework: (markHomework) => {
+        if (!session.authenticated || session.cacheScope !== settingsScope)
+          return;
+        preferences = { ...preferences, markHomework };
+        savePreferences(settingsScope, preferences).catch(() => {});
+        refreshHomeworkUI(document, actions);
+      },
+      onNextHomework: (showNextHomework) => {
+        if (!session.authenticated || session.cacheScope !== settingsScope)
+          return;
+        preferences = { ...preferences, showNextHomework };
+        savePreferences(settingsScope, preferences).catch(() => {});
+        for (const [key, entry] of memory.views)
+          if (entry.result.value.kind === "daybook") memory.views.delete(key);
+        attachmentFiles.planDays([]);
+        if (
+          lastResult?.value.kind === "daybook" &&
+          $("view").firstElementChild?.matches(".daybook-view")
+        ) {
+          updateDaybook(
+            $("view").firstElementChild,
+            lastResult.value,
+            actions,
+            current.day,
+          );
+          scheduleAttachments();
+        }
+      },
+      onLogout: logout,
+    }).catch(showError);
+  const diary = result.value.kind === "daybook";
+  document.documentElement.classList.toggle("diary-screen", diary);
+  $("app-header").hidden = diary;
+  if (diary) {
+    node.querySelector(".diary-tools").append(refreshButton);
+    node.querySelector(".diary-updated").append(syncStatus);
+  }
+  scheduleAttachments();
+  nav(session.sections);
+  $("refresh").hidden = current.type === "local";
+  offlineControls($("view"), offline);
+  const y = lessonSheet.open
+    ? panelScroll
+    : (scroll ?? (reuse || hydrateSaved ? cached.scroll : 0));
+  if (!lessonSheet.open && Math.abs(window.scrollY - y) > 0.5)
+    window.scrollTo(0, y);
+  memory.remember(current, node, result, y);
+  if (animate && changed)
+    motion(diary ? node.querySelector(".lesson-list") : node, {
+      direction: diary ? 0 : direction,
+    });
+  if (hydrate && previousResult.value.weekLoading && !result.value.weekLoading)
+    motion(node.querySelector(".lesson-list"));
+  for (const row of node.querySelectorAll(".grade-target"))
+    row.classList.remove("grade-target");
+  if (current.gradeTarget) {
+    const match = gradeMatch;
+    const row = [...node.querySelectorAll(".grade-entry")].find(
+      (n) => n.dataset.gradeKey === match.grade,
+    );
+    if (row) {
+      row.classList.add("grade-target");
+      row.tabIndex = -1;
+      const route = current;
+      requestAnimationFrame(() => {
+        if (current !== route || !row.isConnected) return;
+        row.scrollIntoView({ block: "center", behavior: "instant" });
+        row.focus({ preventScroll: true });
+      });
+    } else
+      message(
+        match.status === "ambiguous"
+          ? "Є кілька однакових записів за цю дату. School Today не надає даних, щоб однозначно вибрати оцінку."
+          : "Оцінку не знайдено в доступному журналі за цей період. Можливо, дані ще не синхронізовані.",
+      );
+  }
+  if (current.lesson && diary) {
+    const lesson = result.value.days
+      .flatMap((d) => d.lessons)
+      .find((l) => l.key === current.lesson);
+    if (lesson) openLessonPanel(lesson);
+  }
+}
+async function applyFilter(id, values, { edgeDay } = {}) {
+  if (refreshButton.disabled || offline) return;
+  const version = ++navigationVersion;
+  $("refresh").disabled = true;
+  try {
+    let result = await api("/api/filters", {
+      method: "POST",
+      data: { resourceId: id, values, refresh: true },
+    });
+    result = withPersonal(result);
+    if (version !== navigationVersion) return;
+    const oldPrimary = primaryFor(current);
+    const oldDay = current.day;
+    const target = {
+      type: "resource",
+      id: result.navigationResourceId,
+      primary: oldPrimary,
+    };
+    if (result.value.kind === "daybook" && oldDay) {
+      const oldWeekday = new Date(oldDay + "T12:00:00Z").getUTCDay();
+      target.day = result.value.days.find(
+        (d) =>
+          d.date && new Date(d.date + "T12:00:00Z").getUTCDay() === oldWeekday,
+      )?.date;
+    }
+    if (edgeDay && result.value.kind === "daybook") {
+      const visible = calendarDays(result.value, preferences.showWeekends);
+      const day = edgeDay === "first" ? visible[0] : visible.at(-1);
+      target.day = day?.date || day?.key;
+    }
+    saveView(session.cacheScope, "resource:" + target.id, result).catch(
+      () => {},
+    );
+    if (version !== navigationVersion) return;
+    stashView();
+    if (current) history.push(current);
+    current = target;
+    memory.put(current, result, false);
+    display(result, {
+      animate: true,
+      direction:
+        result.value.kind === "daybook"
+          ? Math.sign(
+              String(target.day || result.value.days[0]?.date).localeCompare(
+                oldDay || "",
+              ),
+            )
+          : 0,
+    });
+    if (result.value.kind === "daybook") updatePersonalInBackground();
+    $("back").hidden = false;
+    window.history.pushState(
+      {
+        target: { ...current },
+        scope: session.cacheScope,
+        depth: history.length,
+      },
+      "",
+      "#" + oldPrimary,
+    );
+  } catch (e) {
+    if (version === navigationVersion) showError(e);
+  } finally {
+    if (version === navigationVersion) $("refresh").disabled = false;
+  }
+}
+async function openTab(target, options) {
+  const intent = {
+    primary: primaryFor(target),
+    week:
+      pendingTabIntent?.version === navigationVersion
+        ? pendingTabIntent.week
+        : undefined,
+  };
+  pendingTabIntent = intent;
+  nav(session.sections); // Move the highlight before any data read can await.
+  try {
+    const read = navigate(target, options);
+    intent.version = navigationVersion;
+    await read;
+  } catch (e) {
+    if (pendingTabIntent === intent) showError(e);
+  } finally {
+    if (pendingTabIntent === intent) {
+      pendingTabIntent = null;
+      if (session?.authenticated || offline) nav(session.sections);
+      const queued = intent.week;
+      // If the read failed, or the user returned to the diary, reconcile its
+      // real visible week without stopping or restarting calendar motion.
+      if (
+        queued &&
+        intent.version === navigationVersion &&
+        (session?.authenticated || offline) &&
+        session.cacheScope === queued.scope &&
+        primaryFor(current || {}) === "daybook" &&
+        lastResult?.value.kind === "daybook" &&
+        weekContext(lastResult.value) === queued.context &&
+        modelWeek(lastResult.value) !== queued.week.date
+      )
+        changeDiaryWeek(queued.week, { calendarGesture: true });
+    }
+  }
+}
+const actions = {
+  backSection: (id) => {
+    const target = {
+      type: ["other", "laboratory"].includes(id) ? "local" : "section",
+      id,
+      primary: "other",
+    };
+    if (id === "messages") {
+      const node = memory.views.get(routeKey(target))?.node;
+      (node?.matches(".messenger")
+        ? node
+        : node?.querySelector(".messenger")
+      )?.toConversationList?.();
+    }
+    navigate(target, { back: true, direction: -1 }).catch(showError);
+  },
+  messengerView: (node) => {
+    if (!$("view").contains(node) || lastResult?.value.kind !== "messages")
+      return;
+    const thread = node.viewMode === "thread";
+    document.documentElement.classList.toggle("chat-screen", thread);
+    syncStatus.hidden = thread;
+    $("view-title").textContent = node.pageTitle;
+    $("back").hidden = false;
+    $("back").setAttribute("aria-label", thread ? "До списку розмов" : "Назад");
+  },
+  readReportYear: async (id, values) => {
+    const scope = session.cacheScope;
+    const key = "report-year-v1:" + id + ":" + values.SchoolYearID;
+    const pendingKey = scope + ":" + key;
+    if (reads.has(pendingKey)) return reads.get(pendingKey);
+    const task = (async () => {
+      const saved = await getView(scope, key).catch(() => null);
+      if (scope !== session?.cacheScope) throw Error("Акаунт змінено");
+      if (
+        saved &&
+        (offline || Date.now() - Date.parse(saved.updatedAt) < 600_000)
+      )
+        return saved;
+      if (offline) throw Error("Цей табель ще не збережений офлайн");
+      const result = await api("/api/filters", {
+        method: "POST",
+        data: { resourceId: id, values },
+        background: true,
+      });
+      if (scope !== session?.cacheScope) throw Error("Акаунт змінено");
+      const target = {
+        type: "resource",
+        id: result.navigationResourceId,
+        primary: "other",
+      };
+      memory.put(target, result);
+      saveView(scope, key, result).catch(() => {});
+      saveView(scope, sectionKey(target), result).catch(() => {});
+      return result;
+    })().finally(() => reads.delete(pendingKey));
+    reads.set(pendingKey, task);
+    return task;
+  },
+  openReport: (result) => {
+    const target = {
+      type: "resource",
+      id: result.navigationResourceId,
+      primary: "other",
+    };
+    memory.put(target, result);
+    navigate(target, { direction: 1 }).catch(showError);
+  },
+  canSend: () => !!session?.authenticated && !offline && navigator.onLine,
+  otherAvailability: () => availabilityScope().records,
+  warmOther: () => warmOther().catch(() => {}),
+  conversation: (item, model) => {
+    const target = { type: "resource", id: item.id, primary: "other" };
+    if (item.active && lastResult?.value === model)
+      memory.put(target, { ...lastResult, value: model }, offline);
+    navigate(target, { direction: 1 }).catch(showError);
+  },
+  prefetchResource: (id) =>
+    actions.readResource(id, { background: true }).catch(() => {}),
+  readResource: async (
+    id,
+    { fresh = false, onUpdate, background = false } = {},
+  ) => {
+    const scope = session.cacheScope,
+      target = { type: "resource", id, primary: "other" };
+    let result = !fresh && memory.peek(target)?.result;
+    if (!result && !fresh) {
+      result = await getView(scope, sectionKey(target)).catch(() => null);
+      if (scope !== session?.cacheScope) throw Error("Акаунт змінено");
+      if (result) memory.put(target, result, offline, { fresh: false });
+    }
+    if (result && !fresh) {
+      const age = Date.now() - Date.parse(result.updatedAt);
+      if (
+        !offline &&
+        navigator.onLine &&
+        session.authenticated &&
+        (result.stale || !Number.isFinite(age) || age < 0 || age >= memory.ttl)
+      ) {
+        readTarget(target, false, { background: true })
+          .then((answer) => {
+            if (
+              scope === session?.cacheScope &&
+              session.authenticated &&
+              !answer.stale
+            )
+              onUpdate?.(answer.value);
+          })
+          .catch(() => {});
+      }
+    } else if (!offline && navigator.onLine)
+      result = await readTarget(target, fresh, { background });
+    if (scope !== session?.cacheScope || !result)
+      throw Error("Дані недоступні");
+    return result.value;
+  },
+  homeworkState: (ref) => ({
+    ...homeworkState(session?.cacheScope, ref),
+    enabled: preferences.markHomework !== false,
+  }),
+  showNextHomework: () => preferences.showNextHomework !== false,
+  toggleHomework: (ref) => {
+    if (
+      !(session?.authenticated || offline) ||
+      preferences.markHomework === false
+    )
+      return;
+    toggleHomework(api, session.cacheScope, ref).catch(showError);
+  },
+  admin: () =>
+    navigate(
+      { type: "local", id: "admin", primary: "profile" },
+      { direction: 1 },
+    ).catch(showError),
+  laboratory: () =>
+    navigate(rootTarget("laboratory"), { direction: 1 }).catch(showError),
+  navigationStyle: () => nav(session.sections),
+  diaryWeek: changeDiaryWeek,
+  shiftWeek: (direction, edgeDay) => {
+    if (lessonSheet.open || pendingConfirmation) return;
+    const model = lastResult?.value;
+    if (model?.kind !== "daybook") return;
+    const index = model.weeks.findIndex((w) => w.value === model.selectedWeek);
+    changeDiaryWeek(model.weeks[index + direction], { edgeDay });
+  },
+  settings: (id) =>
+    navigate({ type: "local", id, primary: "profile" }, { direction: 1 }).catch(
+      showError,
+    ),
+  personalWeek: (date) => showPersonalWeek(date).catch(showError),
+  addPersonal: (date) => editPersonal(null, "create", date),
+  editPersonal: (lesson, mode) => editPersonal(lesson, mode),
+  tab: (id) => {
+    if (id === "laboratory") {
+      actions.laboratory();
+      return;
+    }
+    const order = ["daybook", "diary", "other", "profile"];
+    const direction = Math.sign(
+      order.indexOf(id) -
+        order.indexOf(primaryFor(current || { id: "daybook" })),
+    );
+    if (
+      pendingTabIntent?.version === navigationVersion &&
+      id !== "diary" &&
+      primaryFor(current || {}) === id
+    ) {
+      const target = id === "daybook" ? { ...current } : rootTarget(id);
+      delete target.lesson;
+      openTab(target, { direction: 0 });
+      return;
+    }
+    if (id === "diary") {
+      const target = {
+        ...((primaryFor(current || {}) === "diary"
+          ? current
+          : memory.tabs.get(id)) || rootTarget(id)),
+      };
+      delete target.subject;
+      delete target.gradeTarget;
+      delete target.lesson;
+      openTab(target, {
+        direction: primaryFor(current || {}) === "diary" ? -1 : direction,
+      });
+      return;
+    }
+    if (id === "profile") {
+      if (current?.id !== "profile") openTab(rootTarget(id), { direction });
+      return;
+    }
+    if (current && primaryFor(current) === id) {
+      if (current.lesson) {
+        actions.closeLesson();
+        return;
+      }
+      if (
+        (id === "other" && current.id !== "other") ||
+        (id === "profile" && current.id !== "profile")
+      )
+        openTab(rootTarget(id));
+      return;
+    }
+    openTab(memory.tabs.get(id) || rootTarget(id), { direction });
+  },
+  section: (id) =>
+    navigate({
+      type: ["other", "laboratory"].includes(id) ? "local" : "section",
+      id,
+      primary: ["daybook", "diary", "profile", "other"].includes(id)
+        ? id
+        : primaryFor(current || { id: "other" }),
+    }).catch(showError),
+  day: (date) => {
+    if (!current || !lastResult) return;
+    if (current.day === date) return;
+    const days = lastResult.value.days;
+    const direction = Math.sign(
+      days.findIndex((d) => (d.date || d.key) === date) -
+        days.findIndex((d) => (d.date || d.key) === current.day),
+    );
+    current = { ...current, day: date };
+    const visible = calendarDays(
+      lastResult.value,
+      preferences.showWeekends,
+      date,
+    );
+    const root = $("view").firstElementChild;
+    const displayed = [...root.querySelectorAll(".date-button[data-day]")].map(
+      (b) => b.dataset.day,
+    );
+    if (visible.map((d) => d.date || d.key).join("|") !== displayed.join("|")) {
+      memory.views.delete(routeKey(current));
+      display(lastResult, { scroll: 0 });
+    } else updateDaybook(root, lastResult.value, actions, date);
+    scheduleAttachments();
+    window.scrollTo(0, 0);
+    memory.remember(
+      current,
+      $("view").firstElementChild,
+      lastResult,
+      window.scrollY,
+    );
+    memory.tabs.set(primaryFor(current), { ...current });
+    window.history.replaceState(
+      { ...window.history.state, target: { ...current } },
+      "",
+    );
+    motion(document.querySelector(".lesson-list"), { direction });
+  },
+  shiftDay: (direction) => {
+    if (
+      !current ||
+      !lastResult ||
+      lessonSheet.open ||
+      pendingConfirmation ||
+      $("refresh").disabled
+    )
+      return;
+    const model = lastResult.value;
+    if (model.kind !== "daybook") return;
+    const day = selectedDay(model, current.day);
+    const days = calendarDays(model, preferences.showWeekends, current.day);
+    const next = days[days.indexOf(day) + direction];
+    if (next) {
+      actions.day(next.date || next.key);
+      return;
+    }
+    actions.shiftWeek(direction, direction > 0 ? "first" : "last");
+  },
+  lesson: (key) => navigate({ ...current, lesson: key }).catch(showError),
+  closeLesson: (event) => {
+    if (lessonDismissal) return lessonDismissal;
+    const route = current,
+      dismissalVersion = navigationVersion;
+    lessonDismissal = closeLessonPanel({ animate: true, gesture: event?.drag })
+      .then(() => {
+        if (
+          current === route &&
+          navigationVersion === dismissalVersion &&
+          route?.lesson
+        )
+          window.history.back();
+      })
+      .finally(() => {
+        lessonDismissal = null;
+      });
+    return lessonDismissal;
+  },
+  subject: (subject) =>
+    navigate({ ...current, subject, gradeTarget: undefined }).catch(showError),
+  grade: (gradeLink) =>
+    navigate(rootTarget("diary"), { gradeLink, direction: 1 }).catch(showError),
+  clearOffline: async () => {
+    try {
+      await clearOffline();
+      attachmentFiles.clear();
+      clearLaboratoryReads(session);
+      memory.clear();
+      diaryWeeks.clear();
+      message("Збережені офлайн-дані очищено.");
+    } catch {
+      message("Не вдалося очистити офлайн-дані.");
+    }
+  },
+  logout: () => logout(),
+  calendarClass: (classId) =>
+    navigate({ type: "section", id: "calendar", classId }).catch(showError),
+  week: (date) =>
+    navigate({ type: "section", id: "timetable", date }).catch(showError),
+  image: async (id, file, { thumbnail = false } = {}) => {
+    if (thumbnail) return attachmentFiles.image({ ...file, id });
+    if (offline) return null;
+    const blob = await api(
+      "/api/files/" + encodeURIComponent(id) + "?inline=1",
+      {
+        binary: true,
+        background: true,
+      },
+    );
+    const url = URL.createObjectURL(blob);
+    setTimeout(() => URL.revokeObjectURL(url), 300_000);
+    return url;
+  },
+  attachment: (file) => attachmentFiles.renderFile(file),
+  viewImage: (file, files) => attachmentFiles.openImage(file, files),
+  homeworkAttachments: (lesson, key, options) =>
+    attachmentFiles.renderDiscovery(lesson, key, options),
+  resource: (id) =>
+    navigate({
+      type: "resource",
+      id,
+      primary: primaryFor(current || { id: "other" }),
+    }).catch(showError),
+  filter: applyFilter,
+  preview: async (id, values, files, button) => {
+    if (offline) return;
+    try {
+      let result;
+      if (files.length) {
+        const form = new FormData();
+        form.append("meta", JSON.stringify({ resourceId: id, values, button }));
+        for (const f of files) form.append(f.field, f.file);
+        result = await api("/api/actions/preview", { method: "POST", form });
+      } else
+        result = await api("/api/actions/preview", {
+          method: "POST",
+          data: { resourceId: id, values, button },
+        });
+      pendingConfirmation = result.confirmationId;
+      $("confirmation-notice").textContent = result.notice + " " + result.title;
+      const preview = el("dl", undefined, "preview-fields");
+      const names = {
+        Message: "Повідомлення",
+        HomeworkAnswer: "Відповідь",
+        SendPush: "Сповіщення одержувачу",
+        text: "Текст",
+        RemovedFiles: "Видалити вкладення",
+      };
+      for (const f of result.fields) {
+        preview.append(
+          el("dt", names[f.name] || f.label || f.name),
+          el(
+            "dd",
+            f.displayValue ??
+              (Array.isArray(f.value) ? f.value.join(", ") : String(f.value)),
+          ),
+        );
+      }
+      for (const f of result.files) {
+        preview.append(
+          el("dt", "Файл"),
+          el("dd", f.name + " · " + Math.ceil(f.size / 1024) + " КБ"),
+        );
+      }
+      $("confirmation-fields").replaceChildren(preview);
+      $("confirmation").showModal();
+    } catch (e) {
+      showError(e);
+    }
+  },
+  download: async (id, label) => {
+    try {
+      const blob = await api("/api/files/" + encodeURIComponent(id), {
+        binary: true,
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = label || "attachment";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 30_000);
+    } catch (e) {
+      showError(e);
+    }
+  },
+};
+$("login-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const form = e.currentTarget;
+  const button = form.querySelector("button");
+  button.disabled = true;
+  const values = Object.fromEntries(new FormData(form));
+  values.RememberMe = form.elements.RememberMe.checked;
+  try {
+    session = await api("/api/auth/login", { method: "POST", data: values });
+    if (session.authenticated) announceAccountChange();
+    for (const input of form.querySelectorAll("input:not([type=checkbox])"))
+      input.value = "";
+    await showSession();
+  } catch (e) {
+    showError(e);
+  } finally {
+    for (const key of Object.keys(values)) values[key] = "";
+    button.disabled = false;
+  }
+});
+$("refresh").addEventListener("click", async () => {
+  const laboratoryRoot = $("view").querySelector(".lab-workspace");
+  if (current?.id === "laboratory" && laboratoryRoot?.refreshLaboratory) {
+    if (laboratoryRoot.beforeLeave && !(await laboratoryRoot.beforeLeave()))
+      return;
+    laboratoryRoot
+      .refreshLaboratory(current.laboratory, { fresh: true })
+      .catch(showError);
+    return;
+  }
+  if (lastResult?.value.kind === "daybook") attachmentFiles.refresh();
+  if (current)
+    navigate(current, { refresh: true, back: true }).catch(showError);
+});
+$("back").addEventListener("click", () => {
+  if (
+    current?.id === "laboratory" &&
+    (!current.laboratory ||
+      ["courses", "record"].includes(current.laboratory.type)) &&
+    history.at(-1)?.id !== "profile"
+  ) {
+    navigate(rootTarget("profile"), { back: true, direction: -1 }).catch(
+      showError,
+    );
+    return;
+  }
+  if (
+    $("view")
+      .querySelector(".messenger,.report-browser,.course-browser")
+      ?.localBack?.()
+  )
+    return;
+  if (current?.subject && primaryFor(current) === "diary") {
+    const target = { ...current };
+    delete target.subject;
+    delete target.gradeTarget;
+    navigate(target, { back: true, direction: -1 }).catch(showError);
+    return;
+  }
+  if (settingsTitles[current?.id]) {
+    const target =
+      current.id === "settings"
+        ? rootTarget("profile")
+        : { type: "local", id: "settings", primary: "profile" };
+    navigate(target, { back: true, direction: -1 }).catch(showError);
+    return;
+  }
+  if (window.history.state?.scope === session?.cacheScope) {
+    window.history.back();
+    return;
+  }
+  const target = history.pop();
+  if (target) navigate(target, { back: true }).catch(showError);
+});
+function cancelPending() {
+  if (pendingConfirmation)
+    api("/api/actions/cancel", {
+      method: "POST",
+      data: { confirmationId: pendingConfirmation },
+    }).catch(showError);
+  $("confirmation").close();
+  pendingConfirmation = null;
+  $("confirmation-fields").replaceChildren();
+  $("confirmation-notice").textContent = "";
+}
+$("cancel-action").addEventListener("click", cancelPending);
+$("confirmation").addEventListener("cancel", (event) => {
+  event.preventDefault();
+  cancelPending();
+});
+$("confirm-action").addEventListener("click", async () => {
+  if (!pendingConfirmation) return;
+  const button = $("confirm-action");
+  button.disabled = true;
+  const confirmationId = pendingConfirmation;
+  pendingConfirmation = null;
+  try {
+    const result = await api("/api/actions/confirm", {
+      method: "POST",
+      data: { confirmationId, confirm: true },
+    });
+    clearLaboratoryReads(session);
+    memory.clear();
+    diaryWeeks.clear();
+    $("confirmation").close();
+    if (result.value) display(result);
+    else if (current) await navigate(current, { refresh: true, back: true });
+    message(
+      result.outcome === "rejected"
+        ? "School Today відхилив дію. Перевір форму."
+        : result.completed
+          ? "Виконання підтверджено School Today."
+          : "School Today повернув відповідь. Успішність зміни потрібно перевірити у даних.",
+    );
+  } catch (e) {
+    showError(e);
+    $("confirmation").close();
+  } finally {
+    button.disabled = false;
+    $("confirmation-fields").replaceChildren();
+    $("confirmation-notice").textContent = "";
+  }
+});
+async function logout() {
+  clearLaboratoryReads(session);
+  clearTimeout(backgroundTimer);
+  clearTimeout(personalRefreshTimer);
+  activitySession(api, null);
+  navigationVersion++;
+  current = null;
+  history = [];
+  try {
+    await api("/api/auth/logout", { method: "POST", data: {} });
+    session.authenticated = false;
+    reads.clear();
+    await clearPushDevice().catch(() => {});
+    closeLessonPanel();
+    clearLaboratoryReads(session);
+    memory.clear();
+    diaryWeeks.clear();
+    await clearOffline();
+    sessionStorage.removeItem("vtodayClient");
+    announceAccountChange();
+    location.reload();
+  } catch (e) {
+    showError(e);
+  }
+}
+$("back").append(icon("back"));
+$("refresh").append(icon("refresh"));
+$("close-lesson").append(icon("close"));
+$("close-lesson").addEventListener("click", actions.closeLesson);
+lessonSheet.addEventListener("cancel", (e) => {
+  e.preventDefault();
+  actions.closeLesson();
+});
+function announceAccountChange() {
+  // A nonce only; no identity, tokens or account data enter localStorage.
+  try {
+    localStorage.setItem("vtoday-auth-change", crypto.randomUUID());
+  } catch {}
+}
+window.addEventListener("storage", (event) => {
+  if (event.key !== "vtoday-auth-change") return;
+  navigationVersion++;
+  clearLaboratoryReads(session);
+  memory.clear();
+  diaryWeeks.clear();
+  closeLessonPanel();
+  $("view").replaceChildren();
+  $("workspace").hidden = true;
+  sessionStorage.removeItem("vtodayClient");
+  location.reload();
+});
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) location.reload();
+});
+lessonSheet.addEventListener("click", (e) => {
+  if (e.target === lessonSheet) actions.closeLesson();
+});
+
+keyboardViewport();
+window.addEventListener("offline", () => {
+  offline = true;
+  if (current) {
+    message(
+      "Офлайн: показано останні збережені дані. Операції запису недоступні.",
+    );
+    offlineControls($("view"), true);
+    if (lessonSheet.open) offlineControls($("lesson-content"), true);
+  }
+});
+window.addEventListener("popstate", (event) => {
+  history = history.slice(0, event.state?.depth || 0);
+  const target =
+    event.state?.scope === session?.cacheScope
+      ? event.state.target
+      : ["laboratory", "profile/laboratory"].includes(location.hash.slice(1))
+        ? rootTarget("laboratory")
+        : rootTarget("daybook");
+  if (session?.authenticated || offline)
+    navigate({ ...target, fromPop: true }, { back: true }).catch(showError);
+});
+async function cachedLaunch() {
+  const scope = await offlineScope().catch(() => null);
+  if (!scope) return false;
+  const savedDiary = await getView(scope, "section:daybook").catch(() => null);
+  if (!savedDiary?.value) return false;
+  session = { cacheScope: scope, authenticated: false };
+  authenticatedScope = scope;
+  offline = true;
+  $("login").hidden = true;
+  $("workspace").hidden = false;
+  $("app-header").hidden = false;
+  nav(
+    Object.keys(labels)
+      .filter((id) => id !== "other")
+      .map((id) => ({
+        id,
+        title: labels[id],
+        available: true,
+      })),
+  );
+  const [savedPreferences] = await Promise.all([
+    getPreferences(scope).catch(() => ({ showWeekends: false })),
+    primePersonal(scope),
+  ]);
+  preferences = savedPreferences;
+  if (savedDiary.value.kind === "daybook") diaryTemplate = savedDiary.value;
+  await navigateLaunch().catch(showError);
+  if (validatingSession && navigator.onLine)
+    message("Збережені дані · перевіряємо сеанс…");
+  return true;
+}
+let restoredShell = false;
+try {
+  if (boot.session) session = boot.session;
+  else {
+    validatingSession = true;
+    // Attach both handlers immediately; offline IndexedDB can finish later
+    // than an authentication rejection without causing an unhandled promise.
+    const recovery = api("/api/session").then(
+      (value) => ({ value }),
+      (error) => ({ error }),
+    );
+    restoredShell = await cachedLaunch();
+    const result = await recovery;
+    validatingSession = false;
+    if (result.error) throw result.error;
+    session = result.value;
+  }
+  await showSession();
+  if (restoredShell && session.authenticated && current) {
+    message("");
+    navigate(current, { back: true, quiet: true }).catch(showError);
+  }
+} catch (e) {
+  validatingSession = false;
+  if (
+    e.code === "local-session-required" &&
+    boot.clientToken &&
+    clientToken !== boot.clientToken
+  ) {
+    clientToken = boot.clientToken;
+    sessionStorage.setItem("vtodayClient", clientToken);
+    try {
+      session = await api("/api/session");
+      await showSession();
+    } catch (error) {
+      showError(error);
+    }
+  } else if (e.network) {
+    if (!restoredShell) restoredShell = await cachedLaunch();
+    if (!restoredShell) {
+      session = { authenticated: false };
+      $("login").hidden = true;
+      $("workspace").hidden = false;
+      $("app-header").hidden = false;
+    }
+    message("Сервер недоступний. Можна відкрити раніше збережені розділи.");
+  } else if (
+    restoredShell &&
+    [
+      "local-session-required",
+      "session-expired",
+      "vtoday-access-blocked",
+    ].includes(e.code)
+  ) {
+    session.authenticated = false;
+    await showSession();
+  } else showError(e);
+}
+async function openPush(id) {
+  if (!/^[a-f0-9]{32}$/.test(id || "")) return;
+  if (!session?.authenticated) {
+    pendingPush = id;
+    return;
+  }
+  if (document.getElementById("personal-editor")?.open) {
+    pendingPush = id;
+    return;
+  }
+  try {
+    const target = await api("/api/push/open", {
+      method: "POST",
+      data: { id },
+    });
+    if (target.resourceId) await actions.resource(target.resourceId);
+    else {
+      await navigate(
+        {
+          ...rootTarget(target.section || "notifications"),
+          day: target.day,
+          date: target.date,
+        },
+        { refresh: true, gradeLink: target.gradeLink },
+      );
+      const model = lastResult?.value;
+      if (
+        target.week &&
+        model?.kind === "daybook" &&
+        model.selectedWeek !== target.week &&
+        model.weeks.some((w) => w.value === target.week) &&
+        model.weekFilter
+      )
+        await applyFilter(model.weekFilter.id, {
+          ...defaultValues(model.weekFilter),
+          WeekDay: target.week,
+        });
+      if (
+        target.day &&
+        lastResult?.value?.days?.some((d) => d.date === target.day)
+      )
+        actions.day(target.day);
+    }
+  } catch {
+    message(
+      "Сповіщення вже недоступне або належить попередньому входу. Онови потрібний розділ.",
+    );
+  }
+}
+async function consumePushLaunch() {
+  const id = pendingPush;
+  pendingPush = null;
+  window.history.replaceState(
+    window.history.state,
+    "",
+    location.pathname + location.hash,
+  );
+  await openPush(id);
+}
+navigator.serviceWorker?.addEventListener("message", (event) => {
+  if (event.data?.type === "push-open") openPush(event.data.id).catch(() => {});
+});
+window.addEventListener("personal-editor-closed", () => {
+  if (pendingPush && session?.authenticated)
+    consumePushLaunch().catch(() => {});
+});
+function markToday() {
+  const today = todayISO();
+  if (today !== attachmentToday) scheduleAttachments();
+  for (const b of document.querySelectorAll(".date-button")) {
+    const current = b.dataset.day === today;
+    b.classList.toggle("today", current);
+    if (current) b.setAttribute("aria-current", "date");
+    else b.removeAttribute("aria-current");
+  }
+}
+document.addEventListener("visibilitychange", async () => {
+  if (document.hidden) return;
+  if (session?.authenticated)
+    flushHomework(api, session.cacheScope).catch(showError);
+  markToday();
+  const previousWeekends = preferences.showWeekends;
+  if (session?.authenticated) await syncPreferences();
+  if (
+    previousWeekends !== preferences.showWeekends &&
+    lastResult?.value.kind === "daybook"
+  ) {
+    memory.views.delete(routeKey(current));
+    display(lastResult, { scroll: window.scrollY });
+  }
+  if (
+    !session?.authenticated ||
+    offline ||
+    lastResult?.value.kind !== "daybook" ||
+    document.getElementById("personal-editor")?.open
+  )
+    return;
+  const scope = session.cacheScope,
+    route = current;
+  try {
+    const state = await loadPersonal(api, scope, { background: true });
+    if (current !== route || session.cacheScope !== scope || document.hidden)
+      return;
+    const value = mergePersonal(lastResult.value, state);
+    if (value === lastResult.value) return;
+    const result = { ...lastResult, value };
+    display(result, { scroll: window.scrollY });
+    memory.put(current, result, false);
+  } catch {}
+});
+setInterval(markToday, 60_000);
+window.addEventListener("vtoday-homework-change", (event) => {
+  if (event.detail.scope === session?.cacheScope)
+    refreshHomeworkUI(document, actions);
+});
+window.addEventListener("online", () => {
+  (async () => {
+    const scope = session?.cacheScope;
+    if (!scope) return;
+    if (!session.authenticated) {
+      const recovered = await api("/api/session");
+      if (session?.cacheScope !== scope) return;
+      if (!recovered.authenticated || recovered.cacheScope !== scope) {
+        session = recovered;
+        await showSession();
+        return;
+      }
+      session = recovered;
+      csrf = recovered.csrf;
+      authenticatedScope = recovered.cacheScope;
+    }
+    offline = false;
+    offlineControls($("view"), false);
+    await flushHomework(api, scope);
+  })().catch(showError);
+});
+// Synchronize the viewed section only; no background writes or whole-account crawl.
+setInterval(async () => {
+  if (
+    syncing ||
+    document.hidden ||
+    offline ||
+    !session?.authenticated ||
+    !["section", "diary-week"].includes(current?.type) ||
+    !["daybook", "timetable", "notifications"].includes(current.id) ||
+    pendingConfirmation ||
+    lessonSheet.open ||
+    document.getElementById("personal-editor")?.open ||
+    $("refresh").disabled ||
+    $("view").contains(document.activeElement) ||
+    [...$("view").querySelectorAll("input")].some(
+      (i) => i.value !== i.defaultValue,
+    )
+  )
+    return;
+  syncing = true;
+  try {
+    await navigate(current, { refresh: true, back: true, quiet: true });
+  } catch (e) {
+    showError(e);
+  } finally {
+    syncing = false;
+  }
+}, 120_000);

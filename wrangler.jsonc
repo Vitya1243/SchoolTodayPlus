@@ -1,0 +1,73 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "schooltodayplus-selfhost",
+  "main": "cloud/worker.mjs",
+  "compatibility_date": "2026-10-15",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "build": { "command": "node tools/build-web.mjs" },
+  "vars": {
+    "PUBLIC_ORIGIN": "http://localhost:8787",
+    "APP_MODE": "public",
+  },
+  "assets": {
+    "directory": "web",
+    "binding": "ASSETS",
+    "html_handling": "none",
+    "run_worker_first": [
+      "/",
+      "/index.html",
+      "/api/*",
+      "/health",
+      "/lesson-frame.html",
+    ],
+  },
+  "durable_objects": {
+    "bindings": [
+      { "name": "PERSONAL_APP", "class_name": "PersonalApp" },
+      { "name": "USER_APPS", "class_name": "PublicSessionApp" },
+      { "name": "LOGIN_GUARD", "class_name": "LoginGuard" },
+      { "name": "PUSH_QUOTA", "class_name": "PushQuota" },
+      { "name": "NOTEBOOKS", "class_name": "PersonalNotebook" },
+      { "name": "ADMIN_CONTROL", "class_name": "AdminControl" },
+    ],
+  },
+  "migrations": [
+    { "tag": "v1-personal-sqlite", "new_sqlite_classes": ["PersonalApp"] },
+    {
+      "tag": "v2-isolated-browsers",
+      "new_sqlite_classes": ["PublicSessionApp", "LoginGuard"],
+    },
+    { "tag": "v3-web-push-budget", "new_sqlite_classes": ["PushQuota"] },
+    {
+      "tag": "v4-personal-notebooks",
+      "new_sqlite_classes": ["PersonalNotebook"],
+    },
+    { "tag": "v5-admin-control", "new_sqlite_classes": ["AdminControl"] },
+  ],
+  "ratelimits": [
+    {
+      "name": "PUBLIC_REQUESTS",
+      "namespace_id": "1001",
+      "simple": { "limit": 180, "period": 60 },
+    },
+    {
+      "name": "AUTH_ATTEMPTS",
+      "namespace_id": "1002",
+      "simple": { "limit": 8, "period": 60 },
+    },
+    {
+      "name": "AUTH_NETWORK",
+      "namespace_id": "1003",
+      "simple": { "limit": 120, "period": 60 },
+    },
+    {
+      "name": "NEW_BROWSERS",
+      "namespace_id": "1004",
+      "simple": { "limit": 120, "period": 60 },
+    },
+  ],
+  "observability": { "enabled": false },
+  "send_metrics": false,
+}

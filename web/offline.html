@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="uk">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#f1f3f1" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="SchoolToday+" />
+    <title>SchoolToday+ — шкільний щоденник</title>
+    <link rel="manifest" href="/manifest.webmanifest?v=20261022-final-icon" />
+    <link
+      rel="icon"
+      type="image/png"
+      sizes="32x32"
+      href="/favicon-schooltodayplus-v2.png?v=20261022-final-icon"
+    />
+    <link
+      rel="apple-touch-icon"
+      sizes="180x180"
+      href="/apple-touch-icon.png?v=20261022-final-icon"
+    />
+    <link
+      rel="apple-touch-icon"
+      sizes="167x167"
+      href="/apple-touch-icon-167.png?v=20261022-final-icon"
+    />
+    <link
+      rel="apple-touch-icon"
+      sizes="152x152"
+      href="/apple-touch-icon-152.png?v=20261022-final-icon"
+    />
+    <link rel="modulepreload" href="/start.bundle.js" />
+    <script src="/appearance.js"></script>
+    <link rel="stylesheet" href="/themes.221d1ebbe5f32f4a.css" />
+    <link rel="stylesheet" href="/style.4a1aee540467e854.css" />
+    <link rel="stylesheet" href="/glass.21af42004171c686.css" />
+    <link rel="stylesheet" href="/admin.9b5b98a82a2651b4.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#view">До вмісту</a>
+    <div class="app-shell">
+      <header id="app-header" class="app-header" hidden>
+        <div class="title-row">
+          <button
+            id="back"
+            class="icon-button"
+            type="button"
+            aria-label="Назад"
+            hidden
+          ></button>
+          <div>
+            <span class="brand">SchoolToday+</span>
+            <h1 id="view-title">Щоденник</h1>
+          </div>
+        </div>
+        <div class="header-actions">
+          <button
+            id="refresh"
+            class="icon-button"
+            type="button"
+            aria-label="Оновити дані"
+          ></button>
+        </div>
+      </header>
+      <div id="notice" class="notice" role="status" aria-live="polite"></div>
+      <section id="login" class="login-shell" hidden>
+        <div class="login-brand">SchoolToday+</div>
+        <h1>Шкільний день —<br />усе під рукою.</h1>
+        <p class="login-intro">
+          Увійди зі своїм учнівським акаунтом School Today.
+        </p>
+        <form id="login-form">
+          <div id="login-fields"></div>
+          <label class="remember-label"
+            ><input
+              type="checkbox"
+              name="RememberMe"
+              value="true"
+              checked
+            /><span>Залишатися в акаунті</span></label
+          >
+          <button class="primary-button full-width" type="submit">
+            Увійти
+          </button>
+        </form>
+        <p class="login-footnote">
+          Неофіційний клієнт School Today. Дані обробляються сервером
+          SchoolToday+ на Cloudflare. Пароль не зберігається. Для повторного
+          входу після завершення сесії введи його особисто.
+        </p>
+        <p class="login-footnote">
+          <a href="/privacy.html">Конфіденційність</a>
+        </p>
+      </section>
+      <div id="workspace" hidden>
+        <main id="main-content">
+          <p id="sync-status" class="sync-status" aria-live="polite"></p>
+          <div id="view"></div>
+        </main>
+        <div id="navigation">
+          <nav id="sections" aria-label="Основні розділи"></nav>
+        </div>
+      </div>
+    </div>
+    <dialog id="lesson-sheet" aria-labelledby="lesson-title">
+      <div class="lesson-panel">
+        <div class="sheet-grip" aria-hidden="true"><span></span></div>
+        <header class="sheet-header">
+          <h2 id="lesson-title">Урок</h2>
+          <button
+            id="close-lesson"
+            type="button"
+            class="icon-button"
+            aria-label="Закрити урок"
+            autofocus
+          ></button>
+        </header>
+        <div id="lesson-content"></div>
+      </div>
+    </dialog>
+    <dialog id="confirmation" aria-labelledby="confirmation-heading">
+      <h2 id="confirmation-heading">Підтвердження дії</h2>
+      <p id="confirmation-notice"></p>
+      <div id="confirmation-fields"></div>
+      <div class="dialog-actions">
+        <button id="cancel-action" class="secondary-button" type="button">
+          Скасувати</button
+        ><button id="confirm-action" class="primary-button" type="button">
+          Підтвердити
+        </button>
+      </div>
+    </dialog>
+    <script id="bootstrap" type="application/json">
+      { "offline": true }
+    </script>
+    <script type="module" src="/start.dd10f0d9424d17b2.js"></script>
+  </body>
+</html>

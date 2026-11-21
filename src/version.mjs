@@ -1,0 +1,1 @@
+export const ADAPTER_VERSION = "2026-10-18.1";

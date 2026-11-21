@@ -1,0 +1,371 @@
+import { dragSpring } from "./drag-physics.js";
+import { bindDismissDrag } from "./dismiss-drag.js";
+import { el, button, icon } from "./ui.js";
+
+export function openAttachmentGallery({
+  photos,
+  index,
+  load,
+  save,
+  thumbnail,
+  active,
+  onClose,
+  touch = false,
+  errorText = () => "Не вдалося завантажити фото. Перевір з’єднання.",
+}) {
+  const dialog = el(
+      "dialog",
+      undefined,
+      "attachment-viewer attachment-gallery",
+    ),
+    header = el("div", undefined, "attachment-viewer-header"),
+    counter = el("strong", undefined, "gallery-counter"),
+    scroller = el("div", undefined, "gallery-scroller");
+  dialog.setAttribute("aria-label", "Фотографії домашнього завдання");
+  counter.setAttribute("aria-live", "polite");
+  const zoom = button("", () => toggleZoom(), "icon-button"),
+    download = button(
+      "Зберегти",
+      async () => {
+        const at = current;
+        try {
+          const entry =
+            prepared.get(at) || (await load(photos[at], 100, "gallery"));
+          if (alive()) save(entry, photos[at]);
+        } catch {
+          status.textContent = "Не вдалося завантажити оригінал.";
+        }
+      },
+      "text-button",
+    ),
+    close = button("", () => dialog.close(), "icon-button");
+  zoom.append(icon("zoom"));
+  zoom.setAttribute("aria-label", "Збільшити фото");
+  zoom.setAttribute("aria-pressed", "false");
+  close.append(icon("close"));
+  close.setAttribute("aria-label", "Закрити фото");
+  close.autofocus = !touch;
+  if (touch) {
+    dialog.autofocus = true;
+  }
+  header.append(counter, zoom, download, close);
+  const status = el("p", "", "attachment-status gallery-status");
+  status.setAttribute("role", "status");
+  let current = Math.max(0, Math.min(index, photos.length - 1)),
+    closed = false,
+    raf = null,
+    zoomed = false,
+    preloadVersion = 0;
+  const prepared = new Map(),
+    preparing = new Map();
+  const smallGallery = photos.length <= 10;
+  const limits = { count: 12, bytes: 64_000_000, pixels: 40_000_000 };
+  const alive = () => !closed && active();
+  let dragAnimation = null,
+    dragVersion = 0,
+    dragBase = 0,
+    dragBaseX = 0,
+    dragOpacity = 1;
+  function clearDrag() {
+    scroller.style.transform = "";
+    header.style.opacity = "";
+    status.style.opacity = "";
+    dialog.style.removeProperty("--dismiss-opacity");
+    dialog.style.removeProperty("--dismiss-alpha");
+    dialog.style.removeProperty("--dismiss-duration");
+    delete dialog.dataset.dragging;
+    delete dialog.dataset.dragSettling;
+  }
+  const drag = bindDismissDrag(dialog, {
+    diagonal: true,
+    enabled: () =>
+      alive() &&
+      !zoomed &&
+      (window.visualViewport?.scale || 1) <= 1.01 &&
+      dialog.dataset.dragSettling !== "closing",
+    canStart: (event) =>
+      !!event.target.closest(".gallery-scroller,.attachment-viewer-header"),
+    height: () => dialog.clientHeight,
+    onStart: () => {
+      const matrix = getComputedStyle(scroller).transform;
+      dragBase = matrix === "none" ? 0 : new DOMMatrixReadOnly(matrix).m42;
+      dragBaseX = matrix === "none" ? 0 : new DOMMatrixReadOnly(matrix).m41;
+      const opacity = Number(getComputedStyle(dialog, "::backdrop").opacity);
+      dragOpacity = Number.isFinite(opacity) ? opacity : 1;
+      dragVersion++;
+      dragAnimation?.cancel();
+      for (const a of dialog.getAnimations()) a.finish();
+      delete dialog.dataset.dragSettling;
+      dialog.dataset.dragging = "true";
+    },
+    onMove: (distance, progress, offset) => {
+      scroller.style.transform = `translate3d(${dragBaseX + (offset?.x || 0)}px,${dragBase + distance}px,0)`;
+      const opacity = dragOpacity * (1 - progress);
+      dialog.style.setProperty("--dismiss-opacity", String(opacity));
+      dialog.style.setProperty("--dismiss-alpha", `${opacity * 100}%`);
+      header.style.opacity = String(opacity);
+      status.style.opacity = String(opacity);
+    },
+    onEnd: (gesture) => settleDrag(gesture.dismiss, gesture),
+    onCancel: () => settleDrag(false),
+  });
+  function settleDrag(dismiss, gesture = {}) {
+    if (!alive()) return;
+    const from = getComputedStyle(scroller).transform,
+      token = ++dragVersion;
+    const matrix = from === "none" ? null : new DOMMatrixReadOnly(from);
+    const { frames, ...timing } = dragSpring({
+      x: matrix?.m41 || 0,
+      y: matrix?.m42 || 0,
+      vx: gesture.velocityX || 0,
+      vy: gesture.velocity || 0,
+      height: dialog.clientHeight,
+      dismiss,
+    });
+    dialog.style.setProperty("--dismiss-duration", `${timing.duration}ms`);
+    delete dialog.dataset.dragging;
+    dialog.dataset.dragSettling = dismiss ? "closing" : "returning";
+    const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    dialog.style.setProperty("--dismiss-opacity", dismiss ? "0" : "1");
+    dialog.style.setProperty("--dismiss-alpha", dismiss ? "0%" : "100%");
+    header.style.opacity = dismiss ? "0" : "1";
+    status.style.opacity = dismiss ? "0" : "1";
+    if (reduce || !scroller.animate) {
+      if (dismiss) dialog.close();
+      else clearDrag();
+      return;
+    }
+    dragAnimation = scroller.animate(frames, timing);
+    dragAnimation.finished
+      .then(() => {
+        if (!alive() || token !== dragVersion) return;
+        if (dismiss) dialog.close();
+        else {
+          clearDrag();
+          dragAnimation.cancel();
+          dragAnimation = null;
+        }
+      })
+      .catch(() => {});
+  }
+  const pages = photos.map((photo, i) => {
+    const page = el("div", undefined, "gallery-page"),
+      image = el("img");
+    page.setAttribute("role", "group");
+    page.setAttribute("aria-label", `${i + 1} з ${photos.length}`);
+    image.alt = photo.label || `Фото ${i + 1}`;
+    image.decoding = "async";
+    image.draggable = false;
+    const small = thumbnail(photo);
+    if (small) image.src = small;
+    else image.hidden = true;
+    page.append(image);
+    scroller.append(page);
+    page.addEventListener("dblclick", (event) => {
+      event.preventDefault();
+      if (i === current) toggleZoom();
+    });
+    return { page, image, original: null };
+  });
+  function toggleZoom() {
+    zoomed = !zoomed;
+    scroller.classList.toggle("gallery-zoomed", zoomed);
+    pages[current].page.classList.toggle("photo-zoomed", zoomed);
+    zoom.setAttribute("aria-pressed", String(zoomed));
+    zoom.setAttribute(
+      "aria-label",
+      zoomed ? "Зменшити фото" : "Збільшити фото",
+    );
+    if (!zoomed) {
+      pages[current].page.scrollTo(0, 0);
+      scroller.scrollLeft = current * scroller.clientWidth;
+    }
+  }
+  function resetZoom() {
+    if (zoomed) toggleZoom();
+  }
+  function release(at) {
+    const entry = prepared.get(at);
+    if (!entry) return;
+    prepared.delete(at);
+    pages[at].original = null;
+    const small = thumbnail(photos[at]);
+    if (small) {
+      pages[at].image.src = small;
+      pages[at].image.hidden = false;
+    } else {
+      pages[at].image.removeAttribute("src");
+      pages[at].image.hidden = true;
+    }
+    URL.revokeObjectURL(entry.url);
+  }
+  function trim() {
+    let bytes = 0,
+      pixels = 0;
+    for (const entry of prepared.values()) {
+      bytes += entry.blob.size;
+      pixels += entry.pixels;
+    }
+    const oldest = [...prepared.keys()]
+      .filter((at) => at !== current)
+      .sort((a, b) => Math.abs(b - current) - Math.abs(a - current));
+    while (
+      oldest.length &&
+      (prepared.size > limits.count ||
+        bytes > limits.bytes ||
+        pixels > limits.pixels)
+    ) {
+      const at = oldest.shift(),
+        entry = prepared.get(at);
+      bytes -= entry.blob.size;
+      pixels -= entry.pixels;
+      release(at);
+    }
+  }
+  function ensure(at, priority = 75) {
+    if (prepared.has(at)) return Promise.resolve(prepared.get(at));
+    if (preparing.has(at)) {
+      // Promote a queued neighbour when it becomes the selected photo. The
+      // underlying byte queue is singleflight, so this does not fetch twice.
+      if (priority >= 90) load(photos[at], priority, "gallery").catch(() => {});
+      return preparing.get(at);
+    }
+    const task = (async () => {
+      const source = await load(
+        photos[at],
+        priority,
+        priority >= 90 ? "gallery" : "gallery-neighbor",
+      );
+      if (!alive()) return null;
+      // The dialog owns these URLs independently of the three-file service
+      // cache. Evicting a service cache entry cannot invalidate a visible page.
+      const url = URL.createObjectURL(source.blob),
+        probe = new Image();
+      probe.decoding = "async";
+      probe.src = url;
+      try {
+        await probe.decode();
+      } catch (error) {
+        URL.revokeObjectURL(url);
+        throw error;
+      }
+      if (!alive()) {
+        URL.revokeObjectURL(url);
+        return null;
+      }
+      const entry = {
+        ...source,
+        url,
+        pixels: probe.naturalWidth * probe.naturalHeight,
+      };
+      prepared.set(at, entry);
+      pages[at].original = url;
+      pages[at].image.src = url;
+      pages[at].image.hidden = false;
+      trim();
+      return entry;
+    })().finally(() => preparing.delete(at));
+    preparing.set(at, task);
+    return task;
+  }
+  function select(next) {
+    next = Math.max(0, Math.min(next, photos.length - 1));
+    if (next !== current) {
+      resetZoom();
+      current = next;
+    }
+    counter.textContent = `${current + 1} / ${photos.length}`;
+    const at = current;
+    status.textContent = prepared.has(at) ? "" : "Завантаження оригіналу…";
+    ensure(at, 100)
+      .then((entry) => {
+        if (!alive() || current !== at || !entry) return;
+        dialog.dataset.url = entry.url;
+        status.textContent = "";
+        const upcoming = smallGallery
+          ? photos
+              .map((_, i) => i)
+              .filter((i) => i !== at)
+              .sort((a, b) => Math.abs(a - at) - Math.abs(b - at))
+          : [at + 1, at - 1].filter((i) => photos[i]);
+        const token = ++preloadVersion;
+        (async () => {
+          // One background decode at a time; selecting a photo still has the
+          // foreground request slot. Stop speculative work when a limit is hit.
+          for (const i of upcoming) {
+            if (!alive() || token !== preloadVersion) return;
+            const preparedEntry = await ensure(i).catch(() => null);
+            if (preparedEntry && !prepared.has(i)) return;
+          }
+        })().catch(() => {});
+      })
+      .catch((error) => {
+        if (alive() && current === at)
+          status.textContent =
+            (thumbnail(photos[at]) ? "Показано мініатюру. " : "") +
+            errorText(error);
+      });
+    pages[at].image.onerror = () => {
+      if (alive() && current === at)
+        status.textContent =
+          "Не вдалося показати фото. Можна завантажити оригінал.";
+    };
+  }
+  scroller.addEventListener(
+    "scroll",
+    () => {
+      if (zoomed || raf !== null) return;
+      raf = requestAnimationFrame(() => {
+        raf = null;
+        const next = Math.round(scroller.scrollLeft / scroller.clientWidth);
+        if (next !== current) select(next);
+      });
+    },
+    { passive: true },
+  );
+  dialog.addEventListener("keydown", (event) => {
+    if (["ArrowLeft", "ArrowRight"].includes(event.key)) {
+      event.preventDefault();
+      resetZoom();
+      scroller.scrollTo({
+        left:
+          Math.max(
+            0,
+            Math.min(
+              current + (event.key === "ArrowRight" ? 1 : -1),
+              photos.length - 1,
+            ),
+          ) * scroller.clientWidth,
+        behavior: "smooth",
+      });
+    }
+  });
+  const resize = () => {
+    if (alive() && !zoomed)
+      scroller.scrollLeft = current * scroller.clientWidth;
+  };
+  window.addEventListener("resize", resize);
+  dialog.addEventListener(
+    "close",
+    () => {
+      closed = true;
+      drag.destroy();
+      dragAnimation?.cancel();
+      clearDrag();
+      for (const entry of prepared.values()) URL.revokeObjectURL(entry.url);
+      prepared.clear();
+      if (raf !== null) cancelAnimationFrame(raf);
+      window.removeEventListener("resize", resize);
+      dialog.remove();
+      onClose?.();
+    },
+    { once: true },
+  );
+  dialog.append(header, scroller, status);
+  document.body.append(dialog);
+  dialog.showModal();
+  if (touch) dialog.focus({ preventScroll: true });
+  scroller.scrollLeft = current * scroller.clientWidth;
+  select(current);
+  return dialog;
+}

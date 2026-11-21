@@ -1,0 +1,233 @@
+import { el, button } from "./ui.js";
+const labels = {
+  grades: "Оцінки",
+  homework: "Домашні завдання",
+  messages: "Повідомлення",
+  timetable: "Зміни розкладу",
+};
+let accountVersion = 0;
+const statusText = {
+  initializing: "Готуємо першу перевірку — старі дані не сповіщатимуться.",
+  active: "Фонові перевірки працюють на Cloudflare.",
+  partial: "Частина джерел тимчасово недоступна. Повторимо перевірку пізніше.",
+  "upstream-error":
+    "School Today тимчасово недоступний. Перевірки повторяться автоматично.",
+  "capacity-paused":
+    "Досягнуто безкоштовного ліміту фонових перевірок. Вони відновляться автоматично.",
+  "delivery-error":
+    "Сервіс Push відхилив доставку. Спробуйте вимкнути й увімкнути сповіщення.",
+  "configuration-error": "Push тимчасово недоступний на сервері.",
+};
+async function tellWorker(
+  binding,
+  version = accountVersion,
+  existingRegistration,
+) {
+  if (!("serviceWorker" in navigator)) return;
+  const registration =
+    existingRegistration || (await navigator.serviceWorker.ready);
+  if (version !== accountVersion) return;
+  const worker = navigator.serviceWorker.controller || registration.active;
+  if (!worker) return;
+  await new Promise((resolve) => {
+    const channel = new MessageChannel();
+    const timer = setTimeout(resolve, 1500);
+    channel.port1.onmessage = () => {
+      clearTimeout(timer);
+      channel.port1.close();
+      resolve();
+    };
+    worker.postMessage({ type: "push-binding", binding: binding || null }, [
+      channel.port2,
+    ]);
+  });
+}
+export async function syncPushAccount(api, authenticated) {
+  const version = ++accountVersion;
+  if (!("serviceWorker" in navigator)) return;
+  const state = authenticated ? await api("/api/push/status") : null;
+  if (version === accountVersion)
+    await tellWorker(state?.enabled ? state.binding : null, version);
+}
+export async function clearPushDevice() {
+  accountVersion++;
+  if (!("serviceWorker" in navigator)) return;
+  // Logout must also work when this browser never installed a service worker.
+  const registration = await navigator.serviceWorker.getRegistration();
+  if (!registration) return;
+  await tellWorker(null, accountVersion, registration);
+  await (await registration.pushManager?.getSubscription())?.unsubscribe();
+}
+export async function mountPushSettings(root, api) {
+  const box = root.querySelector(".push-settings");
+  if (!box) return;
+  const pending = el("p", "Завантаження налаштувань…", "muted");
+  box.replaceChildren(pending);
+  try {
+    let state = await api("/api/push/status");
+    const supported =
+      "serviceWorker" in navigator &&
+      "PushManager" in window &&
+      "Notification" in window;
+    const ios =
+      /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    const installed =
+      matchMedia("(display-mode: standalone)").matches ||
+      navigator.standalone === true;
+    const heading = el("h3", "Push-сповіщення SchoolToday+");
+    const note = el("p", undefined, "muted push-note");
+    note.setAttribute("role", "status");
+    note.setAttribute("aria-live", "polite");
+    box.replaceChildren(heading, note);
+    if (!state.available) {
+      note.textContent =
+        "Push доступний у хмарній версії після налаштування сервера.";
+      return;
+    }
+    if (!supported || (ios && !installed)) {
+      note.textContent = ios
+        ? "Відкрий SchoolToday+ з початкового екрана iPhone. Якщо ще не встановлено: Safari → Поширити → На початковий екран (iOS 16.4 або новіша)."
+        : "Цей браузер не підтримує Web Push. Спробуй актуальний Safari, Chrome, Edge або Firefox.";
+      return;
+    }
+    const registration = await navigator.serviceWorker.ready;
+    if (!root.isConnected) return;
+    const controls = el("fieldset", undefined, "push-categories");
+    controls.append(el("legend", "Повідомляти про"));
+    const inputs = {};
+    for (const [key, label] of Object.entries(labels)) {
+      const row = el("label", undefined, "push-option");
+      const input = el("input");
+      input.type = "checkbox";
+      input.checked = !!state.categories[key];
+      inputs[key] = input;
+      row.append(input, el("span", label));
+      controls.append(row);
+    }
+    const readCategories = () =>
+      Object.fromEntries(
+        Object.entries(inputs).map(([k, n]) => [k, n.checked]),
+      );
+    const buttons = el("div", undefined, "push-buttons");
+    const enable = button("Увімкнути Push", null, "primary-button");
+    const disable = button("Вимкнути на цьому пристрої", null, "text-button");
+    const save = button("Зберегти категорії", null, "text-button");
+    const test = button("Надіслати тестове сповіщення", null, "text-button");
+    const all = [enable, disable, save, test];
+    for (const b of all) delete b.dataset.read;
+    const update = () => {
+      enable.hidden = state.enabled;
+      disable.hidden = save.hidden = test.hidden = !state.enabled;
+      note.textContent =
+        Notification.permission === "denied"
+          ? "Дозвіл заблоковано. Увімкни сповіщення для SchoolToday+ у налаштуваннях iPhone або браузера."
+          : state.enabled
+            ? (statusText[state.status] || "Сповіщення увімкнено.") +
+              ` Орієнтовний інтервал: ${state.intervalMinutes} хв; уночі та при помилках — довше.`
+            : "Вимкнено. Сповіщення надходитимуть і коли SchoolToday+ закритий. У попередньому перегляді може бути назва предмета й оцінка; повні тексти ДЗ та повідомлень не показуємо.";
+    };
+    const busy = (value) => {
+      for (const b of all) b.disabled = value;
+      controls.disabled = value;
+    };
+    const fail = () => {
+      note.textContent =
+        "Не вдалося виконати дію. Перевір дозвіл і з’єднання та спробуй ще раз.";
+    };
+    enable.addEventListener("click", async () => {
+      if (!Object.values(readCategories()).some(Boolean)) {
+        note.textContent = "Вибери хоча б одну категорію.";
+        return;
+      }
+      if (Notification.permission === "denied") {
+        update();
+        return;
+      }
+      // Called synchronously from the user's gesture, before any network await.
+      const subscriptionPromise = registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: Uint8Array.from(
+          atob(state.publicKey.replace(/-/g, "+").replace(/_/g, "/")),
+          (c) => c.charCodeAt(0),
+        ),
+      });
+      busy(true);
+      let subscription;
+      try {
+        subscription = await subscriptionPromise;
+        state = await api("/api/push/subscribe", {
+          method: "POST",
+          data: {
+            subscription: subscription.toJSON(),
+            categories: readCategories(),
+          },
+        });
+        accountVersion++;
+        await tellWorker(state.binding);
+        update();
+      } catch {
+        await subscription?.unsubscribe().catch(() => {});
+        fail();
+      } finally {
+        busy(false);
+      }
+    });
+    disable.addEventListener("click", async () => {
+      busy(true);
+      try {
+        state = await api("/api/push/disable", { method: "POST", data: {} });
+        await clearPushDevice();
+        update();
+      } catch {
+        fail();
+      } finally {
+        busy(false);
+      }
+    });
+    save.addEventListener("click", async () => {
+      busy(true);
+      try {
+        state = await api("/api/push/preferences", {
+          method: "POST",
+          data: { categories: readCategories() },
+        });
+        if (!state.enabled) await clearPushDevice();
+        update();
+      } catch {
+        fail();
+      } finally {
+        busy(false);
+      }
+    });
+    test.addEventListener("click", async () => {
+      busy(true);
+      try {
+        await api("/api/push/test", { method: "POST", data: {} });
+        note.textContent =
+          "Тест заплановано через 15 секунд. Закрий SchoolToday+ й перевір сповіщення на пристрої.";
+      } catch (e) {
+        if (e.code === "push-test-rate-limited")
+          note.textContent =
+            "Тест доступний раз на хвилину, до трьох разів на день для цього браузера.";
+        else fail();
+      } finally {
+        busy(false);
+      }
+    });
+    buttons.append(...all);
+    box.append(
+      controls,
+      buttons,
+      el(
+        "p",
+        "Налаштування діють лише на цьому пристрої. Якщо School Today завершить сеанс, перевірки зупиняться до нового входу. Для тривалого входу використовуй «Запам’ятати мене».",
+        "muted push-note",
+      ),
+    );
+    update();
+  } catch {
+    pending.textContent =
+      "Налаштування Push зараз недоступні. Перевір підключення.";
+  }
+}

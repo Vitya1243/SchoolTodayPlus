@@ -1,0 +1,42 @@
+{
+  "name": "vtoday",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build:web": "node tools/build-web.mjs",
+    "prestart": "node tools/build-web.mjs",
+    "predev": "node tools/build-web.mjs",
+    "start": "node src/server.mjs",
+    "dev": "node --watch src/server.mjs",
+    "pretest": "node tools/build-web.mjs",
+    "test": "node --test test/*.test.mjs server-prototype/test/*.test.mjs",
+    "check": "node tools/check.mjs",
+    "cloud:dev": "wrangler dev",
+    "cloud:build": "wrangler deploy --dry-run --outdir dist/cloud",
+    "cloud:test": "npm run cloud:build && node cloud/runtime-test.mjs && node cloud/public-runtime-test.mjs && node cloud/admin-runtime-test.mjs",
+    "cloud:deploy": "wrangler deploy",
+    "format": "prettier --write src web tools test cloud package.json wrangler.jsonc",
+    "format:check": "prettier --check src web tools test cloud package.json wrangler.jsonc"
+  },
+  "dependencies": {
+    "@block65/webcrypto-web-push": "2.0.0",
+    "acorn": "^8.19.0",
+    "busboy": "^1.6.0",
+    "cheerio": "^1.2.0",
+    "tough-cookie": "^6.0.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "happy-dom": "^21.0.1",
+    "miniflare": "5.20261012.0-beta",
+    "prettier": "^3.9.10",
+    "sharp": "0.35.5",
+    "wrangler": "4.151.0"
+  },
+  "description": "SchoolToday+ is an unofficial School Today diary and gradebook PWA.",
+  "license": "MIT"
+}
