@@ -390,7 +390,10 @@ export function parseProfile(html, options) {
   const profileRoot = root.find(".row-profile").first();
   const scope = profileRoot.length ? profileRoot : root;
   const photoControl = scope.find(".btn-profile-photo-edit").first();
-  const heading = scope
+  // The photo and name can sit in different nested rows of the same native card.
+  const identityCard = photoControl.closest(".card-body.div-static-module");
+  const headingScope = identityCard.length ? identityCard : scope;
+  const heading = headingScope
     .find("h3,h4.profile-name,[data-profile-name],.profile-name")
     .filter((_, e) => {
       const q = $(e);
@@ -404,7 +407,11 @@ export function parseProfile(html, options) {
     })
     .first();
   const row = heading.closest(".row");
-  const identity = row.length ? row : scope;
+  const identity = identityCard.length
+    ? identityCard
+    : row.length
+      ? row
+      : scope;
   const name =
     heading.attr("data-profile-name") ||
     text(heading.clone().find("small").remove().end());
@@ -480,7 +487,7 @@ export function parseProfile(html, options) {
   }
   return {
     kind: "profile",
-    profileSchema: 2,
+    profileSchema: 3,
     title: "Профіль",
     name,
     avatar,

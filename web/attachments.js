@@ -297,7 +297,7 @@ export function createAttachments({
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 30000);
   }
-  function gallery(record, file) {
+  function gallery(record, file, options) {
     viewer?.close();
     const scope = getScope(),
       epoch = generation,
@@ -309,7 +309,8 @@ export function createAttachments({
       load,
       save,
       errorText: failureText,
-      thumbnail: (f) => thumbs.get(key(f)),
+      thumbnail: (f) => options?.preview || thumbs.get(key(f)),
+      presentation: options,
       active: () => active(scope, epoch),
       onClose: () => {
         if (viewer === dialog) {
@@ -319,6 +320,7 @@ export function createAttachments({
       },
     });
     viewer = dialog;
+    return dialog;
   }
   function renderFile(file, record = { files: [file] }) {
     const root = el(
@@ -696,7 +698,8 @@ export function createAttachments({
       }
     },
     renderFile,
-    openImage: (file, files = [file]) => gallery({ files }, file),
+    openImage: (file, files = [file], options) =>
+      gallery({ files }, file, options),
     renderDiscovery,
     mount,
     planDays,

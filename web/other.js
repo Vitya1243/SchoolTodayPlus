@@ -369,15 +369,22 @@ function wallFeed(root, model, actions) {
       }
       const controls = el("div", undefined, "wall-controls");
       for (const reaction of doc.reactions || []) {
-        const b = button(
-          reaction.emoji + (reaction.count ? " " + reaction.count : ""),
-          () => actions.preview(reaction.id, {}, [], {}),
-          "wall-reaction",
-        );
+        const label =
+          reaction.emoji + (reaction.count ? " " + reaction.count : "");
+        if (!reaction.id && !reaction.count) continue;
+        const b = reaction.id
+          ? button(
+              label,
+              () => actions.preview(reaction.id, {}, [], {}),
+              "wall-reaction",
+            )
+          : el("span", label, "wall-reaction wall-reaction-read");
         b.setAttribute(
           "aria-label",
           "Реакція " + reaction.emoji + ", " + reaction.count,
         );
+        if (reaction.id && reaction.pressed !== undefined)
+          b.setAttribute("aria-pressed", String(reaction.pressed));
         controls.append(b);
       }
       for (const comment of doc.comments || [])

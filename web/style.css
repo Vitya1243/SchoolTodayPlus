@@ -5852,17 +5852,15 @@ html.chat-screen,
 }
 .profile-photo-preview {
   display: block;
-  width: min(11rem, 60vw);
+  width: min(13rem, 65vw);
+  touch-action: none;
+  cursor: grab;
   height: auto;
   margin: 0.8rem auto;
   border-radius: 50%;
   border: 1px solid var(--line);
 }
 .profile-photo-crop {
-  display: grid;
-  gap: 0.25rem;
-}
-.profile-photo-crop label {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -5874,6 +5872,21 @@ html.chat-screen,
 }
 .profile-photo-remove {
   color: var(--danger-ink);
+}
+.profile-photo-counter {
+  display: none;
+}
+.profile-photo-viewer .attachment-viewer-header {
+  justify-content: flex-end;
+  gap: clamp(0.3rem, 2vw, 0.8rem);
+}
+.wall-reaction[aria-pressed="true"] {
+  border-color: var(--blue);
+  background: var(--surface-hover);
+}
+.wall-reaction-read {
+  display: inline-grid;
+  place-items: center;
 }
 @media (prefers-reduced-motion: reduce) {
   .profile-photo-sheet[open] {

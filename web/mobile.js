@@ -14,7 +14,7 @@ import { renderAdmin } from "./admin.js";
 import {
   profileInformation,
   renderProfileContacts,
-  openProfilePhoto,
+  profilePhotoControls,
 } from "./profile.js";
 import {
   assessmentTone,
@@ -862,14 +862,24 @@ function settingsRow(label, value) {
 function renderProfile(model, actions, { session, accountClass } = {}) {
   const root = el("div", undefined, "profile-view"),
     card = el("div", undefined, "profile-identity");
-  const editPhoto = () => openProfilePhoto(root, model, actions);
+  const photo = profilePhotoControls(root, model, actions);
   const avatar = el("span", initials(model.name), "avatar avatar-letter");
   avatar.setAttribute("aria-hidden", "true");
+  card.append(avatar);
   if (model.avatar && actions.image) {
     const image = el("img");
     image.alt = "";
     image.className = "avatar";
-    image.onload = () => avatar.replaceWith(image);
+    image.onload = () => {
+      const view = button(
+        "",
+        () => photo.view(view, image),
+        "profile-avatar-button",
+      );
+      view.setAttribute("aria-label", "Переглянути фото профілю");
+      view.append(image);
+      avatar.replaceWith(view);
+    };
     actions
       .image(model.avatar)
       .then((url) => {
@@ -877,12 +887,6 @@ function renderProfile(model, actions, { session, accountClass } = {}) {
       })
       .catch(() => {});
   }
-  if (model.photo) {
-    const edit = button("", editPhoto, "profile-avatar-button");
-    edit.setAttribute("aria-label", "Редагувати фото профілю");
-    edit.append(avatar);
-    card.append(edit);
-  } else card.append(avatar);
   const copy = el("div");
   copy.append(el("h2", model.name || "Профіль"));
   const school = [model.className || accountClass, model.school]
@@ -892,7 +896,7 @@ function renderProfile(model, actions, { session, accountClass } = {}) {
   card.append(copy);
   root.append(card);
   if (model.photo)
-    root.append(button("Змінити фото", editPhoto, "text-button"));
+    root.append(button("Змінити фото", photo.choose, "text-button"));
   root.append(el("h2", "SchoolToday+", "group-title"));
   const settings = el("div", undefined, "menu-list");
   const appSettings = button(

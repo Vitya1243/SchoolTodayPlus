@@ -320,7 +320,12 @@ test("photo-free profile keeps identity, fields, own edit action, and initials",
     assert.equal(model.information.length, 2);
     const root = renderMobile(model, {});
     assert.equal(root.querySelector(".avatar").textContent, "ТУ");
-    assert.ok(root.querySelector('[aria-label="Редагувати фото профілю"]'));
+    assert.ok(
+      [...root.querySelectorAll("button")].some(
+        (button) => button.textContent === "Змінити фото",
+      ),
+    );
+    assert.equal(root.querySelector(".profile-avatar-button"), null);
     assert.equal(root.querySelector(".source-document"), null);
     const unrelated = parseProfile(
       '<main><div data-module-url="/ProfileModule/PupilTeachersPartial/123?type=5"><img src="/images/widget.png"><h3>Віджет</h3></div>' +

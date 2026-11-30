@@ -1,11 +1,11 @@
-const ENTRY = "/start.c281f316feead729.js";
+const ENTRY = "/start.fe4d968b7fbc32c2.js";
 const STYLES = [
   "/themes.221d1ebbe5f32f4a.css",
-  "/style.edb1cf2ecab06db6.css",
+  "/style.e75d02465d008ff5.css",
   "/glass.21af42004171c686.css",
   "/admin.9b5b98a82a2651b4.css",
 ];
-const CACHE = "vtoday-shell-v64-profile-wall:" + ENTRY;
+const CACHE = "vtoday-shell-v65-native-wall-profile:" + ENTRY;
 const ASSETS = [
   "/offline.html",
   "/app.js",

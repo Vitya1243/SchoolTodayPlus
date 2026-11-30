@@ -11,6 +11,7 @@ export function openAttachmentGallery({
   active,
   onClose,
   touch = false,
+  presentation,
   errorText = () => "Не вдалося завантажити фото. Перевір з’єднання.",
 }) {
   const dialog = el(
@@ -21,7 +22,10 @@ export function openAttachmentGallery({
     header = el("div", undefined, "attachment-viewer-header"),
     counter = el("strong", undefined, "gallery-counter"),
     scroller = el("div", undefined, "gallery-scroller");
-  dialog.setAttribute("aria-label", "Перегляд фотографій");
+  dialog.setAttribute(
+    "aria-label",
+    presentation?.label || "Перегляд фотографій",
+  );
   counter.setAttribute("aria-live", "polite");
   const zoom = button("", () => toggleZoom(), "icon-button"),
     download = button(
@@ -38,7 +42,7 @@ export function openAttachmentGallery({
       },
       "text-button",
     ),
-    close = button("", () => dialog.close(), "icon-button");
+    close = button("", () => closeViewer(), "icon-button");
   zoom.append(icon("zoom"));
   zoom.setAttribute("aria-label", "Збільшити фото");
   zoom.setAttribute("aria-pressed", "false");
@@ -48,7 +52,53 @@ export function openAttachmentGallery({
   if (touch) {
     dialog.autofocus = true;
   }
-  header.append(counter, zoom, download, close);
+  header.append(
+    counter,
+    zoom,
+    ...(presentation?.controls ?? [download]),
+    close,
+  );
+  if (presentation) {
+    dialog.classList.add("profile-photo-viewer");
+    counter.classList.add("profile-photo-counter");
+    dialog.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      closeViewer();
+    });
+  }
+  let transition;
+  function animatePhoto(closing) {
+    const origin = presentation?.origin;
+    if (
+      !origin?.isConnected ||
+      matchMedia("(prefers-reduced-motion: reduce)").matches ||
+      !scroller.animate
+    )
+      return null;
+    const from = origin.getBoundingClientRect();
+    const to = scroller.getBoundingClientRect();
+    if (!from.width || !to.width || !to.height) return null;
+    const delta = {
+      transform: `translate(${from.x + from.width / 2 - (to.x + to.width / 2)}px, ${from.y + from.height / 2 - (to.y + to.height / 2)}px) scale(${from.width / Math.min(to.width, to.height)})`,
+      opacity: 0.5,
+    };
+    const full = { transform: "none", opacity: 1 };
+    transition?.cancel();
+    transition = scroller.animate(closing ? [full, delta] : [delta, full], {
+      duration: closing ? 170 : 240,
+      easing: "cubic-bezier(0.2, 0.75, 0.25, 1)",
+      fill: closing ? "forwards" : "none",
+    });
+    return transition;
+  }
+  function closeViewer() {
+    if (dialog.dataset.closing) return;
+    if (zoomed) resetZoom();
+    const animation = animatePhoto(true);
+    if (!animation) return dialog.close();
+    dialog.dataset.closing = "true";
+    animation.finished.then(() => dialog.close()).catch(() => {});
+  }
   const status = el("p", "", "attachment-status gallery-status");
   status.setAttribute("role", "status");
   let current = Math.max(0, Math.min(index, photos.length - 1)),
@@ -351,6 +401,7 @@ export function openAttachmentGallery({
       closed = true;
       drag.destroy();
       dragAnimation?.cancel();
+      transition?.cancel();
       clearDrag();
       for (const entry of prepared.values()) URL.revokeObjectURL(entry.url);
       prepared.clear();
@@ -364,6 +415,7 @@ export function openAttachmentGallery({
   dialog.append(header, scroller, status);
   document.body.append(dialog);
   dialog.showModal();
+  animatePhoto(false);
   if (touch) dialog.focus({ preventScroll: true });
   scroller.scrollLeft = current * scroller.clientWidth;
   select(current);

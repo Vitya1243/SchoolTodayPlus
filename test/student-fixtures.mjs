@@ -55,3 +55,49 @@ export function performanceFixture() {
 }
 export const profileFixture = `<div class="content-wrapper"><div class="row"><div><img src="/images/synthetic-avatar.png"><button class="btn-profile-photo-edit" data-url="/Persons/EditPhoto/123">Фото</button></div><div><h3>Тестовий учень<small>Учень</small></h3></div><div><h6>Клас:</h6><h4>9-А (приклад)</h4></div><div><h6>Школа:</h6><h4>Демонстраційна школа</h4></div></div></div>`;
 export const messagesFixture = `<main><form id="sender"><select id="SenderID" name="senderID"><option value="123" selected>Синтетичний відправник</option></select></form><div class="active"><div class="divRecipient" data-url="/Messages?senderID=123&recipientID=456">Розмова із прикладу</div></div><table id="MessageTable"><tr data-message-id="1" data-user="Синтетичний одержувач"><td>13 жовтня</td><td><div class="message-content">Повідомлення для перевірки інтерфейсу.</div><button class="reply-btn">Відповісти</button></td></tr></table></main><div id="sendMessageModal"><input id="senderID" value="123"><input id="recipientID" value="456"><button id="btnSend"></button></div>`;
+
+// Native card hierarchy projected from the read-only Profile response.
+// All names, identifiers and URLs in these fixtures are replacements.
+export function nativeProfileFixture(withPhoto = true) {
+  return `<nav class="sidebar"><a href="/ClassWall">Стіна класу</a>
+    <a href="/PupilDaybook">Щоденник</a></nav><div class="content-wrapper">
+    <div class="row row-profile"><div class="card"><div class="card-body div-static-module">
+      <div class="row"><div class="col-auto position-relative">
+        ${withPhoto ? '<img class="rounded-circle" src="https://schoolappweb.blob.core.windows.net/sample/profile.jpg">' : '<span class="rounded-circle">ОП</span>'}
+        <button class="btn-profile-photo-edit" data-url="/Persons/EditPhoto/123?typeID=1">Фото</button>
+      </div><div class="col"><div class="align-items-center"><div class="row mt-3">
+        <div class="col-12"><h3>Олена Приклад<small>Учень</small></h3></div>
+      </div><div><h6>Клас</h6><h4>9-А</h4></div></div></div></div>
+    </div></div></div></div>`;
+}
+
+// Projection of #div-timeline from the live ClassWall response. No real
+// text, file paths, cookies, CSRF values or account identifiers are retained.
+export function nativeWallFixture({ morePage = false } = {}) {
+  const posts = (count) =>
+    Array.from(
+      { length: count },
+      (_, i) => `
+    <article class="cw-card cw-post" data-id="${i + 10}"><header class="cw-post-head">
+    <span class="cw-av cw-av-lesson">МП</span>
+    <div class="cw-post-author"><div class="cw-post-title">Марта Приклад</div>
+    <div class="cw-post-meta"><span class="cw-badge cw-badge-lesson">Урок</span>
+    <span class="cw-muted">Геометрія</span></div></div></header>
+    <div class="cw-post-text"><p>Матеріали для класу.</p></div>
+    <div class="cw-tiles"><a class="cw-tile" aria-label="Фото 1 з 2" href="https://schoolappweb.blob.core.windows.net/sample/${i}-one.jpeg"><img src="https://schoolappweb.blob.core.windows.net/sample/thumb.jpeg"></a>
+    <a class="cw-tile" aria-label="Фото 2 з 2" href="https://schoolappweb.blob.core.windows.net/sample/${i}-two.jpeg"><img src="https://schoolappweb.blob.core.windows.net/sample/thumb.jpeg"></a></div>
+    <div class="cw-post-foot"><div class="cw-reactions"><button class="cw-react" data-id="${i + 10}_0" aria-pressed="false">🙂 <span>2</span></button></div></div>
+    </article>`,
+    ).join("");
+  const stream =
+    '<h2 class="cw-day" data-day="2026-11-25">Середа, 25.11</h2>' +
+    posts(morePage ? 1 : 8);
+  if (morePage) return stream;
+  return `<div class="content-wrapper"><form action="/ClassWall" method="get">
+    <label>Навчальний рік<select name="SchoolYearID"><option value="1">Навчальний рік 2026/2027</option></select></label>
+    <label>Клас<select name="ClassID"><option value="2">9-А</option></select></label>
+    </form><input type="hidden" name="__RequestVerificationToken" value="synthetic-token">
+    <div id="div-timeline" data-url="/ClassWall?schoolYearID=1&amp;classID=2&amp;drafts=False">
+      <div class="cw-feed">${stream}<div class="cw-feed-end"><button class="cw-load-more" data-ticks="1000">Завантажити ще</button></div></div>
+    </div></div>`;
+}

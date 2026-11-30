@@ -166,7 +166,7 @@ export class Features {
       "section:" +
         id +
         (id === "daybook" ? ":homework-v2" : "") +
-        (["profile", "wall"].includes(id) ? ":profile-wall-v2" : "") +
+        (["profile", "wall"].includes(id) ? ":profile-wall-v3" : "") +
         (!["daybook", "diary", "profile"].includes(id) ? ":other-v4" : "") +
         (date ? ":" + date : "") +
         (classId ? ":class:" + classId : ""),
@@ -470,7 +470,7 @@ export class Features {
         (["/Profile", "/ClassWall", "/ClassWall/LoadMore"].includes(
           new URL(r.url).pathname,
         )
-          ? ":profile-wall-v2"
+          ? ":profile-wall-v3"
           : "") +
         (secondaryPaths.has(new URL(r.url).pathname) ? ":other-v4" : ""),
       async () =>

@@ -1009,11 +1009,11 @@ async function navigate(
       const legacyProfile =
         target.type === "section" &&
         target.id === "profile" &&
-        saved?.value?.profileSchema !== 2;
+        saved?.value?.profileSchema !== 3;
       const legacyWall =
         ((target.type === "section" && target.id === "wall") ||
           saved?.value?.section === "wall") &&
-        saved?.value?.wallSchema !== 2;
+        saved?.value?.wallSchema !== 3;
       if (saved?.value && !legacyProfile && !legacyWall) {
         remembered = { result: saved, offline: !navigator.onLine };
         const age = Date.now() - Date.parse(saved.updatedAt);
@@ -2461,7 +2461,8 @@ const actions = {
   },
   attachment: (file, files) =>
     attachmentFiles.renderFile(file, files ? { files } : undefined),
-  viewImage: (file, files) => attachmentFiles.openImage(file, files),
+  viewImage: (file, files, options) =>
+    attachmentFiles.openImage(file, files, options),
   homeworkAttachments: (lesson, key, options) =>
     attachmentFiles.renderDiscovery(lesson, key, options),
   resource: (id) =>

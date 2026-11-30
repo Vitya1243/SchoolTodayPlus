@@ -120,10 +120,23 @@ export function parseOther(html, options) {
           field.name === "StartDate" ? "Початок періоду" : "Кінець періоду";
       }
   if (section.id === "wall") {
-    base.wallSchema = 2;
+    base.wallSchema = 3;
+    for (const form of base.filters)
+      for (const field of form.fields)
+        if (field.name.toLowerCase() === "schoolyearid")
+          for (const option of field.options || [])
+            option.label = option.label.replace(
+              /^Навчальний рік\s+(?=\d{4})/i,
+              "",
+            );
     adaptSourceForms($, options.url);
-    const timeline = root.find(".timeline");
-    let posts = root.find(".timeline-card");
+    const timeline = root.find(".timeline,.cw-feed");
+    let posts = root.find(".timeline-card,.cw-feed .cw-post");
+    if (path === "/ClassWall/LoadMore" && !posts.length)
+      posts = root.find(".cw-post");
+    const wallToken = $('input[name="__RequestVerificationToken"]')
+      .first()
+      .val();
     if (!posts.length)
       posts = timeline
         .find(".timeline-panel,.timeline-item")
@@ -138,12 +151,13 @@ export function parseOther(html, options) {
       base.contentState = "unknown";
     base.posts = posts.toArray().map((e) => {
       const q = $(e).clone();
+      const native = q.hasClass("cw-post");
       const head = q
-        .find(".timeline-heading,.wall-post-header,.post-header")
+        .find(".timeline-heading,.wall-post-header,.post-header,.cw-post-head")
         .first();
       const authorNode = q
         .find(
-          "[data-author],.wall-author,.author-name,.timeline-title,.message-author",
+          "[data-author],.wall-author,.author-name,.timeline-title,.message-author,.cw-post-title",
         )
         .first();
       const author =
@@ -154,7 +168,7 @@ export function parseOther(html, options) {
       const subject = text(
         q
           .find(
-            "[data-subject],.wall-subject,.subject-name,.discipline-name,.timeline-subtitle",
+            "[data-subject],.wall-subject,.subject-name,.discipline-name,.timeline-subtitle,.cw-post-meta .cw-muted",
           )
           .first(),
       );
@@ -164,6 +178,7 @@ export function parseOther(html, options) {
       const date =
         text(postDate) ||
         postDate.attr("datetime") ||
+        text($(e).prevAll(".cw-day").first()) ||
         text(
           $(e)
             .closest("li,.timeline-item")
@@ -172,7 +187,7 @@ export function parseOther(html, options) {
         );
       const avatarImage = q
         .find(
-          "img.thumb48,.thumb48 img,.post-avatar img,.timeline-heading img,img.avatar",
+          "img.thumb48,.thumb48 img,.post-avatar img,.timeline-heading img,img.avatar,.cw-av img",
         )
         .first();
       let avatar;
@@ -189,6 +204,23 @@ export function parseOther(html, options) {
           };
         } catch {}
       const content = q.clone();
+      if (native) {
+        content.find(".cw-post-head,.cw-reactions").remove();
+        // Use the original linked photo once, rather than having a separate
+        // attachment for the nested thumbnail or a hidden gallery tile.
+        content.find("a.cw-tile[href]").each((_, tile) => {
+          const original = $(tile);
+          const label = original.attr("aria-label") || "Фото";
+          original.replaceWith(
+            $("<a>")
+              .attr({
+                href: original.attr("href"),
+                download: "",
+              })
+              .text(label),
+          );
+        });
+      }
       content
         .find(
           ".timeline-heading,.wall-post-header,.post-header,[data-author],.wall-author,.author-name,.timeline-title,.message-author,[data-subject],.wall-subject,.subject-name,.discipline-name,.timeline-subtitle,time,.wall-date,.post-date,.message-date,.timeline-date,.thumb48,.timeline-badge,.arrow,.post-avatar,img.avatar",
@@ -200,6 +232,51 @@ export function parseOther(html, options) {
       const files = new Map(),
         comments = [],
         reactions = [];
+      if (native) {
+        q.find(".cw-reactions > .cw-react,.cw-reactions > .cw-react-ro").each(
+          (_, e) => {
+            const control = $(e);
+            const emoji = text(control.clone().children().remove().end());
+            const count = Number(text(control.children("span").first()));
+            if (!emoji || !Number.isSafeInteger(count) || count < 0) return;
+            const nativeId = control.attr("data-id");
+            let id;
+            if (
+              wallToken &&
+              control.is(
+                "button.cw-react:not([disabled]):not([aria-disabled=true])",
+              ) &&
+              /^\d+_\d+$/.test(nativeId || "")
+            )
+              id = options.resources.add(
+                "/api/MessageApi/ChangeWallMessageReaction",
+                {
+                  kind: "form",
+                  method: "POST",
+                  title: "Змінити власну реакцію на допис стіни класу",
+                  definition: {
+                    fields: [
+                      { name: "ID", hidden: true, value: nativeId },
+                      {
+                        name: "__RequestVerificationToken",
+                        hidden: true,
+                        value: wallToken,
+                      },
+                    ],
+                    buttons: [],
+                    enctype: "application/x-www-form-urlencoded",
+                  },
+                },
+              );
+            reactions.push({
+              id,
+              emoji,
+              count,
+              pressed: control.attr("aria-pressed") === "true",
+            });
+          },
+        );
+      }
       const trimControls = (nodes) =>
         nodes.flatMap((node) => {
           if (
@@ -268,6 +345,45 @@ export function parseOther(html, options) {
         new URL(options.resources.get(link.id).url).pathname ===
           "/ClassWall/LoadMore",
     );
+    const cursor = root
+      .find(".cw-load-more[data-ticks]:not([disabled])")
+      .first()
+      .attr("data-ticks");
+    const feedUrl =
+      root.find("#div-timeline[data-url]").attr("data-url") || options.url;
+    if (cursor && /^\d{1,24}$/.test(cursor)) {
+      const context = new URL(feedUrl, options.url);
+      const query = new Map(
+        [...context.searchParams].map(([key, value]) => [
+          key.toLowerCase(),
+          value,
+        ]),
+      );
+      const year = query.get("schoolyearid"),
+        classId = query.get("classid"),
+        drafts = query.get("drafts");
+      if (
+        context.origin === new URL(options.url).origin &&
+        ["/ClassWall", "/ClassWall/LoadMore"].includes(context.pathname) &&
+        /^\d+$/.test(year || "") &&
+        /^\d+$/.test(classId || "") &&
+        /^(?:true|false)$/i.test(drafts || "")
+      ) {
+        const params = new URLSearchParams({
+          schoolYearId: year,
+          classID: classId,
+          drafts,
+          lastTicks: cursor,
+        });
+        const label = "Завантажити ще";
+        base.more.push({
+          id: options.resources.add("/ClassWall/LoadMore?" + params, {
+            title: label,
+          }),
+          label,
+        });
+      }
+    }
     return base;
   }
   if (section.id === "evaluation") {
