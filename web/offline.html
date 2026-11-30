@@ -36,7 +36,7 @@
     <link rel="modulepreload" href="/start.bundle.js" />
     <script src="/appearance.js"></script>
     <link rel="stylesheet" href="/themes.221d1ebbe5f32f4a.css" />
-    <link rel="stylesheet" href="/style.cc244cb81497176e.css" />
+    <link rel="stylesheet" href="/style.ec6000578f9a9885.css" />
     <link rel="stylesheet" href="/glass.21af42004171c686.css" />
     <link rel="stylesheet" href="/admin.9b5b98a82a2651b4.css" />
   </head>
@@ -67,34 +67,74 @@
         </div>
       </header>
       <div id="notice" class="notice" role="status" aria-live="polite"></div>
-      <section id="login" class="login-shell" hidden>
-        <div class="login-brand">SchoolToday+</div>
-        <h1>Шкільний день —<br />усе під рукою.</h1>
-        <p class="login-intro">
-          Увійди зі своїм учнівським акаунтом School Today.
-        </p>
-        <form id="login-form">
-          <div id="login-fields"></div>
-          <label class="remember-label"
-            ><input
-              type="checkbox"
-              name="RememberMe"
-              value="true"
-              checked
-            /><span>Залишатися в акаунті</span></label
-          >
-          <button class="primary-button full-width" type="submit">
-            Увійти
-          </button>
-        </form>
-        <p class="login-footnote">
-          Неофіційний клієнт School Today. Дані обробляються сервером
-          SchoolToday+ на Cloudflare. Пароль не зберігається. Для повторного
-          входу після завершення сесії введи його особисто.
-        </p>
-        <p class="login-footnote">
-          <a href="/privacy.html">Конфіденційність</a>
-        </p>
+      <section
+        id="login"
+        class="login-shell"
+        aria-labelledby="login-title"
+        hidden
+      >
+        <div class="login-story">
+          <div class="login-brand">
+            <span aria-hidden="true"></span>SchoolToday+
+          </div>
+          <div class="login-art" aria-hidden="true">
+            <div class="login-orbit login-orbit-near"><span></span></div>
+            <div class="login-orbit login-orbit-far"><span></span></div>
+            <span class="login-star">✦</span
+            ><span class="login-star login-star-small">✧</span>
+            <img
+              src="/icon-192.png"
+              width="192"
+              height="192"
+              alt=""
+              loading="lazy"
+              decoding="async"
+            />
+          </div>
+          <p class="login-headline">
+            Шкільний день.<br />
+            <em>Усе під рукою.</em>
+          </p>
+        </div>
+        <div class="login-panel">
+          <h1 id="login-title" tabindex="-1">Вхід до щоденника</h1>
+          <p class="login-intro">
+            Увійди зі своїм учнівським акаунтом School Today.
+          </p>
+          <div
+            id="login-notice"
+            class="notice login-notice"
+            role="status"
+            aria-live="polite"
+          ></div>
+          <form id="login-form">
+            <div id="login-fields"></div>
+            <label class="remember-label">
+              <input type="checkbox" name="RememberMe" value="true" checked />
+              <span class="login-switch" aria-hidden="true"></span>
+              <span>Залишатися в акаунті</span>
+            </label>
+            <button
+              class="login-submit primary-button full-width"
+              type="submit"
+              disabled
+            >
+              <span class="login-submit-label">Увійти</span>
+              <span class="login-submit-loading"
+                ><i aria-hidden="true"></i>Входимо…</span
+              >
+            </button>
+          </form>
+          <p id="login-progress" class="login-progress" role="status"></p>
+          <footer class="login-footer">
+            <p>
+              Неофіційний клієнт School Today. Дані обробляються сервером
+              SchoolToday+ на Cloudflare. Пароль не зберігається. Для повторного
+              входу після завершення сесії введи його особисто.
+            </p>
+            <a href="/privacy.html">Конфіденційність</a>
+          </footer>
+        </div>
       </section>
       <div id="workspace" hidden>
         <main id="main-content">
@@ -137,6 +177,6 @@
     <script id="bootstrap" type="application/json">
       { "offline": true }
     </script>
-    <script type="module" src="/start.6001f13919f37f17.js"></script>
+    <script type="module" src="/start.fa38457a0102ee76.js"></script>
   </body>
 </html>

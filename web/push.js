@@ -49,14 +49,32 @@ export async function syncPushAccount(api, authenticated) {
   if (version === accountVersion)
     await tellWorker(state?.enabled ? state.binding : null, version);
 }
-export async function clearPushDevice() {
+export async function clearPushDevice({ timeoutMs } = {}) {
   accountVersion++;
   if (!("serviceWorker" in navigator)) return;
   // Logout must also work when this browser never installed a service worker.
   const registration = await navigator.serviceWorker.getRegistration();
   if (!registration) return;
   await tellWorker(null, accountVersion, registration);
-  await (await registration.pushManager?.getSubscription())?.unsubscribe();
+  if (!registration.pushManager) return;
+  if (timeoutMs && globalThis.Notification?.permission !== "granted") return;
+  const unsubscribe = registration.pushManager
+    .getSubscription()
+    .then((subscription) => subscription?.unsubscribe());
+  if (!timeoutMs) return unsubscribe;
+  // Some WebKit builds leave getSubscription pending. The binding has already
+  // been cleared, so a stalled browser API must not block local logout cleanup.
+  let timeout;
+  try {
+    await Promise.race([
+      unsubscribe,
+      new Promise((resolve) => {
+        timeout = setTimeout(resolve, timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 export async function mountPushSettings(root, api) {
   const box = root.querySelector(".push-settings");

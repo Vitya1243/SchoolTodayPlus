@@ -61,6 +61,7 @@ import {
   labels,
   icon,
   el,
+  button,
   selectedDay,
   defaultValues,
   todayISO,
@@ -548,7 +549,9 @@ function openLessonPanel(lesson) {
   $("lesson-content").scrollTop = 0;
 }
 const message = (value) => {
-  $("notice").textContent = value || "";
+  const guest = !$("login").hidden;
+  $("notice").textContent = guest ? "" : value || "";
+  $("login-notice").textContent = guest ? value || "" : "";
 };
 const errors = {
   "source-session-verification-unavailable":
@@ -751,7 +754,12 @@ async function showSession() {
   if (!session.authenticated) activitySession(api, null);
   csrf = session.csrf;
   offline = false;
+  const arriving = session.authenticated && !$("login").hidden;
   $("login").hidden = session.authenticated;
+  document.querySelector(".skip-link").href = session.authenticated
+    ? "#view"
+    : "#login-title";
+  if (arriving) message("");
   $("workspace").hidden = !session.authenticated;
   $("app-header").hidden = !session.authenticated;
   if (!session.authenticated) {
@@ -785,6 +793,9 @@ async function showSession() {
       session = await api("/api/auth/prepare", { method: "POST", data: {} });
     csrf = session.csrf;
     $("login-fields").replaceChildren();
+    $("login-form").hidden = !!session.form?.captcha;
+    $("login-form").querySelector('[type="submit"]').disabled =
+      !session.form?.fields?.length;
     if (session.form?.captcha) {
       message("School Today вимагає CAPTCHA. Автоматичний вхід зупинено.");
       return;
@@ -794,25 +805,59 @@ async function showSession() {
         "School Today повернув відмову або наступний крок. Перевір введені дані.",
       );
     for (const f of session.form?.fields || []) {
-      const label = document.createElement("label");
-      label.textContent =
+      const password = f.type === "password";
+      const field = el("div", undefined, "login-field");
+      const label = el(
+        "label",
         f.name === "Email"
           ? "E-mail"
           : f.name === "Password"
             ? "Пароль"
-            : "Код підтвердження";
-      const input = document.createElement("input");
+            : "Код підтвердження",
+      );
+      const input = el("input");
+      input.id = "login-field-" + $("login-fields").childElementCount;
+      label.htmlFor = input.id;
       input.name = f.name;
       input.type = f.type;
       input.required = true;
-      input.autocomplete =
-        f.type === "password"
-          ? "current-password"
-          : f.type === "email"
-            ? "username"
-            : "one-time-code";
-      label.append(input);
-      $("login-fields").append(label);
+      input.autocomplete = password
+        ? "current-password"
+        : f.type === "email"
+          ? "username"
+          : "one-time-code";
+      if (f.type === "email") {
+        input.inputMode = "email";
+        input.autocapitalize = "none";
+      }
+      const control = el("div", undefined, "login-control");
+      control.append(
+        icon(
+          password ? "lock" : f.name === "Email" ? "loginMail" : "loginCode",
+        ),
+        input,
+      );
+      if (password) {
+        const reveal = button(
+          "",
+          () => {
+            const visible = input.type === "password";
+            input.type = visible ? "text" : "password";
+            reveal.setAttribute("aria-pressed", String(visible));
+            reveal.replaceChildren(icon(visible ? "loginEyeOff" : "loginEye"));
+          },
+          "login-reveal",
+        );
+        reveal.addEventListener("pointerdown", (event) => {
+          if (document.activeElement === input) event.preventDefault();
+        });
+        reveal.setAttribute("aria-label", "Показати пароль");
+        reveal.setAttribute("aria-pressed", "false");
+        reveal.append(icon("loginEye"));
+        control.append(reveal);
+      }
+      field.append(label, control);
+      $("login-fields").append(field);
     }
   } else {
     if (authenticatedScope !== session.cacheScope) {
@@ -846,6 +891,16 @@ async function showSession() {
         diaryTemplate = savedDiary.value;
     }
     nav(session.sections);
+    if (arriving && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      const view = $("workspace");
+      view.classList.add("login-arrival");
+      function clearArrival(event) {
+        if (event.target !== view) return;
+        view.classList.remove("login-arrival");
+        view.removeEventListener("animationend", clearArrival);
+      }
+      view.addEventListener("animationend", clearArrival);
+    }
     if (!current && !pendingTabIntent) await navigateLaunch();
     if (pendingPush) await consumePushLaunch();
     const scope = session.cacheScope;
@@ -2592,8 +2647,12 @@ const actions = {
 $("login-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const form = e.currentTarget;
-  const button = form.querySelector("button");
+  const button = form.querySelector('[type="submit"]');
+  if (button.disabled) return;
   button.disabled = true;
+  form.setAttribute("aria-busy", "true");
+  $("login-progress").textContent = "Виконується вхід до School Today";
+  message("");
   const values = Object.fromEntries(new FormData(form));
   values.RememberMe = form.elements.RememberMe.checked;
   try {
@@ -2606,7 +2665,9 @@ $("login-form").addEventListener("submit", async (e) => {
     showError(e);
   } finally {
     for (const key of Object.keys(values)) values[key] = "";
-    button.disabled = false;
+    form.removeAttribute("aria-busy");
+    $("login-progress").textContent = "";
+    button.disabled = !session?.form?.fields?.length && !session?.authenticated;
   }
 });
 $("refresh").addEventListener("click", async () => {
@@ -2776,8 +2837,9 @@ async function logout() {
   try {
     await api("/api/auth/logout", { method: "POST", data: {} });
     session.authenticated = false;
+    $("workspace").classList.add("login-departure");
     reads.clear();
-    await clearPushDevice().catch(() => {});
+    await clearPushDevice({ timeoutMs: 1500 }).catch(() => {});
     closeLessonPanel();
     clearLaboratoryReads(session);
     memory.clear();
@@ -2785,9 +2847,16 @@ async function logout() {
     await clearOffline();
     sessionStorage.removeItem("vtodayClient");
     announceAccountChange();
-    location.reload();
+    clientToken = null;
+    pendingPush = null;
+    session = { authenticated: false };
+    $("login-form").reset();
+    window.history.replaceState(null, "", "/");
+    await showSession();
   } catch (e) {
     showError(e);
+  } finally {
+    $("workspace").classList.remove("login-departure");
   }
 }
 $("back").append(icon("back"));
@@ -2854,6 +2923,7 @@ async function cachedLaunch() {
   authenticatedScope = scope;
   offline = true;
   $("login").hidden = true;
+  document.querySelector(".skip-link").href = "#view";
   $("workspace").hidden = false;
   $("app-header").hidden = false;
   nav(
@@ -2918,6 +2988,7 @@ try {
     if (!restoredShell) {
       session = { authenticated: false };
       $("login").hidden = true;
+      document.querySelector(".skip-link").href = "#view";
       $("workspace").hidden = false;
       $("app-header").hidden = false;
     }

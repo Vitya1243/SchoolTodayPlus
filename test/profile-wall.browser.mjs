@@ -14,6 +14,14 @@ const photoForm = `<div class="modal-content"><form action="/Persons/EditPhoto/1
 <input type="file" name="file"><button type="button" id="saveBtn">Save</button>
 <button type="button" id="removeBtn">Remove</button></form></div>
 <script>formData.append("croppedImage", blob); form.serialize();</script>`;
+const loginFields =
+  '<input type="email" name="Email"><input type="password" name="Password"><input type="checkbox" name="RememberMe" value="true">';
+const authForm = (fields = loginFields, extra = "") =>
+  '<form action="/Account/Login" method="post"><input type="hidden" name="__RequestVerificationToken" value="synthetic">' +
+  fields +
+  extra +
+  "</form>";
+let releaseLogin;
 let app, image;
 let rejectedWrites = 0;
 const ownReactions = new Map();
@@ -37,9 +45,35 @@ test.beforeAll(async () => {
     },
     fetchImpl: async (url, opts) => {
       if (url.pathname === "/Account/Login" && opts.method === "POST") {
-        const withPhoto = new URLSearchParams(opts.body)
-          .get("Email")
-          .startsWith("photo@");
+        const values = new URLSearchParams(opts.body);
+        const email = values.get("Email") || "";
+        if (email.startsWith("reject@")) {
+          await new Promise((resolve) => {
+            releaseLogin = resolve;
+          });
+          return html(
+            authForm(
+              loginFields,
+              '<span class="field-validation-error">Synthetic rejection</span>',
+            ),
+          );
+        }
+        if (email.startsWith("captcha@"))
+          return html(
+            authForm(loginFields, '<div class="captcha-widget"></div>'),
+          );
+        if (email.startsWith("verify@"))
+          return html(
+            authForm(
+              '<input name="Verification" type="tel" autocomplete="one-time-code">',
+            ),
+          );
+        if (
+          values.has("Verification") &&
+          values.get("Verification") !== "123456"
+        )
+          throw new Error("Wrong synthetic verification");
+        const withPhoto = email.startsWith("photo@");
         return new Response(null, {
           status: 302,
           headers: {
@@ -82,9 +116,7 @@ test.beforeAll(async () => {
         rejectedWrites++;
         throw new Error("Unexpected synthetic school write");
       }
-      if (url.pathname === "/Account/Login")
-        return html(`<form action="/Account/Login" method="post"><input type="hidden" name="__RequestVerificationToken" value="synthetic">
-          <input type="email" name="Email"><input type="password" name="Password"></form>`);
+      if (url.pathname === "/Account/Login") return html(authForm());
       if (url.pathname === "/Diary/PupilDiary")
         return html(
           '<select name="PupilID"><option value="123" selected>Олена Приклад</option></select><table id="diaryTable"></table>',
@@ -450,3 +482,108 @@ for (const withPhoto of [true, false])
       expect(errors).toEqual([]);
     },
   );
+
+test("animated login handles loading, rejection, additional step and logout", async ({
+  page,
+}, info) => {
+  await page.addInitScript(() =>
+    sessionStorage.setItem("vtoday-browser-continue", "yes"),
+  );
+  const faults = [];
+  page.on("pageerror", (error) => faults.push(error.message));
+  await page.goto(app.origin);
+  const guest = page.locator("#login");
+  const email = page.getByLabel("E-mail");
+  const password = page.getByLabel("Пароль", { exact: true });
+  const reveal = page.getByRole("button", { name: "Показати пароль" });
+  const submit = guest.locator("[type=submit]");
+  const remember = page.getByRole("checkbox", { name: "Залишатися в акаунті" });
+  await expect(email).toBeVisible();
+  await expect(page.locator(".login-art img")).toHaveCSS(
+    "animation-iteration-count",
+    "infinite",
+  );
+  await expect(page.locator(".login-orbit-near span")).toHaveCSS(
+    "animation-name",
+    "login-lap",
+  );
+  await expect
+    .poll(() =>
+      page.locator(".login-art img").evaluate((image) => image.naturalWidth),
+    )
+    .toBe(192);
+  await capture(page, info, "login-idle");
+  await email.focus();
+  await email.press("Tab");
+  await expect(password).toBeFocused();
+  if (info.project.use.hasTouch) {
+    const viewport = page.viewportSize();
+    await page.setViewportSize({ ...viewport, height: 420 });
+    await expect(page.locator("html")).toHaveClass(/keyboard-open/);
+    await expect(page.locator(".login-art")).toBeHidden();
+    await expect(password).toBeInViewport();
+    await page.setViewportSize(viewport);
+    await expect(page.locator(".login-art")).toBeVisible();
+  }
+  if (info.project.use.hasTouch) await reveal.tap();
+  else await reveal.click();
+  await expect(password).toHaveAttribute("type", "text");
+  await expect(reveal).toHaveAttribute("aria-pressed", "true");
+  await reveal.click();
+  await expect(password).toHaveAttribute("type", "password");
+  await remember.uncheck();
+  await expect(remember).not.toBeChecked();
+
+  await email.fill("reject@example.invalid");
+  await password.fill("synthetic-password");
+  await submit.click();
+  try {
+    await expect(page.getByText("Входимо…", { exact: true })).toBeVisible();
+    await expect(submit).toBeDisabled();
+    await capture(page, info, "login-loading");
+  } finally {
+    releaseLogin?.();
+  }
+  await expect(page.locator("#login-notice")).toContainText(
+    "School Today повернув відмову",
+  );
+  await expect(password).toHaveValue("");
+  await capture(page, info, "login-error");
+
+  await email.fill("verify@example.invalid");
+  await password.fill("synthetic-password");
+  await submit.click();
+  const code = page.getByLabel("Код підтвердження");
+  await expect(code).toHaveAttribute("autocomplete", "one-time-code");
+  await expect(password).toHaveCount(0);
+  await capture(page, info, "login-verification");
+  await code.fill("123456");
+  await submit.click();
+  await expect(
+    page.getByRole("navigation", { name: "Основні розділи" }),
+  ).toBeVisible();
+  await expect(guest).not.toBeVisible();
+  await expect(page.locator("#view .daybook-view")).toBeVisible();
+  await page.getByRole("button", { name: "Профіль", exact: true }).click();
+  await page.getByRole("button", { name: "Вийти з SchoolToday+" }).click();
+  await expect(email).toBeVisible();
+  await expect(page.locator("#workspace")).toBeHidden();
+  await expect(password).toHaveValue("");
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(page.locator(".login-art img")).toHaveCSS(
+    "animation-name",
+    "none",
+  );
+  await email.fill("captcha@example.invalid");
+  await password.fill("synthetic-password");
+  await submit.click();
+  await expect(page.locator("#login-notice")).toContainText(
+    "School Today вимагає CAPTCHA",
+  );
+  await expect(submit).toBeHidden();
+  await expect(
+    page.getByRole("link", { name: "Конфіденційність" }),
+  ).toBeVisible();
+  expect(faults).toEqual([]);
+});
