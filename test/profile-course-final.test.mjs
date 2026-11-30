@@ -307,3 +307,28 @@ test("numbered course rows keep their own source actions and unmodified search/l
     await settle();
     assert.notEqual(calls[0], calls[1]);
   }));
+
+test("photo-free profile keeps identity, fields, own edit action, and initials", () =>
+  dom(async () => {
+    const noPhoto = adaptedProfileFixture.replace(/<img[^>]*>/g, "");
+    const model = parseProfile(noPhoto, options("/Profile"));
+    assert.equal(model.kind, "profile");
+    assert.equal(model.name, "Тестовий учень");
+    assert.equal(model.role, "Учень");
+    assert.equal(model.avatar, undefined);
+    assert.ok(model.photo);
+    assert.equal(model.information.length, 2);
+    const root = renderMobile(model, {});
+    assert.equal(root.querySelector(".avatar").textContent, "ТУ");
+    assert.ok(root.querySelector('[aria-label="Редагувати фото профілю"]'));
+    assert.equal(root.querySelector(".source-document"), null);
+    const unrelated = parseProfile(
+      '<main><div data-module-url="/ProfileModule/PupilTeachersPartial/123?type=5"><img src="/images/widget.png"><h3>Віджет</h3></div>' +
+        noPhoto.replace(/\/EditPhoto\/123/g, "/EditPhoto/321") +
+        "</main>",
+      options("/Profile"),
+    );
+    assert.equal(unrelated.name, "Тестовий учень");
+    assert.equal(unrelated.photo, undefined);
+    assert.equal(unrelated.avatar, undefined);
+  }));

@@ -8,6 +8,7 @@ import {
   dateLabel,
   weekday,
   defaultValues,
+  initials,
 } from "./ui.js";
 import { render } from "./render.js";
 import { downloadTable } from "./export.js";
@@ -301,22 +302,157 @@ function exportRows(model) {
   }
   downloadTable(table, model.title);
 }
-function collection(model, actions) {
-  const root = sectionRoot(model.section),
-    filter = filters(model, actions);
-  if (filter) root.append(filter);
-  if (model.posts) {
-    const feed = el("div", undefined, "other-feed");
-    for (const doc of model.posts) {
-      const post = el("article", undefined, "other-post");
-      post.append(preview(doc, actions));
+function wallFeed(root, model, actions) {
+  const feed = el("div", undefined, "wall-feed");
+  const loaders = new Map();
+  const observer =
+    typeof IntersectionObserver === "function"
+      ? new IntersectionObserver(
+          (entries) => {
+            for (const { target, isIntersecting } of entries) {
+              if (!isIntersecting && target.isConnected) continue;
+              observer.unobserve(target);
+              if (isIntersecting && target.isConnected) loaders.get(target)?.();
+              loaders.delete(target);
+            }
+          },
+          { rootMargin: "160px" },
+        )
+      : null;
+  function appendPosts(posts) {
+    for (const doc of posts) {
+      const post = el("article", undefined, "wall-post");
+      const head = el("header", undefined, "wall-post-head");
+      const avatar = el(
+        "span",
+        initials(doc.author),
+        "avatar avatar-letter wall-avatar",
+      );
+      avatar.setAttribute("aria-hidden", "true");
+      if (doc.avatar && actions.image) {
+        loaders.set(avatar, () =>
+          actions
+            .image(doc.avatar.id, doc.avatar, { thumbnail: true })
+            .then((src) => {
+              if (!src || !avatar.isConnected) return;
+              const image = el("img");
+              image.alt = "";
+              image.onload = () => avatar.replaceChildren(image);
+              image.src = src;
+            })
+            .catch(() => {}),
+        );
+      }
+      const identity = el("div", undefined, "wall-author");
+      if (doc.author) identity.append(el("strong", doc.author));
+      if (doc.subject || doc.date) {
+        const meta = el("div", undefined, "wall-meta");
+        if (doc.subject) meta.append(el("span", doc.subject));
+        if (doc.date) meta.append(el("time", doc.date));
+        identity.append(meta);
+      }
+      head.append(avatar, identity);
+      if (doc.author || doc.subject || doc.date) post.append(head);
+      if (doc.tree.length) post.append(el("div", undefined, "wall-body"));
+      post
+        .querySelector(".wall-body")
+        ?.append(render(doc, actions, { tableExport: false }));
+      if (doc.files?.length && actions.attachment) {
+        const files = el("div", undefined, "attachment-grid wall-attachments");
+        for (const file of doc.files) {
+          const tile = actions.attachment(file, doc.files);
+          files.append(tile);
+          if (file.mediaType === "image")
+            loaders.set(tile, () => tile.prepareThumbnail?.(55, "image"));
+        }
+        post.append(files);
+      }
+      const controls = el("div", undefined, "wall-controls");
+      for (const reaction of doc.reactions || []) {
+        const b = button(
+          reaction.emoji + (reaction.count ? " " + reaction.count : ""),
+          () => actions.preview(reaction.id, {}, [], {}),
+          "wall-reaction",
+        );
+        b.setAttribute(
+          "aria-label",
+          "Реакція " + reaction.emoji + ", " + reaction.count,
+        );
+        controls.append(b);
+      }
+      for (const comment of doc.comments || [])
+        controls.append(actionLink(comment, actions));
+      if (controls.children.length) post.append(controls);
       feed.append(post);
     }
-    root.append(feed);
-    if (!model.posts.length) root.append(empty("Дописів поки немає"));
-    for (const link of model.more || []) root.append(actionLink(link, actions));
+  }
+  root.append(feed);
+  appendPosts(model.posts);
+  if (!model.posts.length) {
+    if (model.contentState === "unknown") {
+      const note = empty("Стіна класу тимчасово недоступна");
+      const link = sourceLink("wall");
+      if (link) note.append(link);
+      root.append(note);
+    } else root.append(empty("Дописів поки немає"));
+  }
+  const pagination = el("div", undefined, "wall-pagination");
+  root.append(pagination);
+  // A feed survives cached remounts. Keep outstanding observations scoped to its nodes.
+  root.mountOther = () => {
+    for (const [target, run] of loaders) {
+      if (!target.isConnected) continue;
+      if (observer) observer.observe(target);
+      else {
+        run();
+        loaders.delete(target);
+      }
+    }
+  };
+  function drawMore(links) {
+    pagination.replaceChildren();
+    for (const link of links || []) {
+      const next = button(
+        link.label || "Ще дописи",
+        async () => {
+          if (!actions.readResource) return actions.resource(link.id);
+          next.disabled = true;
+          try {
+            const data = await actions.readResource(link.id);
+            if (!next.isConnected) return;
+            appendPosts(data.posts || []);
+            root.mountOther();
+            drawMore(data.more?.filter((item) => item.id !== link.id));
+          } catch {
+            next.textContent = "Повторити завантаження";
+            next.disabled = false;
+          }
+        },
+        "other-link",
+      );
+      pagination.append(next);
+    }
+  }
+  drawMore(model.more);
+}
+function collection(model, actions) {
+  const root = sectionRoot(model.section);
+  if (model.posts) {
+    if (model.filters?.length) {
+      const controls = el("div", undefined, "wall-filters");
+      for (const form of model.filters)
+        controls.append(
+          render({ kind: "document", tree: [form] }, actions, {
+            tableExport: false,
+          }),
+        );
+      root.append(controls);
+    }
+    wallFeed(root, model, actions);
     return root;
   }
+  const filter = filters(model, actions);
+  if (filter) root.append(filter);
   const toolbar = el("div", undefined, "other-toolbar"),
     search = el("input"),
     count = el("span", undefined, "muted other-count");

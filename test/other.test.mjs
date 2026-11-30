@@ -239,3 +239,44 @@ test("secondary mobile views keep navigation/actions accessible, paginate locall
     window.happyDOM.abort();
   }
 });
+
+test("wall posts extract native identity and attachments, with controls scoped to offered reactions", () => {
+  const { model, resources } = parse(
+    "wall",
+    `<main>
+    <form action="/ClassWall"><select name="SchoolYearID"><option value="1">2026/2027</option></select><select name="ClassID"><option value="2">9-А</option></select></form>
+    <ul class="timeline"><li><div class="timeline-panel">
+      <header class="timeline-heading"><img src="/images/example.png"><strong>Марта Тестова</strong></header>
+      <span class="wall-subject">Геометрія</span><time datetime="2026-11-23T13:40">23.11 · 13:40</time>
+      <div class="wall-message-text"><p>Завдання <em>для класу</em></p>
+        <button class="btn-message-reaction" data-id="123_4">🙄 5</button>
+        <a class="app-photo" href="https://schoolappweb.blob.core.windows.net/sample/photo.jpeg?sig=synthetic-signature">Фото</a>
+      </div>
+      <button class="btn-message-reaction" data-id="123_1">🙂 2</button>
+      <button disabled class="btn-message-reaction" data-id="123_2">😍 3</button>
+      <button class="btn-show-comments" data-id="123">Коментарі</button>
+    </div></li></ul></main>`,
+  );
+  assert.equal(model.filters.length, 1);
+  assert.equal(model.posts.length, 1);
+  const post = model.posts[0];
+  assert.equal(post.author, "Марта Тестова");
+  assert.equal(post.subject, "Геометрія");
+  assert.equal(post.date, "23.11 · 13:40");
+  assert.ok(post.avatar?.id);
+  assert.ok(text(post.tree).includes("для класу"));
+  assert.equal(post.files[0].mediaType, "image");
+  assert.equal(post.comments.length, 1);
+  assert.deepEqual(
+    post.reactions.map(({ emoji, count }) => [emoji, count]),
+    [["🙂", 2]],
+  );
+  assert.equal(
+    resources.get(post.reactions[0].id).definition.fields[0].value,
+    "123_1",
+  );
+  assert.doesNotMatch(
+    text(post),
+    /synthetic-signature|123_[124]|потребує перевірки/,
+  );
+});

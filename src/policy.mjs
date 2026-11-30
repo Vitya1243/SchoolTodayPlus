@@ -218,7 +218,9 @@ export function readPostAllowed(url) {
   );
 }
 export function validateOwnPupil(url, ownId) {
-  const profile = url.pathname.match(profileContactPath);
+  const profile =
+    url.pathname.match(profileContactPath) ||
+    url.pathname.match(/^\/Persons\/EditPhoto\/(\d+)$/);
   if (profile && (!ownId || profile[1] !== String(ownId)))
     throw new AppError("other-pupil-not-allowed", 403);
   for (const [key, value] of url.searchParams)

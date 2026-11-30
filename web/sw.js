@@ -1,11 +1,11 @@
-const ENTRY = "/start.dd10f0d9424d17b2.js";
+const ENTRY = "/start.c281f316feead729.js";
 const STYLES = [
   "/themes.221d1ebbe5f32f4a.css",
-  "/style.4a1aee540467e854.css",
+  "/style.edb1cf2ecab06db6.css",
   "/glass.21af42004171c686.css",
   "/admin.9b5b98a82a2651b4.css",
 ];
-const CACHE = "vtoday-shell-v63-laboratory-recovery:" + ENTRY;
+const CACHE = "vtoday-shell-v64-profile-wall:" + ENTRY;
 const ASSETS = [
   "/offline.html",
   "/app.js",
@@ -140,12 +140,12 @@ self.addEventListener("push", (event) => {
     (async () => {
       let data;
       try {
-        data = event.data.json();
+        data = event.data.json() || {};
       } catch {
         data = {};
       }
       if (!/^[a-f0-9]{32}$/.test(data.id || "")) {
-        await self.registration.showNotification("SchoolToday+", {
+        await self.registration.showNotification("Оновлення", {
           body: "Відкрийте застосунок, щоб переглянути оновлення.",
           icon: "/icon-192.png?v=20261022-final-icon",
           tag: "vtoday-update",
@@ -172,7 +172,7 @@ self.addEventListener("push", (event) => {
       const current = binding && binding === data.binding;
       // A push queued before logout cannot reveal the former account or navigate into it.
       await self.registration.showNotification(
-        current ? data.title : "SchoolToday+",
+        current ? data.title : "Оновлення",
         {
           body: current
             ? data.body
@@ -219,8 +219,8 @@ self.addEventListener("notificationclick", (event) => {
 // token is kept in the SW: ask for an explicit reconnection on the next profile visit.
 self.addEventListener("pushsubscriptionchange", (event) => {
   event.waitUntil(
-    self.registration.showNotification("SchoolToday+", {
-      body: "Поновіть Push-сповіщення у профілі SchoolToday+.",
+    self.registration.showNotification("Поновіть сповіщення", {
+      body: "Відкрийте налаштування Push у профілі.",
       icon: "/icon-192.png?v=20261022-final-icon",
       tag: "vtoday-resubscribe",
     }),

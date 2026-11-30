@@ -60,9 +60,22 @@ export function adaptSourceForms($, url) {
     const file = form.find("input[type=file][name=file]");
     const save = $("#saveBtn");
     const remove = $("#removeBtn");
-    if (form.length && file.length && save.length) {
+    const target = new URL(form.attr("action") || url, url);
+    if (
+      form.length &&
+      file.length &&
+      save.length &&
+      target.origin === new URL(url).origin &&
+      target.pathname === path &&
+      form.find("input[type=hidden][name=ID]").val() ===
+        path.split("/").at(-1) &&
+      form.find("input[type=hidden][name=__RequestVerificationToken]").val()
+    ) {
       // School Today submits the prepared image as croppedImage. The temporary UI accepts a ready image.
-      if (remove.length) {
+      if (
+        remove.length &&
+        !remove.is("[hidden],.d-none,[disabled],[aria-disabled=true]")
+      ) {
         const deletion = form.clone();
         deletion
           .find("input:not([type=hidden]),textarea,select,button,img,script")

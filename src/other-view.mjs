@@ -2,7 +2,8 @@ import * as cheerio from "cheerio";
 import { createHash } from "node:crypto";
 import { parseDocument } from "./document.mjs";
 import { SECTIONS } from "./policy.mjs";
-import { sourceLiteral } from "./source-forms.mjs";
+import { attachmentInfo } from "./homework-attachments.mjs";
+import { adaptSourceForms, sourceLiteral } from "./source-forms.mjs";
 
 const tableSections = new Set([
   "tasks",
@@ -119,18 +120,138 @@ export function parseOther(html, options) {
           field.name === "StartDate" ? "Початок періоду" : "Кінець періоду";
       }
   if (section.id === "wall") {
-    const posts = root.find(".timeline-card");
-    if (!posts.length && !root.find(".timeline").length)
-      return {
-        kind: "other-document",
-        section: section.id,
-        content: source,
-        title: section.title,
-      };
+    base.wallSchema = 2;
+    adaptSourceForms($, options.url);
+    const timeline = root.find(".timeline");
+    let posts = root.find(".timeline-card");
+    if (!posts.length)
+      posts = timeline
+        .find(".timeline-panel,.timeline-item")
+        .filter((_, e) => !$(e).find(".timeline-panel,.timeline-item").length);
+    if (!posts.length)
+      posts = timeline
+        .children("li,article")
+        .filter(
+          (_, e) => $(e).find("p,img,.btn-message-reaction,[data-url]").length,
+        );
+    if (!posts.length && (!timeline.length || text(timeline)))
+      base.contentState = "unknown";
     base.posts = posts.toArray().map((e) => {
       const q = $(e).clone();
-      q.find(".thumb48,.timeline-badge,.arrow").remove();
-      return fragment(q);
+      const head = q
+        .find(".timeline-heading,.wall-post-header,.post-header")
+        .first();
+      const authorNode = q
+        .find(
+          "[data-author],.wall-author,.author-name,.timeline-title,.message-author",
+        )
+        .first();
+      const author =
+        authorNode.attr("data-author") ||
+        text(authorNode) ||
+        text(head.find("strong,b,h4,h5").first()) ||
+        text(q.children("strong").first());
+      const subject = text(
+        q
+          .find(
+            "[data-subject],.wall-subject,.subject-name,.discipline-name,.timeline-subtitle",
+          )
+          .first(),
+      );
+      const postDate = q
+        .find("time,.wall-date,.post-date,.message-date,.timeline-date")
+        .first();
+      const date =
+        text(postDate) ||
+        postDate.attr("datetime") ||
+        text(
+          $(e)
+            .closest("li,.timeline-item")
+            .find(".timeline-date,.timeline-badge")
+            .first(),
+        );
+      const avatarImage = q
+        .find(
+          "img.thumb48,.thumb48 img,.post-avatar img,.timeline-heading img,img.avatar",
+        )
+        .first();
+      let avatar;
+      const avatarSrc = avatarImage.attr("src");
+      if (avatarSrc && !/^data:/i.test(avatarSrc))
+        try {
+          const src = new URL(avatarSrc, options.url);
+          avatar = {
+            ...attachmentInfo(src, true),
+            id: options.resources.add(src, {
+              kind: "file",
+              title: "Фото автора",
+            }),
+          };
+        } catch {}
+      const content = q.clone();
+      content
+        .find(
+          ".timeline-heading,.wall-post-header,.post-header,[data-author],.wall-author,.author-name,.timeline-title,.message-author,[data-subject],.wall-subject,.subject-name,.discipline-name,.timeline-subtitle,time,.wall-date,.post-date,.message-date,.timeline-date,.thumb48,.timeline-badge,.arrow,.post-avatar,img.avatar",
+        )
+        .remove();
+      if (author && text(content.children("strong").first()) === author)
+        content.children("strong").first().remove();
+      const body = fragment(content);
+      const files = new Map(),
+        comments = [],
+        reactions = [];
+      const trimControls = (nodes) =>
+        nodes.flatMap((node) => {
+          if (
+            node.type === "image" ||
+            (node.type === "link" && node.kind === "file")
+          ) {
+            const file = {
+              ...node,
+              label: node.label || node.alt || node.filename,
+              mediaType: node.type === "image" ? "image" : node.mediaType,
+            };
+            files.set(file.cacheKey || file.id, file);
+            return [];
+          }
+          if (node.type === "action") {
+            const match = node.label.match(/^([^\p{L}\p{N}]+?)\s*(\d+)?$/u);
+            if (match)
+              reactions.push({
+                id: node.id,
+                emoji: match[1].trim(),
+                count: Number(match[2] || 0),
+              });
+            return [];
+          }
+          if (node.type === "unavailable") return [];
+          if (
+            node.type === "link" &&
+            /коментар/i.test(node.label) &&
+            node.id &&
+            new URL(options.resources.get(node.id).url).pathname ===
+              "/ClassWall/Comments"
+          ) {
+            comments.push(node);
+            return [];
+          }
+          if (!node.children) return [node];
+          const children = trimControls(node.children);
+          return children.length || ["br", "hr"].includes(node.tag)
+            ? [{ ...node, children }]
+            : [];
+        });
+      body.tree = trimControls(body.tree);
+      return {
+        ...body,
+        author,
+        subject,
+        date,
+        avatar,
+        files: [...files.values()],
+        comments,
+        reactions,
+      };
     });
     const more = [];
     const collect = (nodes) => {
@@ -141,7 +262,12 @@ export function parseOther(html, options) {
       }
     };
     collect(source.tree);
-    base.more = more;
+    base.more = more.filter(
+      (link) =>
+        link.id &&
+        new URL(options.resources.get(link.id).url).pathname ===
+          "/ClassWall/LoadMore",
+    );
     return base;
   }
   if (section.id === "evaluation") {

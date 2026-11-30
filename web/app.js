@@ -93,6 +93,7 @@ let current;
 let history = [];
 let offline = false;
 let pendingConfirmation = null;
+let actionBusy = false;
 if (clientToken) sessionStorage.setItem("vtodayClient", clientToken);
 let navigationVersion = 0;
 let pendingTabIntent = null;
@@ -1005,7 +1006,15 @@ async function navigate(
         () => null,
       );
       if (version !== navigationVersion || session.cacheScope !== scope) return;
-      if (saved?.value) {
+      const legacyProfile =
+        target.type === "section" &&
+        target.id === "profile" &&
+        saved?.value?.profileSchema !== 2;
+      const legacyWall =
+        ((target.type === "section" && target.id === "wall") ||
+          saved?.value?.section === "wall") &&
+        saved?.value?.wallSchema !== 2;
+      if (saved?.value && !legacyProfile && !legacyWall) {
         remembered = { result: saved, offline: !navigator.onLine };
         const age = Date.now() - Date.parse(saved.updatedAt);
         revalidate =
@@ -2381,6 +2390,7 @@ const actions = {
       !lastResult ||
       lessonSheet.open ||
       pendingConfirmation ||
+      actionBusy ||
       $("refresh").disabled
     )
       return;
@@ -2449,7 +2459,8 @@ const actions = {
     setTimeout(() => URL.revokeObjectURL(url), 300_000);
     return url;
   },
-  attachment: (file) => attachmentFiles.renderFile(file),
+  attachment: (file, files) =>
+    attachmentFiles.renderFile(file, files ? { files } : undefined),
   viewImage: (file, files) => attachmentFiles.openImage(file, files),
   homeworkAttachments: (lesson, key, options) =>
     attachmentFiles.renderDiscovery(lesson, key, options),
@@ -2460,8 +2471,14 @@ const actions = {
       primary: primaryFor(current || { id: "other" }),
     }).catch(showError),
   filter: applyFilter,
+  confirmationEnabled: (category) => confirmationEnabled(category),
+  setConfirmationEnabled: (category, enabled) =>
+    setConfirmationEnabled(category, enabled),
   preview: async (id, values, files, button) => {
-    if (offline) return;
+    if (offline || pendingConfirmation || actionBusy) return;
+    const scope = session?.cacheScope;
+    const route = current;
+    actionBusy = true;
     try {
       let result;
       if (files.length) {
@@ -2474,7 +2491,31 @@ const actions = {
           method: "POST",
           data: { resourceId: id, values, button },
         });
-      pendingConfirmation = result.confirmationId;
+      if (scope !== session?.cacheScope || !session?.authenticated) return;
+      if (route !== current) {
+        await api("/api/actions/cancel", {
+          method: "POST",
+          data: { confirmationId: result.confirmationId },
+        });
+        return;
+      }
+      pendingConfirmation = {
+        id: result.confirmationId,
+        category: result.confirmationCategory,
+        scope,
+        route,
+      };
+      if (
+        canSkipConfirmation(result.confirmationCategory) &&
+        !confirmationEnabled(result.confirmationCategory)
+      ) {
+        await submitPending(false);
+        return;
+      }
+      $("skip-confirmation-choice").hidden = !canSkipConfirmation(
+        result.confirmationCategory,
+      );
+      $("skip-confirmation").checked = false;
       $("confirmation-notice").textContent = result.notice + " " + result.title;
       const preview = el("dl", undefined, "preview-fields");
       const names = {
@@ -2503,7 +2544,9 @@ const actions = {
       $("confirmation-fields").replaceChildren(preview);
       $("confirmation").showModal();
     } catch (e) {
-      showError(e);
+      if (scope === session?.cacheScope) showError(e);
+    } finally {
+      actionBusy = false;
     }
   },
   download: async (id, label) => {
@@ -2597,10 +2640,10 @@ $("back").addEventListener("click", () => {
   if (target) navigate(target, { back: true }).catch(showError);
 });
 function cancelPending() {
-  if (pendingConfirmation)
+  if (pendingConfirmation && pendingConfirmation.scope === session?.cacheScope)
     api("/api/actions/cancel", {
       method: "POST",
-      data: { confirmationId: pendingConfirmation },
+      data: { confirmationId: pendingConfirmation.id },
     }).catch(showError);
   $("confirmation").close();
   pendingConfirmation = null;
@@ -2612,21 +2655,62 @@ $("confirmation").addEventListener("cancel", (event) => {
   event.preventDefault();
   cancelPending();
 });
-$("confirm-action").addEventListener("click", async () => {
-  if (!pendingConfirmation) return;
+const canSkipConfirmation = (category) =>
+  ["routine", "editable"].includes(category);
+const confirmationKey = (category) =>
+  "vtoday-confirmation:" + session.cacheScope + ":" + category;
+function confirmationEnabled(category) {
+  if (
+    !session?.authenticated ||
+    !session.cacheScope ||
+    !canSkipConfirmation(category)
+  )
+    return true;
+  try {
+    return localStorage.getItem(confirmationKey(category)) !== "off";
+  } catch {
+    return true;
+  }
+}
+function setConfirmationEnabled(category, enabled) {
+  if (
+    !session?.authenticated ||
+    !session.cacheScope ||
+    !canSkipConfirmation(category)
+  )
+    return false;
+  try {
+    if (enabled) localStorage.removeItem(confirmationKey(category));
+    else localStorage.setItem(confirmationKey(category), "off");
+    return true;
+  } catch {
+    return false;
+  }
+}
+async function submitPending(remember) {
+  const pending = pendingConfirmation;
+  if (!pending) return;
+  if (pending.scope !== session?.cacheScope || pending.route !== current) {
+    cancelPending();
+    return;
+  }
+  const { id: confirmationId, category, scope, route } = pending;
   const button = $("confirm-action");
   button.disabled = true;
-  const confirmationId = pendingConfirmation;
+  actionBusy = true;
   pendingConfirmation = null;
+  if (remember) setConfirmationEnabled(category, false);
   try {
     const result = await api("/api/actions/confirm", {
       method: "POST",
       data: { confirmationId, confirm: true },
     });
+    if (scope !== session?.cacheScope) return;
     clearLaboratoryReads(session);
     memory.clear();
     diaryWeeks.clear();
     $("confirmation").close();
+    if (route !== current) return;
     if (result.value) display(result);
     else if (current) await navigate(current, { refresh: true, back: true });
     message(
@@ -2637,14 +2721,18 @@ $("confirm-action").addEventListener("click", async () => {
           : "School Today повернув відповідь. Успішність зміни потрібно перевірити у даних.",
     );
   } catch (e) {
-    showError(e);
+    if (scope === session?.cacheScope) showError(e);
     $("confirmation").close();
   } finally {
+    actionBusy = false;
     button.disabled = false;
     $("confirmation-fields").replaceChildren();
     $("confirmation-notice").textContent = "";
   }
-});
+}
+$("confirm-action").addEventListener("click", () =>
+  submitPending($("skip-confirmation").checked),
+);
 async function logout() {
   clearLaboratoryReads(session);
   clearTimeout(backgroundTimer);
@@ -2960,6 +3048,7 @@ setInterval(async () => {
     !["section", "diary-week"].includes(current?.type) ||
     !["daybook", "timetable", "notifications"].includes(current.id) ||
     pendingConfirmation ||
+    actionBusy ||
     lessonSheet.open ||
     document.getElementById("personal-editor")?.open ||
     $("refresh").disabled ||

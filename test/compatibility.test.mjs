@@ -5,7 +5,7 @@ import { Resources, parseDocument } from "../src/document.mjs";
 import { parseMessages } from "../src/messages.mjs";
 import { Features } from "../src/features.mjs";
 import { Cache } from "../src/cache.mjs";
-import { readAttachment } from "../src/files.mjs";
+import { inlineAttachmentType, readAttachment } from "../src/files.mjs";
 import { readUrl } from "../src/policy.mjs";
 import { notificationsHistory } from "../src/notifications.mjs";
 import { observedRoute } from "../src/source-routes.mjs";
@@ -381,6 +381,7 @@ test("profile photo upload and deletion remain separate confirmed operations; em
       return Response.json({ status: true });
     },
   });
+  client.ownPupil = "123";
   const resources = new Resources(client);
   const model = parseDocument(
     '<div class="modal-content"><form action="/Persons/EditPhoto/123" method="post"><input type="hidden" name="ID" value="123"><input type="hidden" name="__RequestVerificationToken" value="synthetic-token"><input type="file" name="file"><button type="button" id="removeBtn">Remove</button><button type="button" id="saveBtn">Save</button></form></div><script>formData.append("croppedImage", blob); form.serialize();</script>',
@@ -418,6 +419,7 @@ test("profile photo upload and deletion remain separate confirmed operations; em
     upload[1].definition.buttons[0],
   );
   assert.equal(bodies.length, 0);
+  assert.equal(p.confirmationCategory, "editable");
   await f.confirm(s, p.confirmationId);
   assert.equal(bodies[0].get("croppedImage").name, "synthetic.png");
   const d = await f.preview(
@@ -428,6 +430,25 @@ test("profile photo upload and deletion remain separate confirmed operations; em
     deletion[1].definition.buttons[0],
   );
   assert.equal(bodies.length, 1);
+  assert.equal(d.confirmationCategory, "required");
   await f.confirm(s, d.confirmationId);
   assert.equal(new URLSearchParams(bodies[1]).has("croppedImage"), false);
+});
+
+test("generic attachment media must match a known raster signature", () => {
+  assert.equal(
+    inlineAttachmentType(
+      Buffer.from([255, 216, 255, 224]),
+      "application/octet-stream",
+    ),
+    "image/jpeg",
+  );
+  assert.equal(
+    inlineAttachmentType(Buffer.from("<script>"), "image/jpg"),
+    "application/octet-stream",
+  );
+  assert.equal(
+    inlineAttachmentType(Buffer.from("<svg>"), "application/octet-stream"),
+    "application/octet-stream",
+  );
 });

@@ -1,5 +1,5 @@
 import { parseDocument, schema } from "./document.mjs";
-import { SECTIONS, SCHOOL_ORIGIN } from "./policy.mjs";
+import { SECTIONS, SCHOOL_ORIGIN, validateOwnPupil } from "./policy.mjs";
 import { AppError } from "./errors.mjs";
 import * as cheerio from "cheerio";
 import { parseMessages, ownMessageSender } from "./messages.mjs";
@@ -166,6 +166,7 @@ export class Features {
       "section:" +
         id +
         (id === "daybook" ? ":homework-v2" : "") +
+        (["profile", "wall"].includes(id) ? ":profile-wall-v2" : "") +
         (!["daybook", "diary", "profile"].includes(id) ? ":other-v4" : "") +
         (date ? ":" + date : "") +
         (classId ? ":class:" + classId : ""),
@@ -466,6 +467,11 @@ export class Features {
         id +
         (new URL(r.url).pathname === "/Course/Item" ? ":course-lazy-v1" : "") +
         (new URL(r.url).pathname === "/PupilDaybook" ? ":homework-v2" : "") +
+        (["/Profile", "/ClassWall", "/ClassWall/LoadMore"].includes(
+          new URL(r.url).pathname,
+        )
+          ? ":profile-wall-v2"
+          : "") +
         (secondaryPaths.has(new URL(r.url).pathname) ? ":other-v4" : ""),
       async () =>
         r.kind === "notification-page"
@@ -598,12 +604,35 @@ export class Features {
     });
     return { ...result, navigationResourceId };
   }
+  confirmationCategory(resource, values) {
+    const path = new URL(resource.url).pathname;
+    if (
+      [
+        "/Messages/SendMessage",
+        "/api/MessageApi/SendMessage",
+        "/api/MessageApi/ChangeWallMessageReaction",
+      ].includes(path)
+    )
+      return "routine";
+    if (
+      (path === "/PupilLesson/HomeworkAnswer" &&
+        ![values.RemovedFiles].flat().some(Boolean)) ||
+      (/^\/Persons\/EditPhoto\/\d+$/.test(path) &&
+        resource.definition.fields.some(
+          (f) => f.type === "file" && f.name === "croppedImage",
+        ))
+    )
+      return "editable";
+    return "required";
+  }
   async preview(s, id, values, files = [], button = {}) {
     for (const [key, pending] of s.pending)
       if (pending.expires < Date.now()) this.cancel(s, key);
     if (s.pending.size >= 3)
       throw new AppError("too-many-pending-actions", 429);
     const r = s.resources.get(id);
+    if (/^\/Persons\/EditPhoto\/\d+$/.test(new URL(r.url).pathname))
+      validateOwnPupil(new URL(r.url), s.client.ownPupil);
     if (r.kind !== "form" || r.method !== "POST")
       throw new AppError("unsupported-write-operation", 409);
     if (r.adapterVersion !== ADAPTER_VERSION)
@@ -675,6 +704,7 @@ export class Features {
     }
     return {
       confirmationId: key,
+      confirmationCategory: this.confirmationCategory(r, values),
       expiresInSeconds: 120,
       title:
         title +
@@ -755,6 +785,8 @@ export class Features {
       );
     }
     try {
+      if (/^\/Persons\/EditPhoto\/\d+$/.test(new URL(r.url).pathname))
+        validateOwnPupil(new URL(r.url), s.client.ownPupil);
       const response = await s.client.request(r.url, {
         method: "POST",
         body: multipart ? params : params.toString(),
@@ -771,6 +803,17 @@ export class Features {
           resources: s.resources,
           ownPupil: s.client.ownPupil,
         });
+        const refreshSource =
+          /^\/Persons\/EditPhoto\/\d+$/.test(new URL(r.url).pathname) ||
+          new URL(r.url).pathname ===
+            "/api/MessageApi/ChangeWallMessageReaction";
+        if (refreshSource)
+          return {
+            completed: false,
+            outcome: value.validationRejected
+              ? "rejected"
+              : "verification-required",
+          };
         return {
           value,
           completed: value.validationAccepted === true,

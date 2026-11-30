@@ -11,6 +11,7 @@ export const settingsTitles = {
   "settings-appearance": "Оформлення",
   "settings-calendar": "Календар щоденника",
   "settings-sessions": "Активні сеанси",
+  "settings-confirmations": "Підтвердження дій",
   "settings-offline": "Офлайн-дані",
 };
 export function settingsMenu(actions) {
@@ -412,7 +413,48 @@ export function renderSettings(id, actions) {
   if (id === "settings") root.append(settingsMenu(actions));
   else if (id === "settings-push")
     root.append(el("section", undefined, "push-settings"));
-  else if (id === "settings-appearance") {
+  else if (id === "settings-confirmations") {
+    const status = el("p", undefined, "muted settings-note");
+    status.setAttribute("role", "status");
+    for (const [category, title, detail] of [
+      [
+        "routine",
+        "Повідомлення й реакції",
+        "Перед надсиланням повідомлення або зміною реакції.",
+      ],
+      [
+        "editable",
+        "Зміни, які можна відредагувати",
+        "Перед збереженням відповіді на ДЗ або завантаженням фото профілю.",
+      ],
+    ]) {
+      const label = el("label", undefined, "setting-row weekend-setting");
+      const input = el("input");
+      input.type = "checkbox";
+      const sync = () => {
+        input.checked = actions.confirmationEnabled(category);
+      };
+      sync();
+      input.addEventListener("focus", sync);
+      input.addEventListener("change", () => {
+        const saved = actions.setConfirmationEnabled(category, input.checked);
+        if (!saved) sync();
+        status.textContent = saved
+          ? "Збережено на цьому пристрої."
+          : "Не вдалося зберегти налаштування.";
+      });
+      label.append(el("span", title), input);
+      root.append(label, el("p", detail, "muted settings-note"));
+    }
+    root.append(
+      el(
+        "p",
+        "Видалення та інші захищені операції завжди потребують підтвердження. Вибір зберігається для цього акаунта на пристрої.",
+        "muted settings-note",
+      ),
+      status,
+    );
+  } else if (id === "settings-appearance") {
     const themeLabel = el("label", undefined, "theme-mode-setting"),
       themeSelect = el("select"),
       themeStatus = el(

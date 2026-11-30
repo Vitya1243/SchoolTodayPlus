@@ -383,15 +383,37 @@ export function parsePerformance(html, options) {
   };
 }
 export function parseProfile(html, options) {
-  const source = parseDocument(html, options),
+  const source = parseDocument(html, { ...options, interactive: false }),
     $ = cheerio.load(html);
-  const image = $(".content-wrapper img").first();
-  if (!image.length) return source;
-  const identity = image.closest(".row");
-  const name = text(
-    identity.find("h3").first().clone().find("small").remove().end(),
-  );
-  if (!name) return source;
+  const wrapper = $(".content-wrapper,main").first();
+  const root = wrapper.length ? wrapper : $("body");
+  const profileRoot = root.find(".row-profile").first();
+  const scope = profileRoot.length ? profileRoot : root;
+  const photoControl = scope.find(".btn-profile-photo-edit").first();
+  const heading = scope
+    .find("h3,h4.profile-name,[data-profile-name],.profile-name")
+    .filter((_, e) => {
+      const q = $(e);
+      const row = q.closest(".row");
+      return (
+        q.is("[data-profile-name],.profile-name") ||
+        row.find("h6,.btn-profile-photo-edit").length > 0 ||
+        (profileRoot.length && !q.closest("[data-module-url]").length) ||
+        q.find("small").length > 0
+      );
+    })
+    .first();
+  const row = heading.closest(".row");
+  const identity = row.length ? row : scope;
+  const name =
+    heading.attr("data-profile-name") ||
+    text(heading.clone().find("small").remove().end());
+  const image = heading.length
+    ? identity
+        .find(".profile-avatar img,img.avatar,img")
+        .filter((_, e) => !$(e).closest("[data-module-url],.timeline").length)
+        .first()
+    : $();
   const fields = identity
     .find("h6")
     .toArray()
@@ -406,28 +428,38 @@ export function parseProfile(html, options) {
           f.value,
         ),
     );
-  let avatar;
-  try {
-    avatar = options.resources.add(image.attr("src"), {
-      kind: "file",
-      title: "Фото профілю",
-    });
-  } catch {}
-  const photo = readLink(
-    $,
-    identity.find(".btn-profile-photo-edit").first(),
-    options.resources,
-    "Змінити фото",
-  );
+  let avatar, photo;
+  const src = image.attr("src");
+  if (src && !/^(?:data:|#)/i.test(src))
+    try {
+      avatar = options.resources.add(new URL(src, options.url), {
+        kind: "file",
+        title: "Фото профілю",
+      });
+    } catch {}
+  const photoUrl = photoControl.attr("data-url") || photoControl.attr("href");
+  if (photoUrl)
+    try {
+      const url = new URL(photoUrl, options.url);
+      if (
+        url.pathname.match(/^\/Persons\/EditPhoto\/(\d+)$/)?.[1] ===
+        String(options.ownPupil)
+      ) {
+        validateOwnPupil(url, options.ownPupil);
+        photo = {
+          id: options.resources.add(url, { title: "Змінити фото" }),
+          label: "Змінити фото",
+        };
+      }
+    } catch {}
   const information = [];
-  const profileRoot = image.closest(".row-profile");
   const modules = [
     ["PupilTeachersPartial", "Вчителі"],
     ["PupilClassPupilsPartial", "Однокласники"],
     ["PupilParentsPartial", "Батьки"],
   ];
   for (const [path, label] of modules) {
-    const node = (profileRoot.length ? profileRoot : identity)
+    const node = scope
       .find("[data-module-url]")
       .toArray()
       .find((e) =>
@@ -448,6 +480,7 @@ export function parseProfile(html, options) {
   }
   return {
     kind: "profile",
+    profileSchema: 2,
     title: "Профіль",
     name,
     avatar,
@@ -455,7 +488,7 @@ export function parseProfile(html, options) {
     className: fields.find((f) => /клас/i.test(f.label))?.value || "",
     school: fields.find((f) => /школ|заклад/i.test(f.label))?.value || "",
     fields,
-    role: text(identity.find("h3 small").first()),
+    role: text(heading.find("small").first()),
     information,
     metadata: source.metadata,
   };

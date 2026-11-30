@@ -384,7 +384,10 @@ export function parseDocument(
       interactive &&
       ["/ClassWall", "/ClassWall/LoadMore"].includes(new URL(url).pathname) &&
       q.is(".btn-message-reaction[data-id]") &&
-      !q.closest(".message-content,.wall-message-text,.comment-text").length
+      !q.closest("[hidden],.d-none,[disabled],[aria-disabled=true]").length &&
+      !q.closest(
+        ".message-content,.wall-message-text,.comment-text,[data-user-content]",
+      ).length
     ) {
       const id = q.attr("data-id");
       if (/^[-A-Za-z0-9_]{1,160}$/.test(id)) {

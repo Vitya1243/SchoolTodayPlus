@@ -136,7 +136,9 @@ test("profile uses only supplied identity fields and a classified photo handle",
     "<main>Not an identity</main>",
     options("/Profile"),
   );
-  assert.equal(empty.kind, "document");
+  assert.equal(empty.kind, "profile");
+  assert.equal(empty.name, "");
+  assert.equal(empty.tree, undefined);
 });
 test("daybook reads evaluation type from native data-comment, ignores popup title and preserves unsupported metadata conservatively", () => {
   const html = daybookFixture().replace(

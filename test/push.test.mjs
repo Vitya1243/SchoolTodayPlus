@@ -298,6 +298,16 @@ test("push baseline sends no old data; changes use encrypted RFC8291 delivery an
   }
   const grade = payloads.find((p) => p.category === "grades");
   assert.equal(grade.body, "Алгебра — 10");
+  assert.equal(grade.title, "Нова оцінка");
+  assert.equal(
+    payloads.find((p) => p.category === "homework").title,
+    "Нове домашнє завдання",
+  );
+  assert.equal(
+    payloads.find((p) => p.category === "messages").title,
+    "Нове повідомлення",
+  );
+  assert.ok(payloads.every((p) => !p.title.includes("SchoolToday+")));
   assert.equal(payloads.find((p) => p.category === "homework").body, "Алгебра");
   assert.equal(
     (await t.manager.api(t.s, "open", { id: grade.id })).gradeLink.value,

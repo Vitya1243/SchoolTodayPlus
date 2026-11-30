@@ -145,3 +145,200 @@ export function profileInformation(model, actions, { accountClass } = {}) {
   }
   return root;
 }
+
+export function openProfilePhoto(root, model, actions) {
+  if (root.querySelector(".profile-photo-sheet")) return;
+  const dialog = el("dialog", undefined, "profile-photo-sheet");
+  const heading = el("h2", "Фото профілю");
+  dialog.setAttribute("aria-label", heading.textContent);
+  const status = el("p", "Завантаження…", "muted settings-note");
+  status.setAttribute("role", "status");
+  const picker = el("input");
+  picker.type = "file";
+  picker.accept = "image/*";
+  picker.hidden = true;
+  const canvas = el("canvas");
+  canvas.width = canvas.height = 512;
+  canvas.className = "profile-photo-preview";
+  canvas.setAttribute("role", "img");
+  canvas.setAttribute("aria-label", "Попередній перегляд фото");
+  const context = canvas.getContext("2d");
+  const crop = el("div", undefined, "profile-photo-crop");
+  const sliders = [
+    ["Масштаб", "1", "3", "1"],
+    ["Горизонталь", "0", "1", "0.5"],
+    ["Вертикаль", "0", "1", "0.5"],
+  ].map(([title, min, max, value]) => {
+    const label = el("label", title);
+    const input = el("input");
+    input.type = "range";
+    Object.assign(input, { min, max, value, step: "0.01" });
+    input.addEventListener("input", draw);
+    label.append(input);
+    crop.append(label);
+    return input;
+  });
+  let image,
+    imageUrl,
+    selection = 0,
+    forms = [];
+  const revokeImage = () => {
+    if (imageUrl) URL.revokeObjectURL(imageUrl);
+    imageUrl = undefined;
+  };
+  dialog.addEventListener(
+    "close",
+    () => {
+      selection++;
+      revokeImage();
+      dialog.remove();
+    },
+    { once: true },
+  );
+
+  function draw() {
+    if (!image) return;
+    const [zoom, x, y] = sliders.map((input) => Number(input.value));
+    const size = Math.min(image.naturalWidth, image.naturalHeight) / zoom;
+    context.fillStyle = "#fff";
+    context.fillRect(0, 0, 512, 512);
+    context.drawImage(
+      image,
+      (image.naturalWidth - size) * x,
+      (image.naturalHeight - size) * y,
+      size,
+      size,
+      0,
+      0,
+      512,
+      512,
+    );
+  }
+  const choose = button("Вибрати фото", () => picker.click(), "primary-button");
+  const submit = button(
+    "Продовжити",
+    () => {
+      const upload = forms.find((form) =>
+        form.fields.some(
+          (field) => field.type === "file" && field.name === "croppedImage",
+        ),
+      );
+      if (!upload || !image || !dialog.isConnected) return;
+      submit.disabled = true;
+      const selected = selection;
+      canvas.toBlob(
+        (blob) => {
+          if (!dialog.isConnected || selected !== selection) return;
+          if (!blob) {
+            status.textContent = "Не вдалося підготувати фото.";
+            submit.disabled = false;
+            return;
+          }
+          dialog.close();
+          actions.preview(
+            upload.id,
+            {},
+            [
+              {
+                field: "croppedImage",
+                file: new File([blob], "profile.jpg", { type: "image/jpeg" }),
+              },
+            ],
+            upload.buttons[0],
+          );
+        },
+        "image/jpeg",
+        0.9,
+      );
+    },
+    "primary-button",
+  );
+  const remove = button(
+    "Видалити поточне фото",
+    () => {
+      const deletion = forms.find(
+        (form) =>
+          form.buttons.some((b) => b.label === "Видалити фото профілю") &&
+          !form.fields.length,
+      );
+      if (!deletion) return;
+      dialog.close();
+      actions.preview(deletion.id, {}, [], deletion.buttons[0]);
+    },
+    "secondary-button profile-photo-remove",
+  );
+  const controls = el("div", undefined, "dialog-actions");
+  controls.append(
+    button("Закрити", () => dialog.close(), "secondary-button"),
+    choose,
+    submit,
+    remove,
+  );
+  canvas.hidden = crop.hidden = submit.hidden = remove.hidden = true;
+  choose.disabled = true;
+  dialog.append(heading, status, picker, canvas, crop, controls);
+  root.append(dialog);
+  dialog.showModal();
+  picker.addEventListener("change", () => {
+    const file = picker.files?.[0];
+    picker.value = "";
+    if (!file) return;
+    const selected = ++selection;
+    image = null;
+    canvas.hidden = crop.hidden = submit.hidden = true;
+    revokeImage();
+    if (!context || file.size > 25_000_000) {
+      status.textContent = "Вибери зображення розміром до 25 МБ.";
+      return;
+    }
+    const candidate = el("img");
+    candidate.onload = () => {
+      if (selected !== selection || !dialog.isConnected) return;
+      image = candidate;
+      revokeImage();
+      sliders.forEach((input, i) => {
+        input.value = i ? "0.5" : "1";
+      });
+      canvas.hidden = crop.hidden = submit.hidden = false;
+      submit.disabled = false;
+      status.textContent = "Перевір обрізання перед збереженням.";
+      draw();
+    };
+    candidate.onerror = () => {
+      if (selected !== selection || !dialog.isConnected) return;
+      revokeImage();
+      status.textContent =
+        "Це зображення не вдалося прочитати. Спробуй JPEG або PNG.";
+    };
+    imageUrl = URL.createObjectURL(file);
+    candidate.src = imageUrl;
+  });
+  const collect = (nodes) =>
+    (nodes || []).flatMap((n) =>
+      n.type === "form" && n.method === "POST" ? [n] : collect(n.children),
+    );
+  actions
+    .readResource(model.photo.id, { fresh: true })
+    .then((data) => {
+      if (!dialog.isConnected || !dialog.open) return;
+      forms = collect(data.tree);
+      choose.disabled = !forms.some((form) =>
+        form.fields.some(
+          (field) => field.type === "file" && field.name === "croppedImage",
+        ),
+      );
+      remove.hidden = !forms.some(
+        (form) =>
+          form.buttons.some((b) => b.label === "Видалити фото профілю") &&
+          !form.fields.length,
+      );
+      status.textContent =
+        choose.disabled && remove.hidden
+          ? "School Today не надав доступної форми для фото."
+          : "";
+    })
+    .catch(() => {
+      if (dialog.isConnected)
+        status.textContent = "Не вдалося завантажити форму School Today.";
+    });
+}

@@ -359,3 +359,15 @@ export function calendarDays(model, showWeekends = false, desired) {
       ![0, 6].includes(new Date(d.date + "T12:00:00Z").getUTCDay()),
   );
 }
+
+export function initials(name) {
+  return (
+    String(name || "")
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((word) => Array.from(word)[0] || "")
+      .join("")
+      .toLocaleUpperCase("uk-UA") || "•"
+  );
+}

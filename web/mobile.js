@@ -11,7 +11,11 @@ import { lessonGradeLink } from "./grade-links.js";
 import { renderSettings } from "./settings.js";
 import { renderLaboratory } from "./laboratory.js";
 import { renderAdmin } from "./admin.js";
-import { profileInformation, renderProfileContacts } from "./profile.js";
+import {
+  profileInformation,
+  renderProfileContacts,
+  openProfilePhoto,
+} from "./profile.js";
 import {
   assessmentTone,
   subjectsWithMarksFirst,
@@ -20,6 +24,7 @@ import {
 } from "./experience.js";
 import {
   el,
+  initials,
   icon,
   button,
   labels,
@@ -857,28 +862,29 @@ function settingsRow(label, value) {
 function renderProfile(model, actions, { session, accountClass } = {}) {
   const root = el("div", undefined, "profile-view"),
     card = el("div", undefined, "profile-identity");
-  if (model.avatar) {
+  const editPhoto = () => openProfilePhoto(root, model, actions);
+  const avatar = el("span", initials(model.name), "avatar avatar-letter");
+  avatar.setAttribute("aria-hidden", "true");
+  if (model.avatar && actions.image) {
     const image = el("img");
-    image.alt = "Фото профілю";
+    image.alt = "";
     image.className = "avatar";
-    const fallback = () =>
-      image.replaceWith(
-        el("span", model.name?.slice(0, 1) || "", "avatar avatar-letter"),
-      );
+    image.onload = () => avatar.replaceWith(image);
     actions
       .image(model.avatar)
       .then((url) => {
         if (url) image.src = url;
-        else fallback();
       })
-      .catch(fallback);
-    card.append(image);
-  } else
-    card.append(
-      el("span", model.name?.slice(0, 1) || "", "avatar avatar-letter"),
-    );
+      .catch(() => {});
+  }
+  if (model.photo) {
+    const edit = button("", editPhoto, "profile-avatar-button");
+    edit.setAttribute("aria-label", "Редагувати фото профілю");
+    edit.append(avatar);
+    card.append(edit);
+  } else card.append(avatar);
   const copy = el("div");
-  copy.append(el("h2", model.name));
+  copy.append(el("h2", model.name || "Профіль"));
   const school = [model.className || accountClass, model.school]
     .filter(Boolean)
     .join(" · ");
@@ -886,13 +892,7 @@ function renderProfile(model, actions, { session, accountClass } = {}) {
   card.append(copy);
   root.append(card);
   if (model.photo)
-    root.append(
-      button(
-        "Змінити фото",
-        () => actions.resource(model.photo.id),
-        "text-button",
-      ),
-    );
+    root.append(button("Змінити фото", editPhoto, "text-button"));
   root.append(el("h2", "SchoolToday+", "group-title"));
   const settings = el("div", undefined, "menu-list");
   const appSettings = button(
@@ -965,6 +965,7 @@ function renderSecondary(model, actions, options) {
         root.replaceChildren(
           renderer(model, actions, options) || render(model, actions),
         );
+        root.mountOther?.();
         root.removeAttribute("aria-busy");
       })
       .catch(() => {
@@ -977,6 +978,7 @@ function renderSecondary(model, actions, options) {
           button("Спробувати ще", prepare),
         );
       });
+  root.mountOther = () => root.firstElementChild?.mountOther?.();
   prepare();
   return root;
 }

@@ -25,9 +25,9 @@ const MINUTE = 60_000,
 export const PUSH_INTERVAL = 5 * MINUTE;
 export const PUSH_DAILY_CYCLES = 1800;
 const labels = {
-  grades: "Нові або змінені оцінки",
-  homework: "Оновлено домашні завдання",
-  messages: "Нові повідомлення School Today",
+  grades: "Нова оцінка",
+  homework: "Нове домашнє завдання",
+  messages: "Нове повідомлення",
   timetable: "Зміни розкладу",
 };
 export function categories(value) {
@@ -322,13 +322,12 @@ export class PushManager {
         category: event.category,
         title:
           event.category === "test"
-            ? "SchoolToday+: Push працює"
-            : copy?.title || labels[event.category] || "SchoolToday+",
+            ? "Тестове сповіщення"
+            : copy?.title || labels[event.category] || "Оновлення",
         body:
           event.category === "test"
-            ? "Це сповіщення надійшло із сервера Cloudflare."
-            : copy?.body ||
-              "Відкрийте SchoolToday+, щоб переглянути оновлення.",
+            ? "Сповіщення працюють."
+            : copy?.body || "Відкрийте застосунок, щоб переглянути оновлення.",
         url: "/?push=" + event.id,
         tag: "vtoday-" + event.id,
       }),

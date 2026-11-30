@@ -5737,3 +5737,180 @@ html.chat-screen,
 .lab-change-summary .lab-isolated-content {
   margin-top: 10px;
 }
+
+.wall-feed {
+  width: min(100%, 48rem);
+  display: grid;
+  gap: 0.8rem;
+  margin-inline: auto;
+}
+.wall-post {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+  padding: clamp(0.75rem, 3vw, 1.15rem);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.wall-post-head {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+.wall-avatar.avatar {
+  width: 2.45rem;
+  height: 2.45rem;
+  font-size: 0.85rem;
+  overflow: hidden;
+}
+.wall-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.wall-author,
+.wall-body {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.wall-meta,
+.wall-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.6rem;
+}
+.wall-meta {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+.wall-body .source-document {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.wall-attachments {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr));
+  max-width: 27rem;
+}
+.wall-attachments .homework-photo {
+  width: 100%;
+  max-width: none;
+}
+.wall-attachments .homework-file:not(.homework-photo) {
+  grid-column: 1 / -1;
+}
+.wall-controls {
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--line);
+}
+.wall-reaction {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.25rem 0.55rem;
+  min-width: 2.55rem;
+  min-height: 2.35rem;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  transition:
+    background 140ms ease,
+    transform 140ms ease;
+}
+.wall-reaction:hover {
+  background: var(--surface-hover);
+}
+.wall-reaction:active {
+  transform: scale(0.94);
+}
+.wall-pagination {
+  display: grid;
+  justify-content: center;
+}
+.profile-avatar-button {
+  border: 0;
+  border-radius: 50%;
+  padding: 0;
+  background: transparent;
+  flex: none;
+}
+.profile-photo-sheet[open] {
+  animation: photo-sheet-in 180ms ease-out both;
+}
+@keyframes photo-sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.85rem);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.profile-photo-preview {
+  display: block;
+  width: min(11rem, 60vw);
+  height: auto;
+  margin: 0.8rem auto;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+}
+.profile-photo-crop {
+  display: grid;
+  gap: 0.25rem;
+}
+.profile-photo-crop label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+}
+.profile-photo-sheet .dialog-actions {
+  flex-wrap: wrap;
+}
+.profile-photo-remove {
+  color: var(--danger-ink);
+}
+@media (prefers-reduced-motion: reduce) {
+  .profile-photo-sheet[open] {
+    animation: none;
+  }
+  .wall-reaction {
+    transition: none;
+  }
+}
+
+.wall-filters {
+  width: min(100%, 48rem);
+  margin-inline: auto;
+}
+.wall-filters .source-document {
+  border: 0;
+  padding: 0;
+  box-shadow: none;
+  background: transparent;
+}
+.wall-filters .source-document form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: 0.45rem;
+}
+.wall-filters select {
+  width: 100%;
+  min-width: 0;
+}
+@media (max-width: 530px) {
+  .wall-filters .source-document form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .wall-post:nth-child(-n + 4) {
+    animation: photo-sheet-in 180ms ease-out both;
+  }
+}

@@ -13,7 +13,7 @@ import { Features } from "./features.mjs";
 import { AppError, publicError } from "./errors.mjs";
 import { inspectHtml, redactScript } from "./inspector.mjs";
 import { SECTIONS } from "./policy.mjs";
-import { readAttachment } from "./files.mjs";
+import { inlineAttachmentType, readAttachment } from "./files.mjs";
 
 export async function createApplication({
   vault = new Vault(),
@@ -637,14 +637,15 @@ export async function createApplication({
         const resource = s.resources.get(path.slice("/api/files/".length));
         if (resource.kind !== "file") throw new AppError("not-a-file");
         const file = await readAttachment(s.client, resource);
+        const contentType = inlineAttachmentType(file.bytes, file.contentType);
         const inline =
-          /^image\/(?:png|jpeg|gif|webp)$|^application\/pdf/.test(
-            file.contentType,
+          /^(?:image\/(?:png|jpeg|gif|webp|avif)|application\/pdf)(?:;|$)/i.test(
+            contentType,
           ) && url.searchParams.get("inline") === "1";
         const filename = (resource.title || "attachment")
           .replace(/["\r\n\x00\\/]/g, "_")
           .slice(0, 150);
-        head(res, 200, file.contentType || "application/octet-stream", {
+        head(res, 200, contentType, {
           "Content-Disposition":
             (inline ? "inline" : "attachment") +
             "; filename*=UTF-8''" +

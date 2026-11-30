@@ -21,7 +21,7 @@ export function openAttachmentGallery({
     header = el("div", undefined, "attachment-viewer-header"),
     counter = el("strong", undefined, "gallery-counter"),
     scroller = el("div", undefined, "gallery-scroller");
-  dialog.setAttribute("aria-label", "Фотографії домашнього завдання");
+  dialog.setAttribute("aria-label", "Перегляд фотографій");
   counter.setAttribute("aria-live", "polite");
   const zoom = button("", () => toggleZoom(), "icon-button"),
     download = button(
