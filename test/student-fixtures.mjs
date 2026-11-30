@@ -61,7 +61,7 @@ export const messagesFixture = `<main><form id="sender"><select id="SenderID" na
 export function nativeProfileFixture(withPhoto = true) {
   return `<nav class="sidebar"><a href="/ClassWall">Стіна класу</a>
     <a href="/PupilDaybook">Щоденник</a></nav><div class="content-wrapper">
-    <div class="row row-profile"><div class="card"><div class="card-body div-static-module">
+    <div class="row row-profile"><div data-module-url="/ProfileModule/PupilTeachersPartial/123?type=5"></div><div class="card"><div class="card-body div-static-module">
       <div class="row"><div class="col-auto position-relative">
         ${withPhoto ? '<img class="rounded-circle" src="https://schoolappweb.blob.core.windows.net/sample/profile.jpg">' : '<span class="rounded-circle">ОП</span>'}
         <button class="btn-profile-photo-edit" data-url="/Persons/EditPhoto/123?typeID=1">Фото</button>
@@ -73,20 +73,20 @@ export function nativeProfileFixture(withPhoto = true) {
 
 // Projection of #div-timeline from the live ClassWall response. No real
 // text, file paths, cookies, CSRF values or account identifiers are retained.
-export function nativeWallFixture({ morePage = false } = {}) {
+export function nativeWallFixture({ morePage = false, reacted = false } = {}) {
   const posts = (count) =>
     Array.from(
       { length: count },
       (_, i) => `
     <article class="cw-card cw-post" data-id="${i + 10}"><header class="cw-post-head">
     <span class="cw-av cw-av-lesson">МП</span>
-    <div class="cw-post-author"><div class="cw-post-title">Марта Приклад</div>
+    <div class="cw-post-author"><div class="cw-post-title">Геометрія, 25.11 09:55</div>
     <div class="cw-post-meta"><span class="cw-badge cw-badge-lesson">Урок</span>
-    <span class="cw-muted">Геометрія</span></div></div></header>
+    <span class="cw-muted">${i % 2 ? "Назар Зразок" : "Марта Приклад"}</span></div></div></header>
     <div class="cw-post-text"><p>Матеріали для класу.</p></div>
     <div class="cw-tiles"><a class="cw-tile" aria-label="Фото 1 з 2" href="https://schoolappweb.blob.core.windows.net/sample/${i}-one.jpeg"><img src="https://schoolappweb.blob.core.windows.net/sample/thumb.jpeg"></a>
     <a class="cw-tile" aria-label="Фото 2 з 2" href="https://schoolappweb.blob.core.windows.net/sample/${i}-two.jpeg"><img src="https://schoolappweb.blob.core.windows.net/sample/thumb.jpeg"></a></div>
-    <div class="cw-post-foot"><div class="cw-reactions"><button class="cw-react" data-id="${i + 10}_0" aria-pressed="false">🙂 <span>2</span></button></div></div>
+    <div class="cw-post-foot"><div class="cw-reactions"><button class="cw-react" data-id="${i + 10}_0" aria-pressed="${reacted && !i}">🙂 <span>${reacted && !i ? 3 : 2}</span></button><button class="cw-react" data-id="${i + 10}_1" aria-pressed="false">😍 <span>0</span></button></div></div>
     </article>`,
     ).join("");
   const stream =

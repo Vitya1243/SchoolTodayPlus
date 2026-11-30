@@ -5803,9 +5803,89 @@ html.chat-screen,
 .wall-attachments .homework-file:not(.homework-photo) {
   grid-column: 1 / -1;
 }
-.wall-controls {
-  padding-top: 0.55rem;
-  border-top: 1px solid var(--line);
+.wall-post-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  padding-top: 0.25rem;
+}
+.wall-post-footer time {
+  margin-inline-start: auto;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+.wall-reactions-menu {
+  position: relative;
+}
+.wall-reaction-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-width: 2.75rem;
+  min-height: 2.35rem;
+  padding: 0.25rem 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--ink);
+  background: var(--surface);
+  cursor: pointer;
+  list-style: none;
+  transition:
+    background-color 160ms,
+    transform 160ms;
+}
+.wall-reaction-trigger::-webkit-details-marker {
+  display: none;
+}
+.wall-reaction-trigger .icon {
+  width: 1.1rem;
+  height: 1.1rem;
+}
+.wall-reaction-trigger:hover {
+  background: var(--surface-hover);
+}
+.wall-reaction-trigger:active {
+  transform: scale(0.95);
+}
+.wall-reaction-trigger.selected {
+  color: var(--blue);
+}
+.wall-reaction-trigger.selected .icon {
+  fill: currentColor;
+}
+.wall-reaction-picker {
+  position: absolute;
+  z-index: 2;
+  inset: auto auto calc(100% + 0.4rem) 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.28rem;
+  width: max-content;
+  max-width: min(15rem, 77vw);
+  padding: 0.35rem;
+  border: 1px solid var(--line);
+  border-radius: 1.1rem;
+  background: var(--surface);
+  box-shadow: 0 0.5rem 1.4rem #0003;
+  transform-origin: left bottom;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .wall-reactions-menu[open] .wall-reaction-picker {
+    animation: wall-reactions-in 170ms cubic-bezier(0.2, 0.7, 0.25, 1) both;
+  }
+}
+@keyframes wall-reactions-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.3rem) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 .wall-reaction {
   border: 1px solid var(--line);
@@ -5892,36 +5972,12 @@ html.chat-screen,
   .profile-photo-sheet[open] {
     animation: none;
   }
-  .wall-reaction {
+  .wall-reaction,
+  .wall-reaction-trigger {
     transition: none;
   }
 }
 
-.wall-filters {
-  width: min(100%, 48rem);
-  margin-inline: auto;
-}
-.wall-filters .source-document {
-  border: 0;
-  padding: 0;
-  box-shadow: none;
-  background: transparent;
-}
-.wall-filters .source-document form {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
-  align-items: end;
-  gap: 0.45rem;
-}
-.wall-filters select {
-  width: 100%;
-  min-width: 0;
-}
-@media (max-width: 530px) {
-  .wall-filters .source-document form {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
 @media (prefers-reduced-motion: no-preference) {
   .wall-post:nth-child(-n + 4) {
     animation: photo-sheet-in 180ms ease-out both;

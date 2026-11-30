@@ -1013,7 +1013,7 @@ async function navigate(
       const legacyWall =
         ((target.type === "section" && target.id === "wall") ||
           saved?.value?.section === "wall") &&
-        saved?.value?.wallSchema !== 3;
+        saved?.value?.wallSchema !== 4;
       if (saved?.value && !legacyProfile && !legacyWall) {
         remembered = { result: saved, offline: !navigator.onLine };
         const age = Date.now() - Date.parse(saved.updatedAt);
@@ -2459,6 +2459,28 @@ const actions = {
     setTimeout(() => URL.revokeObjectURL(url), 300_000);
     return url;
   },
+  wallTeachers: async () => {
+    if (offline || !session?.authenticated) return [];
+    const scope = session.cacheScope;
+    const target = rootTarget("profile");
+    const profile =
+      memory.peek(target)?.result ??
+      (await readTarget(target, false, { background: true }));
+    if (session.cacheScope !== scope) return [];
+    const teacherList = profile.value?.information?.find(
+      (item) => item.label === "Вчителі",
+    );
+    if (!teacherList) return [];
+    const result = await actions.readResource(teacherList.id, {
+      background: true,
+      fresh: true,
+    });
+    return session.cacheScope === scope && result.kind === "profile-contacts"
+      ? result.teacherPhotos || []
+      : [];
+  },
+  warmWallPhotos: (files, isVisible) =>
+    attachmentFiles.warmWallPhotos(files, isVisible),
   attachment: (file, files) =>
     attachmentFiles.renderFile(file, files ? { files } : undefined),
   viewImage: (file, files, options) =>

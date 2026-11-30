@@ -3,6 +3,7 @@ import { parseDocument } from "./document.mjs";
 import { sourceHomeworkRef, sourceHomeworkBlocks } from "./homework.mjs";
 import { parseAttendance } from "./attendance.mjs";
 import { profileContactRead, validateOwnPupil } from "./policy.mjs";
+import { attachmentInfo } from "./homework-attachments.mjs";
 import { AppError } from "./errors.mjs";
 
 const text = (q) => q.text().replace(/\s+/g, " ").trim();
@@ -522,12 +523,36 @@ export function parseProfileContacts(html, options) {
   const $ = cheerio.load(html);
   if (!$(".list-group").length)
     throw new AppError("profile-contacts-format-unexpected", 502);
+  const isTeacherList = url.pathname.includes("PupilTeachersPartial");
+  const teacherPhotos = [];
   const people = $(".list-group > .list-group-item")
     .toArray()
     .flatMap((e) => {
-      const item = $(e),
-        body = item.find(".media-body").first(),
-        name = text(body.children("p").first());
+      const item = $(e);
+      const body = item.find(".media-body").first();
+      const name = text(body.children("p").first());
+      // The wall's lesson cards omit portraits. The same authenticated teacher
+      // list can expose names and portraits in either native contact layout.
+      const teacher = name || text(item.find(".flex-fill > p strong").first());
+      if (isTeacherList && teacher) {
+        const src = item
+          .find(".align-self-start img.circle[src],img.thumb64[src]")
+          .first()
+          .attr("src");
+        let avatar;
+        if (src)
+          try {
+            const image = new URL(src, url);
+            avatar = {
+              ...attachmentInfo(image, true),
+              id: options.resources.add(image, {
+                kind: "file",
+                title: "Фото вчителя",
+              }),
+            };
+          } catch {}
+        teacherPhotos.push({ name: teacher, avatar });
+      }
       if (!name || /^(?:не вказано|немає даних|[—–-])$/i.test(name)) return [];
       const description = body.children("small").clone();
       description.find("br").replaceWith(" · ");
@@ -549,5 +574,10 @@ export function parseProfileContacts(html, options) {
     : url.pathname.includes("PupilClassPupilsPartial")
       ? "Однокласники"
       : "Батьки";
-  return { kind: "profile-contacts", title, people };
+  return {
+    kind: "profile-contacts",
+    title,
+    people,
+    ...(isTeacherList ? { teacherPhotos } : {}),
+  };
 }

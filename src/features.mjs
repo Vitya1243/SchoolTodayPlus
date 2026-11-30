@@ -26,7 +26,7 @@ export class Features {
   constructor(sessions) {
     this.sessions = sessions;
   }
-  async document(s, url, { force = false } = {}) {
+  async document(s, url, { force = false, wallReactionToken } = {}) {
     const path = new URL(url, SCHOOL_ORIGIN).pathname;
     if (
       (path === "/Messages" || path === "/Messages/SendMessage") &&
@@ -67,6 +67,7 @@ export class Features {
       url: r.url,
       resources: s.resources,
       ownPupil: s.client.ownPupil,
+      wallReactionToken,
     });
     if (path === "/PupilTimesheet") {
       const requested = new URL(url, SCHOOL_ORIGIN).searchParams.get(
@@ -166,7 +167,11 @@ export class Features {
       "section:" +
         id +
         (id === "daybook" ? ":homework-v2" : "") +
-        (["profile", "wall"].includes(id) ? ":profile-wall-v3" : "") +
+        (id === "wall"
+          ? ":profile-wall-v4"
+          : id === "profile"
+            ? ":profile-wall-v3"
+            : "") +
         (!["daybook", "diary", "profile"].includes(id) ? ":other-v4" : "") +
         (date ? ":" + date : "") +
         (classId ? ":class:" + classId : ""),
@@ -467,11 +472,11 @@ export class Features {
         id +
         (new URL(r.url).pathname === "/Course/Item" ? ":course-lazy-v1" : "") +
         (new URL(r.url).pathname === "/PupilDaybook" ? ":homework-v2" : "") +
-        (["/Profile", "/ClassWall", "/ClassWall/LoadMore"].includes(
-          new URL(r.url).pathname,
-        )
-          ? ":profile-wall-v3"
-          : "") +
+        (["/ClassWall", "/ClassWall/LoadMore"].includes(new URL(r.url).pathname)
+          ? ":profile-wall-v4"
+          : new URL(r.url).pathname === "/Profile"
+            ? ":profile-wall-v3"
+            : "") +
         (secondaryPaths.has(new URL(r.url).pathname) ? ":other-v4" : ""),
       async () =>
         r.kind === "notification-page"
@@ -486,7 +491,10 @@ export class Features {
                 }
               : r.definition?.adapter === "course-item"
                 ? this.courseItem(s, r, { force })
-                : this.document(s, r.url, { force }),
+                : this.document(s, r.url, {
+                    force,
+                    wallReactionToken: r.definition?.wallReactionToken,
+                  }),
       { force },
     );
     await this.sessions.persist(s);

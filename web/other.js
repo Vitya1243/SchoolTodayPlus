@@ -302,9 +302,79 @@ function exportRows(model) {
   }
   downloadTable(table, model.title);
 }
+function wallReactionMenu(reactions, actions) {
+  const visible = reactions.filter((item) => item.id || item.count);
+  if (!visible.length) return null;
+  const menu = el("details", undefined, "wall-reactions-menu");
+  const trigger = el("summary", undefined, "wall-reaction-trigger");
+  const selected = visible.find((item) => item.pressed);
+  const count = visible.reduce((sum, item) => sum + item.count, 0);
+  trigger.setAttribute(
+    "aria-label",
+    selected ? "Реакції · вибрано " + selected.emoji : "Реакції",
+  );
+  if (selected) trigger.classList.add("selected");
+  trigger.append(icon("heart"));
+  if (count) trigger.append(el("span", count));
+  const picker = el("div", undefined, "wall-reaction-picker");
+  for (const reaction of visible) {
+    const label = reaction.emoji + (reaction.count ? " " + reaction.count : "");
+    const control = reaction.id
+      ? button(
+          label,
+          () => {
+            menu.open = false;
+            trigger.focus();
+            actions.preview(reaction.id, {}, [], {});
+          },
+          "wall-reaction",
+        )
+      : el("span", label, "wall-reaction wall-reaction-read");
+    control.setAttribute(
+      "aria-label",
+      "Реакція " + reaction.emoji + ", " + reaction.count,
+    );
+    if (reaction.id && reaction.pressed !== undefined)
+      control.setAttribute("aria-pressed", String(reaction.pressed));
+    picker.append(control);
+  }
+  menu.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && menu.open) {
+      event.preventDefault();
+      menu.open = false;
+      trigger.focus();
+    }
+  });
+  menu.addEventListener("focusout", (event) => {
+    if (event.relatedTarget && !menu.contains(event.relatedTarget))
+      menu.open = false;
+  });
+  menu.append(trigger, picker);
+  return menu;
+}
+
+function teacherPhoto(people, name) {
+  const split = (value) =>
+    (value || "")
+      .normalize("NFC")
+      .toLocaleLowerCase("uk-UA")
+      .match(/[\p{L}’'ʼ-]+/gu)
+      ?.map((word) => word.replace(/[’ʼ]/g, "'")) || [];
+  const author = split(name);
+  if (author.length < 2) return;
+  const matches = people.filter((person) => {
+    const words = split(person.name);
+    return author.every((word) => words.includes(word));
+  });
+  if (matches.length === 1) return matches[0].avatar;
+}
+
 function wallFeed(root, model, actions) {
   const feed = el("div", undefined, "wall-feed");
   const loaders = new Map();
+  let teacherPhotos,
+    warmed = false;
+  const newest = [];
   const observer =
     typeof IntersectionObserver === "function"
       ? new IntersectionObserver(
@@ -329,19 +399,26 @@ function wallFeed(root, model, actions) {
         "avatar avatar-letter wall-avatar",
       );
       avatar.setAttribute("aria-hidden", "true");
-      if (doc.avatar && actions.image) {
-        loaders.set(avatar, () =>
-          actions
-            .image(doc.avatar.id, doc.avatar, { thumbnail: true })
-            .then((src) => {
-              if (!src || !avatar.isConnected) return;
-              const image = el("img");
-              image.alt = "";
-              image.onload = () => avatar.replaceChildren(image);
-              image.src = src;
-            })
-            .catch(() => {}),
-        );
+      if (
+        actions.image &&
+        (doc.avatar || (doc.author && actions.wallTeachers))
+      ) {
+        loaders.set(avatar, async () => {
+          try {
+            let file = doc.avatar;
+            if (!file) {
+              teacherPhotos ??= actions.wallTeachers().catch(() => []);
+              file = teacherPhoto(await teacherPhotos, doc.author);
+            }
+            if (!file || !avatar.isConnected) return;
+            const src = await actions.image(file.id, file, { thumbnail: true });
+            if (!src || !avatar.isConnected) return;
+            const image = el("img");
+            image.alt = "";
+            image.onload = () => avatar.replaceChildren(image);
+            image.src = src;
+          } catch {}
+        });
       }
       const identity = el("div", undefined, "wall-author");
       if (doc.author) identity.append(el("strong", doc.author));
@@ -362,34 +439,27 @@ function wallFeed(root, model, actions) {
         for (const file of doc.files) {
           const tile = actions.attachment(file, doc.files);
           files.append(tile);
-          if (file.mediaType === "image")
-            loaders.set(tile, () => tile.prepareThumbnail?.(55, "image"));
+          if (file.mediaType === "image") {
+            loaders.set(tile, () => tile.prepareThumbnail?.(75, "image"));
+            if (
+              newest.length < 3 &&
+              !newest.some((known) => known.id === file.id)
+            )
+              newest.push(file);
+          }
         }
         post.append(files);
       }
+      const footer = el("footer", undefined, "wall-post-footer");
       const controls = el("div", undefined, "wall-controls");
-      for (const reaction of doc.reactions || []) {
-        const label =
-          reaction.emoji + (reaction.count ? " " + reaction.count : "");
-        if (!reaction.id && !reaction.count) continue;
-        const b = reaction.id
-          ? button(
-              label,
-              () => actions.preview(reaction.id, {}, [], {}),
-              "wall-reaction",
-            )
-          : el("span", label, "wall-reaction wall-reaction-read");
-        b.setAttribute(
-          "aria-label",
-          "Реакція " + reaction.emoji + ", " + reaction.count,
-        );
-        if (reaction.id && reaction.pressed !== undefined)
-          b.setAttribute("aria-pressed", String(reaction.pressed));
-        controls.append(b);
-      }
+      const menu = wallReactionMenu(doc.reactions || [], actions);
+      if (menu) controls.append(menu);
       for (const comment of doc.comments || [])
         controls.append(actionLink(comment, actions));
-      if (controls.children.length) post.append(controls);
+      footer.append(controls);
+      if (doc.published || doc.date)
+        footer.append(el("time", doc.published || doc.date));
+      if (controls.children.length || doc.date) post.append(footer);
       feed.append(post);
     }
   }
@@ -407,6 +477,18 @@ function wallFeed(root, model, actions) {
   root.append(pagination);
   // A feed survives cached remounts. Keep outstanding observations scoped to its nodes.
   root.mountOther = () => {
+    if (!root.isConnected) return;
+    if (!warmed && newest.length && actions.warmWallPhotos) {
+      warmed = true;
+      setTimeout(
+        () =>
+          actions.warmWallPhotos(
+            newest,
+            () => root.isConnected && document.visibilityState !== "hidden",
+          ),
+        150,
+      );
+    }
     for (const [target, run] of loaders) {
       if (!target.isConnected) continue;
       if (observer) observer.observe(target);
@@ -445,16 +527,6 @@ function wallFeed(root, model, actions) {
 function collection(model, actions) {
   const root = sectionRoot(model.section);
   if (model.posts) {
-    if (model.filters?.length) {
-      const controls = el("div", undefined, "wall-filters");
-      for (const form of model.filters)
-        controls.append(
-          render({ kind: "document", tree: [form] }, actions, {
-            tableExport: false,
-          }),
-        );
-      root.append(controls);
-    }
     wallFeed(root, model, actions);
     return root;
   }

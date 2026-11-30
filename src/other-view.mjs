@@ -120,7 +120,7 @@ export function parseOther(html, options) {
           field.name === "StartDate" ? "Початок періоду" : "Кінець періоду";
       }
   if (section.id === "wall") {
-    base.wallSchema = 3;
+    base.wallSchema = 4;
     for (const form of base.filters)
       for (const field of form.fields)
         if (field.name.toLowerCase() === "schoolyearid")
@@ -134,9 +134,9 @@ export function parseOther(html, options) {
     let posts = root.find(".timeline-card,.cw-feed .cw-post");
     if (path === "/ClassWall/LoadMore" && !posts.length)
       posts = root.find(".cw-post");
-    const wallToken = $('input[name="__RequestVerificationToken"]')
-      .first()
-      .val();
+    const wallToken =
+      $('input[name="__RequestVerificationToken"]').first().val() ||
+      (path === "/ClassWall/LoadMore" ? options.wallReactionToken : undefined);
     if (!posts.length)
       posts = timeline
         .find(".timeline-panel,.timeline-item")
@@ -160,22 +160,22 @@ export function parseOther(html, options) {
           "[data-author],.wall-author,.author-name,.timeline-title,.message-author,.cw-post-title",
         )
         .first();
-      const author =
+      let author =
         authorNode.attr("data-author") ||
         text(authorNode) ||
         text(head.find("strong,b,h4,h5").first()) ||
         text(q.children("strong").first());
-      const subject = text(
+      let subject = text(
         q
           .find(
-            "[data-subject],.wall-subject,.subject-name,.discipline-name,.timeline-subtitle,.cw-post-meta .cw-muted",
+            "[data-subject],.wall-subject,.subject-name,.discipline-name,.timeline-subtitle",
           )
           .first(),
       );
       const postDate = q
         .find("time,.wall-date,.post-date,.message-date,.timeline-date")
         .first();
-      const date =
+      let date =
         text(postDate) ||
         postDate.attr("datetime") ||
         text($(e).prevAll(".cw-day").first()) ||
@@ -185,6 +185,26 @@ export function parseOther(html, options) {
             .find(".timeline-date,.timeline-badge")
             .first(),
         );
+      let published;
+      if (native && q.find(".cw-badge-lesson,.cw-av-lesson").length) {
+        const title = text(q.find(".cw-post-title").first());
+        const attribution = text(q.find(".cw-post-meta .cw-muted").first());
+        const lesson = title.match(
+          /^(.*),\s*(\d{1,2}\.\d{1,2})\s+(\d{1,2}:\d{2})$/u,
+        );
+        author = attribution;
+        subject = lesson?.[1].trim() || title;
+        if (lesson) {
+          date = lesson[2] + " · " + lesson[3];
+          const day = $(e)
+            .prevAll(".cw-day[data-day]")
+            .first()
+            .attr("data-day");
+          const iso = day?.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+          if (iso && iso[3] + "." + iso[2] === lesson[2])
+            published = lesson[2] + "." + iso[1] + " · " + lesson[3];
+        }
+      }
       const avatarImage = q
         .find(
           "img.thumb48,.thumb48 img,.post-avatar img,.timeline-heading img,img.avatar,.cw-av img",
@@ -324,6 +344,7 @@ export function parseOther(html, options) {
         author,
         subject,
         date,
+        published,
         avatar,
         files: [...files.values()],
         comments,
@@ -379,6 +400,9 @@ export function parseOther(html, options) {
         base.more.push({
           id: options.resources.add("/ClassWall/LoadMore?" + params, {
             title: label,
+            definition: wallToken
+              ? { wallReactionToken: wallToken }
+              : undefined,
           }),
           label,
         });

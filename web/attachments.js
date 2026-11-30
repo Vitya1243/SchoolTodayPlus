@@ -697,6 +697,17 @@ export function createAttachments({
         return (await load(file, 60, "image")).url;
       }
     },
+    async warmWallPhotos(photos, isVisible) {
+      if (!online() || navigator.connection?.saveData) return;
+      const scope = getScope(),
+        epoch = generation;
+      // The same queue and cache serve the visible tiles and the gallery. A
+      // click can promote the current read while only one warmup runs at a time.
+      for (const photo of photos.slice(0, 3)) {
+        if (!isVisible() || !active(scope, epoch)) return;
+        await load(photo, 48, "wall-original").catch(() => {});
+      }
+    },
     renderFile,
     openImage: (file, files = [file], options) =>
       gallery({ files }, file, options),
@@ -719,7 +730,8 @@ export function createAttachments({
           j.tag === "gallery" ||
           j.tag === "gallery-neighbor" ||
           j.tag === "image" ||
-          j.tag === "detail",
+          j.tag === "detail" ||
+          j.tag === "wall-original",
       );
     },
     refresh: () => {
