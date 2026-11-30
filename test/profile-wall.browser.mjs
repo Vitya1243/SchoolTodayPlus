@@ -16,7 +16,10 @@ const photoForm = `<div class="modal-content"><form action="/Persons/EditPhoto/1
 <script>formData.append("croppedImage", blob); form.serialize();</script>`;
 let app, image;
 let rejectedWrites = 0;
-let reacted = false;
+const ownReactions = new Map();
+let rejectReaction = false;
+let unrelatedReaction = false;
+let reactionWrites = 0;
 const sourceFiles = new Map();
 test.beforeAll(async () => {
   image = await sharp({
@@ -53,13 +56,27 @@ test.beforeAll(async () => {
         opts.method === "POST"
       ) {
         const data = new URLSearchParams(opts.body);
+        const match = data.get("ID")?.match(/^(1[0-7]|100)_([0-4])$/);
         if (
-          data.get("ID") !== "10_0" ||
+          !match ||
           data.get("__RequestVerificationToken") !== "synthetic-token"
         )
           throw new Error("Wrong native reaction contract");
-        reacted = true;
-        return Response.json([{ name: "10_0", id: 1 }]);
+        reactionWrites++;
+        if (rejectReaction) return Response.json({ status: false });
+        if (unrelatedReaction) return Response.json([{ name: "99_0", id: 1 }]);
+        const post = Number(match[1]);
+        const choice = Number(match[2]);
+        const previous = ownReactions.get(post);
+        const changes = [];
+        if (previous !== undefined)
+          changes.push({ name: post + "_" + previous, id: 0 });
+        if (previous === choice) ownReactions.delete(post);
+        else {
+          ownReactions.set(post, choice);
+          changes.push({ name: match[0], id: 1 });
+        }
+        return Response.json(changes);
       }
       if (opts.method !== "GET") {
         rejectedWrites++;
@@ -82,7 +99,7 @@ test.beforeAll(async () => {
           ),
         );
       if (url.pathname === "/ClassWall")
-        return html(nativeWallFixture({ reacted }));
+        return html(nativeWallFixture({ ownReactions }));
       if (url.pathname === "/ProfileModule/PupilTeachersPartial/123")
         return html(
           '<div class="list-group"><div class="list-group-item"><div class="d-flex"><div class="align-self-start"><img class="thumb64 circle" src="https://schoolappweb.blob.core.windows.net/sample/teacher.jpg"></div><div class="flex-fill"><p><strong><span>Марта Приклад</span></strong></p><small>Геометрія</small></div></div></div></div>',
@@ -90,7 +107,7 @@ test.beforeAll(async () => {
       if (url.pathname === "/ClassWall/LoadMore") {
         if (url.searchParams.get("lastTicks") !== "1000")
           throw new Error("Incorrect synthetic feed cursor");
-        return html(nativeWallFixture({ morePage: true }));
+        return html(nativeWallFixture({ morePage: true, ownReactions }));
       }
       if (url.pathname === "/Persons/EditPhoto/123") return html(photoForm);
       if (
@@ -152,10 +169,10 @@ async function capture(page, info, name) {
   });
 }
 
-test("native wall identifies its teacher, opens one reaction menu, reuses original photos and paginates", async ({
+test("native wall identifies its teacher, reuses original photos and paginates", async ({
   page,
 }, info) => {
-  reacted = false;
+  ownReactions.clear();
   sourceFiles.clear();
   const errors = await login(page, false);
   await page.getByRole("button", { name: "Інше", exact: true }).click();
@@ -206,19 +223,176 @@ test("native wall identifies its teacher, opens one reaction menu, reuses origin
     body: JSON.stringify(timings),
     contentType: "application/json",
   });
-  const heart = post.locator(".wall-reaction-trigger");
-  await expect(
-    post.getByRole("button", { name: "Реакція 🙂, 2" }),
-  ).not.toBeVisible();
-  await heart.click();
-  await capture(page, info, "wall-reactions");
-  await post.getByRole("button", { name: "Реакція 🙂, 2" }).click();
-  await expect(page.locator("#confirmation")).toBeVisible();
-  await page.getByRole("button", { name: "Підтвердити", exact: true }).click();
-  await expect(heart).toHaveClass(/selected/);
-  await expect(heart).toHaveText("3");
   await page.getByRole("button", { name: "Завантажити ще" }).click();
   await expect(page.locator(".wall-post")).toHaveCount(9);
+  expect(errors).toEqual([]);
+});
+
+test("native wall animates confirmed reactions and keeps the date readable", async ({
+  page,
+}, info) => {
+  ownReactions.clear();
+  reactionWrites = 0;
+  rejectReaction = false;
+  unrelatedReaction = false;
+  const narrow = info.project.use.viewport.width < 500;
+  if (narrow)
+    await page.setViewportSize({
+      width: 320,
+      height: info.project.use.viewport.height,
+    });
+  const errors = await login(page, false);
+  await page.getByRole("button", { name: "Інше", exact: true }).click();
+  await page.getByRole("button", { name: "Стіна класу", exact: true }).click();
+  const cards = page.locator(".wall-post");
+  const first = cards.nth(0);
+  const empty = cards.nth(1);
+  const multiple = cards.nth(2);
+  const chip = (card, count) =>
+    card
+      .locator(".wall-reaction-chip")
+      .getByText(String(count), { exact: true });
+  const heart = (card) => card.getByRole("button", { name: "Додати реакцію" });
+  const picker = (card) => card.locator(".wall-reaction-picker");
+  const footer = (card) => card.locator(".wall-post-footer");
+  const choose = (card, name, count) =>
+    card.getByRole("button", {
+      name: "Реакція " + name + ", " + count,
+      exact: true,
+    });
+  const confirm = async () => {
+    const dialog = page.locator("#confirmation");
+    await expect(dialog).toBeVisible();
+    await dialog
+      .getByRole("button", { name: "Підтвердити", exact: true })
+      .click();
+    await expect(dialog).not.toBeVisible();
+  };
+
+  await expect(empty.locator(".wall-reaction-chip")).toHaveCount(0);
+  await expect(first.locator(".wall-reaction-chip")).toHaveCount(1);
+  await expect(multiple.locator(".wall-reaction-chip")).toHaveCount(4);
+  await expect(cards.nth(3).locator(".wall-reaction-chip")).toHaveCount(1);
+  await expect(heart(cards.nth(3))).toBeDisabled();
+  for (const card of [first, empty, multiple]) {
+    const box = await footer(card).boundingBox();
+    const date = await footer(card).locator("time").boundingBox();
+    const controls = await footer(card).locator(".wall-controls").boundingBox();
+    expect(date.x + date.width).toBeLessThanOrEqual(box.x + box.width + 1);
+    expect(box.x + box.width).toBeLessThanOrEqual(
+      info.project.use.viewport.width,
+    );
+    expect(controls.x + controls.width).toBeLessThan(date.x);
+  }
+  await expect
+    .poll(() =>
+      first.locator(".wall-avatar img").evaluate((image) => image.naturalWidth),
+    )
+    .toBeGreaterThan(0);
+  await expect
+    .poll(() =>
+      empty
+        .locator(".homework-photo img")
+        .first()
+        .evaluate((image) => image.naturalWidth),
+    )
+    .toBeGreaterThan(0);
+  await capture(page, info, "reactions-closed");
+  await heart(empty).focus();
+  await heart(empty).press("Enter");
+  await expect(heart(empty)).toHaveAttribute("aria-expanded", "true");
+  await expect(picker(empty).getByRole("button")).toHaveCount(5);
+  const anchor = await heart(empty).boundingBox();
+  const panel = await picker(empty).boundingBox();
+  expect(panel.x).toBeGreaterThanOrEqual(anchor.x + anchor.width);
+  expect(Math.abs(panel.y - anchor.y)).toBeLessThanOrEqual(1);
+  const delays = await picker(empty)
+    .getByRole("button")
+    .evaluateAll((options) =>
+      options.map((option) =>
+        Number.parseFloat(getComputedStyle(option).transitionDelay),
+      ),
+    );
+  expect(delays[4]).toBeGreaterThan(delays[0]);
+  if (narrow) {
+    await expect(footer(empty)).toHaveAttribute(
+      "data-reaction-date-hidden",
+      "",
+    );
+    await expect(footer(empty).locator("time")).toHaveCSS("opacity", "0");
+  } else await expect(footer(empty).locator("time")).toHaveCSS("opacity", "1");
+  await capture(page, info, "reactions-expanded");
+  await heart(empty).press("Escape");
+  await expect(heart(empty)).toBeFocused();
+  await expect(picker(empty)).toHaveCSS("visibility", "hidden");
+  await expect(footer(empty).locator("time")).toHaveCSS("opacity", "1");
+
+  if (info.project.use.hasTouch) await heart(empty).tap();
+  else await heart(empty).click();
+  await choose(empty, "🙂", 0).click();
+  await expect(empty.locator(".wall-reaction-chip")).toHaveCount(0);
+  await confirm();
+  await expect(choose(empty, "🙂", 1)).toHaveAttribute("aria-pressed", "true");
+  await expect(choose(empty, "🙂", 1)).toHaveClass(/selected/);
+  await expect(picker(empty)).toHaveCSS("visibility", "hidden");
+
+  // Directly selecting a visible chip bypasses the picker, but still uses
+  // the usual confirmation and only changes the UI after the response.
+  await choose(first, "🙂", 2).click();
+  await expect(heart(first)).toHaveAttribute("aria-expanded", "false");
+  await expect(choose(first, "🙂", 2)).toHaveAttribute("aria-pressed", "false");
+  await confirm();
+  await expect(choose(first, "🙂", 3)).toHaveAttribute("aria-pressed", "true");
+  await expect(chip(first, 3)).toBeVisible();
+  await heart(first).click();
+  await expect(picker(first).getByRole("button")).toHaveCount(4);
+  await expect(picker(first).getByRole("button", { name: /🙂/ })).toHaveCount(
+    0,
+  );
+  await choose(first, "😍", 0).click();
+  await confirm();
+  await expect(choose(first, "🙂", 2)).toHaveAttribute("aria-pressed", "false");
+  await expect(choose(first, "😍", 1)).toHaveAttribute("aria-pressed", "true");
+  await choose(first, "🙂", 2).click();
+  await confirm();
+  await expect(choose(first, "🙂", 3)).toHaveAttribute("aria-pressed", "true");
+  await expect(first.locator(".wall-reaction-chip")).toHaveCount(1);
+  await choose(first, "🙂", 3).click();
+  await confirm();
+  await expect(choose(first, "🙂", 2)).toHaveAttribute("aria-pressed", "false");
+  expect(reactionWrites).toBe(5);
+
+  rejectReaction = true;
+  await choose(first, "🙂", 2).click();
+  await confirm();
+  await expect(page.getByText(/School Today відхилив дію/)).toBeVisible();
+  await expect(choose(first, "🙂", 2)).toHaveAttribute("aria-pressed", "false");
+  expect(reactionWrites).toBe(6);
+  rejectReaction = false;
+  unrelatedReaction = true;
+  await choose(first, "🙂", 2).click();
+  await confirm();
+  await expect(
+    page.getByText(/Успішність зміни потрібно перевірити/),
+  ).toBeVisible();
+  await expect(choose(first, "🙂", 2)).toHaveAttribute("aria-pressed", "false");
+  expect(reactionWrites).toBe(7);
+  unrelatedReaction = false;
+  await page.getByRole("button", { name: "Завантажити ще" }).click();
+  await expect(cards).toHaveCount(9);
+  await choose(cards.last(), "🙂", 2).click();
+  await confirm();
+  await expect(cards).toHaveCount(9);
+  await expect(choose(cards.last(), "🙂", 3)).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await heart(multiple).click();
+  await expect(picker(multiple)).toHaveCSS("transition-duration", "0s");
+  await heart(multiple).press("Escape");
+  await expect(picker(multiple)).toHaveCSS("visibility", "hidden");
   expect(errors).toEqual([]);
 });
 

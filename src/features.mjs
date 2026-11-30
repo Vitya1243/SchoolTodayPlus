@@ -21,6 +21,41 @@ const secondaryPaths = new Set([
   "/Course/Item",
   "/ClassWall/LoadMore",
 ]);
+const wallReactionPath = "/api/MessageApi/ChangeWallMessageReaction";
+
+function confirmedWallReaction(data, resource) {
+  const nativeId = resource.definition.fields.find(
+    (field) => field.name === "ID" && field.hidden,
+  )?.value;
+  const requested =
+    typeof nativeId === "string" && nativeId.match(/^(\d+)_(\d+)$/);
+  if (!requested || !Array.isArray(data) || !data.length || data.length > 2)
+    return;
+  const changes = [];
+  for (const entry of data) {
+    const match =
+      typeof entry?.name === "string" && entry.name.match(/^(\d+)_(\d+)$/);
+    const kind = entry?.id;
+    if (
+      !match ||
+      match[1] !== requested[1] ||
+      ![1, 0, -1, "1", "0", "-1"].includes(kind)
+    )
+      return;
+    const slot = Number(match[2]);
+    const added = Number(kind) === 1;
+    if (
+      !Number.isSafeInteger(slot) ||
+      changes.some((change) => change.slot === slot) ||
+      (added && match[2] !== requested[2])
+    )
+      return;
+    changes.push({ slot, added });
+  }
+  if (!changes.some(({ slot }) => slot === Number(requested[2]))) return;
+  if (changes.length === 2 && !changes.some(({ added }) => added)) return;
+  return changes;
+}
 
 export class Features {
   constructor(sessions) {
@@ -168,7 +203,7 @@ export class Features {
         id +
         (id === "daybook" ? ":homework-v2" : "") +
         (id === "wall"
-          ? ":profile-wall-v4"
+          ? ":profile-wall-v5"
           : id === "profile"
             ? ":profile-wall-v3"
             : "") +
@@ -473,7 +508,7 @@ export class Features {
         (new URL(r.url).pathname === "/Course/Item" ? ":course-lazy-v1" : "") +
         (new URL(r.url).pathname === "/PupilDaybook" ? ":homework-v2" : "") +
         (["/ClassWall", "/ClassWall/LoadMore"].includes(new URL(r.url).pathname)
-          ? ":profile-wall-v4"
+          ? ":profile-wall-v5"
           : new URL(r.url).pathname === "/Profile"
             ? ":profile-wall-v3"
             : "") +
@@ -618,7 +653,7 @@ export class Features {
       [
         "/Messages/SendMessage",
         "/api/MessageApi/SendMessage",
-        "/api/MessageApi/ChangeWallMessageReaction",
+        wallReactionPath,
       ].includes(path)
     )
       return "routine";
@@ -813,8 +848,7 @@ export class Features {
         });
         const refreshSource =
           /^\/Persons\/EditPhoto\/\d+$/.test(new URL(r.url).pathname) ||
-          new URL(r.url).pathname ===
-            "/api/MessageApi/ChangeWallMessageReaction";
+          new URL(r.url).pathname === wallReactionPath;
         if (refreshSource)
           return {
             completed: false,
@@ -835,8 +869,14 @@ export class Features {
       }
       if (response.contentType.includes("json")) {
         const data = JSON.parse(response.text);
-        if (data.status === false)
+        if (data?.status === false)
           return { completed: false, outcome: "rejected" };
+        if (new URL(r.url).pathname === wallReactionPath) {
+          const wallReactionChanges = confirmedWallReaction(data, r);
+          return wallReactionChanges
+            ? { completed: true, outcome: "completed", wallReactionChanges }
+            : { completed: false, outcome: "verification-required" };
+        }
         return {
           completed: data.status === true,
           outcome: data.status === true ? "completed" : "verification-required",

@@ -120,7 +120,7 @@ export function parseOther(html, options) {
           field.name === "StartDate" ? "Початок періоду" : "Кінець періоду";
       }
   if (section.id === "wall") {
-    base.wallSchema = 4;
+    base.wallSchema = 5;
     for (const form of base.filters)
       for (const field of form.fields)
         if (field.name.toLowerCase() === "schoolyearid")
@@ -260,13 +260,16 @@ export function parseOther(html, options) {
             const count = Number(text(control.children("span").first()));
             if (!emoji || !Number.isSafeInteger(count) || count < 0) return;
             const nativeId = control.attr("data-id");
+            const nativeSlot = nativeId?.match(/^\d+_(\d+)$/)?.[1];
+            const slot =
+              nativeSlot === undefined ? undefined : Number(nativeSlot);
             let id;
             if (
               wallToken &&
               control.is(
                 "button.cw-react:not([disabled]):not([aria-disabled=true])",
               ) &&
-              /^\d+_\d+$/.test(nativeId || "")
+              Number.isSafeInteger(slot)
             )
               id = options.resources.add(
                 "/api/MessageApi/ChangeWallMessageReaction",
@@ -290,6 +293,7 @@ export function parseOther(html, options) {
               );
             reactions.push({
               id,
+              slot,
               emoji,
               count,
               pressed: control.attr("aria-pressed") === "true",

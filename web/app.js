@@ -1013,7 +1013,7 @@ async function navigate(
       const legacyWall =
         ((target.type === "section" && target.id === "wall") ||
           saved?.value?.section === "wall") &&
-        saved?.value?.wallSchema !== 4;
+        saved?.value?.wallSchema !== 5;
       if (saved?.value && !legacyProfile && !legacyWall) {
         remembered = { result: saved, offline: !navigator.onLine };
         const age = Date.now() - Date.parse(saved.updatedAt);
@@ -2497,7 +2497,7 @@ const actions = {
   confirmationEnabled: (category) => confirmationEnabled(category),
   setConfirmationEnabled: (category, enabled) =>
     setConfirmationEnabled(category, enabled),
-  preview: async (id, values, files, button) => {
+  preview: async (id, values, files, button, applyWallReaction) => {
     if (offline || pendingConfirmation || actionBusy) return;
     const scope = session?.cacheScope;
     const route = current;
@@ -2527,6 +2527,7 @@ const actions = {
         category: result.confirmationCategory,
         scope,
         route,
+        applyWallReaction,
       };
       if (
         canSkipConfirmation(result.confirmationCategory) &&
@@ -2734,8 +2735,16 @@ async function submitPending(remember) {
     diaryWeeks.clear();
     $("confirmation").close();
     if (route !== current) return;
-    if (result.value) display(result);
-    else if (current) await navigate(current, { refresh: true, back: true });
+    const updatedReaction =
+      result.wallReactionChanges &&
+      pending.applyWallReaction?.(result.wallReactionChanges);
+    if (updatedReaction && lastResult?.value.section === "wall") {
+      memory.put(route, lastResult, false);
+      saveView(scope, sectionKey(route), lastResult).catch(() => {});
+    } else {
+      if (result.value) display(result);
+      else if (current) await navigate(current, { refresh: true, back: true });
+    }
     message(
       result.outcome === "rejected"
         ? "School Today відхилив дію. Перевір форму."

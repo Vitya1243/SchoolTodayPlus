@@ -73,12 +73,27 @@ export function nativeProfileFixture(withPhoto = true) {
 
 // Projection of #div-timeline from the live ClassWall response. No real
 // text, file paths, cookies, CSRF values or account identifiers are retained.
-export function nativeWallFixture({ morePage = false, reacted = false } = {}) {
+export function nativeWallFixture({
+  morePage = false,
+  ownReactions = new Map(),
+} = {}) {
   const posts = (count) =>
-    Array.from(
-      { length: count },
-      (_, i) => `
-    <article class="cw-card cw-post" data-id="${i + 10}"><header class="cw-post-head">
+    Array.from({ length: count }, (_, i) => {
+      const post = i + (morePage ? 100 : 10);
+      const counts = [
+        [2, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0],
+        [2, 1, 14, 1, 0],
+      ][i % 3];
+      const reactions = ["🙂", "😍", "😐", "🙇", "😡"].map((emoji, slot) => {
+        const pressed = ownReactions.get(post) === slot;
+        const count = counts[slot] + Number(pressed);
+        return i === 3
+          ? `<span class="cw-react-ro">${emoji} <span>${count}</span></span>`
+          : `<button class="cw-react" data-id="${post}_${slot}" aria-pressed="${pressed}">${emoji} <span>${count}</span></button>`;
+      });
+      return `
+    <article class="cw-card cw-post" data-id="${post}"><header class="cw-post-head">
     <span class="cw-av cw-av-lesson">МП</span>
     <div class="cw-post-author"><div class="cw-post-title">Геометрія, 25.11 09:55</div>
     <div class="cw-post-meta"><span class="cw-badge cw-badge-lesson">Урок</span>
@@ -86,9 +101,9 @@ export function nativeWallFixture({ morePage = false, reacted = false } = {}) {
     <div class="cw-post-text"><p>Матеріали для класу.</p></div>
     <div class="cw-tiles"><a class="cw-tile" aria-label="Фото 1 з 2" href="https://schoolappweb.blob.core.windows.net/sample/${i}-one.jpeg"><img src="https://schoolappweb.blob.core.windows.net/sample/thumb.jpeg"></a>
     <a class="cw-tile" aria-label="Фото 2 з 2" href="https://schoolappweb.blob.core.windows.net/sample/${i}-two.jpeg"><img src="https://schoolappweb.blob.core.windows.net/sample/thumb.jpeg"></a></div>
-    <div class="cw-post-foot"><div class="cw-reactions"><button class="cw-react" data-id="${i + 10}_0" aria-pressed="${reacted && !i}">🙂 <span>${reacted && !i ? 3 : 2}</span></button><button class="cw-react" data-id="${i + 10}_1" aria-pressed="false">😍 <span>0</span></button></div></div>
-    </article>`,
-    ).join("");
+    <div class="cw-post-foot"><div class="cw-reactions">${reactions.join("")}</div></div>
+    </article>`;
+    }).join("");
   const stream =
     '<h2 class="cw-day" data-day="2026-11-25">Середа, 25.11</h2>' +
     posts(morePage ? 1 : 8);

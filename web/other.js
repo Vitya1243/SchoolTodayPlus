@@ -302,55 +302,241 @@ function exportRows(model) {
   }
   downloadTable(table, model.title);
 }
-function wallReactionMenu(reactions, actions) {
-  const visible = reactions.filter((item) => item.id || item.count);
-  if (!visible.length) return null;
-  const menu = el("details", undefined, "wall-reactions-menu");
-  const trigger = el("summary", undefined, "wall-reaction-trigger");
-  const selected = visible.find((item) => item.pressed);
-  const count = visible.reduce((sum, item) => sum + item.count, 0);
-  trigger.setAttribute(
-    "aria-label",
-    selected ? "Реакції · вибрано " + selected.emoji : "Реакції",
-  );
-  if (selected) trigger.classList.add("selected");
-  trigger.append(icon("heart"));
-  if (count) trigger.append(el("span", count));
+function animateReaction(node, frames, duration) {
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
+    return node.animate(frames, {
+      duration,
+      easing: "cubic-bezier(0.22, 0.78, 0.26, 1)",
+    });
+}
+
+function wallReactions(footer, reactions, actions, onOpen) {
+  if (!reactions.some(({ id, count }) => id || count)) return null;
+  const state = reactions;
+  const group = el("div", undefined, "wall-reactions");
+  const chips = el("div", undefined, "wall-reaction-list");
   const picker = el("div", undefined, "wall-reaction-picker");
-  for (const reaction of visible) {
-    const label = reaction.emoji + (reaction.count ? " " + reaction.count : "");
-    const control = reaction.id
-      ? button(
-          label,
-          () => {
-            menu.open = false;
-            trigger.focus();
-            actions.preview(reaction.id, {}, [], {});
-          },
-          "wall-reaction",
-        )
-      : el("span", label, "wall-reaction wall-reaction-read");
-    control.setAttribute(
-      "aria-label",
-      "Реакція " + reaction.emoji + ", " + reaction.count,
+  const buttons = new Map();
+  let resize;
+
+  const trigger = button(
+    "",
+    () => {
+      if (group.dataset.open === "true") return close();
+      onOpen(group, close);
+      group.dataset.open = "true";
+      trigger.setAttribute("aria-expanded", "true");
+      picker.inert = false;
+      trigger.focus({ preventScroll: true });
+      placePicker();
+      if (typeof ResizeObserver === "function") {
+        resize = new ResizeObserver(placePicker);
+        resize.observe(footer);
+      }
+    },
+    "wall-reaction-trigger",
+  );
+  trigger.append(icon("heart"));
+  trigger.setAttribute("aria-label", "Додати реакцію");
+  trigger.setAttribute("aria-expanded", "false");
+  picker.inert = true;
+  group.append(trigger, picker, chips);
+
+  function placePicker() {
+    if (!group.isConnected) return close();
+    const foot = footer.getBoundingClientRect();
+    const anchor = trigger.getBoundingClientRect();
+    picker.style.setProperty(
+      "--picker-left",
+      anchor.right - foot.left + 6 + "px",
     );
-    if (reaction.id && reaction.pressed !== undefined)
-      control.setAttribute("aria-pressed", String(reaction.pressed));
-    picker.append(control);
+    picker.style.setProperty("--picker-top", anchor.top - foot.top + "px");
+    const panel = picker.getBoundingClientRect();
+    const covers = (node) => {
+      const rect = node.getBoundingClientRect();
+      return (
+        rect.left < panel.right + 4 &&
+        rect.right > panel.left &&
+        rect.top < panel.bottom &&
+        rect.bottom > panel.top
+      );
+    };
+    footer.toggleAttribute(
+      "data-reaction-date-hidden",
+      Array.from(footer.querySelectorAll("time")).some(covers),
+    );
+    for (const chip of buttons.values()) {
+      const covered = covers(chip);
+      chip.toggleAttribute("data-picker-covered", covered);
+      chip.inert = covered;
+    }
   }
-  menu.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && menu.open) {
+
+  function close() {
+    if (group.dataset.open !== "true") return;
+    group.dataset.open = "false";
+    trigger.setAttribute("aria-expanded", "false");
+    picker.inert = true;
+    resize?.disconnect();
+    footer.removeAttribute("data-reaction-date-hidden");
+    for (const chip of buttons.values()) {
+      chip.removeAttribute("data-picker-covered");
+      chip.inert = false;
+    }
+  }
+
+  function applyChanges(changes) {
+    if (!group.isConnected) return false;
+    const updates = changes.map(({ slot, added }) => [
+      state.find((reaction) => reaction.slot === slot),
+      added,
+    ]);
+    // A stale or incomplete view cannot apply a server delta reliably. Let
+    // the normal action flow refresh the view with a read in that case.
+    if (
+      updates.some(
+        ([reaction, added]) =>
+          !reaction ||
+          reaction.pressed === added ||
+          (!added && reaction.count < 1),
+      )
+    )
+      return false;
+    for (const [reaction, added] of updates) {
+      reaction.pressed = added;
+      reaction.count += added ? 1 : -1;
+    }
+    renderReactions(true);
+    return true;
+  }
+
+  function choose(reaction) {
+    close();
+    actions.preview(reaction.id, {}, [], {}, applyChanges);
+  }
+
+  function label(reaction) {
+    return "Реакція " + reaction.emoji + ", " + reaction.count;
+  }
+
+  function addCount(chip, reaction, animate) {
+    const counter = chip.querySelector(".wall-reaction-count");
+    const previous = counter.lastElementChild;
+    if (previous?.textContent === String(reaction.count)) return;
+    const number = el("span", reaction.count);
+    counter.replaceChildren(number);
+    if (!animate || !previous) return;
+    const direction = Number(previous.textContent) < reaction.count ? 1 : -1;
+    counter.prepend(previous);
+    const leaving = animateReaction(
+      previous,
+      [
+        { opacity: 1, transform: "none" },
+        { opacity: 0, transform: `translateY(${-direction * 72}%)` },
+      ],
+      230,
+    );
+    if (leaving) {
+      leaving.finished.then(
+        () => previous.remove(),
+        () => previous.remove(),
+      );
+      animateReaction(
+        number,
+        [
+          { opacity: 0, transform: `translateY(${direction * 72}%)` },
+          { opacity: 1, transform: "none" },
+        ],
+        270,
+      );
+    } else previous.remove();
+  }
+
+  function renderReactions(animate) {
+    const offered = state.filter(({ id, count }) => id && !count);
+    picker.replaceChildren(
+      ...offered.map((reaction, index) => {
+        const choice = button(
+          reaction.emoji,
+          () => {
+            trigger.focus({ preventScroll: true });
+            choose(reaction);
+          },
+          "wall-reaction-choice",
+        );
+        choice.setAttribute("aria-label", label(reaction));
+        choice.style.setProperty("--reaction-order", index);
+        return choice;
+      }),
+    );
+    trigger.disabled = !offered.length;
+
+    for (const reaction of state) {
+      let chip = buttons.get(reaction);
+      if (reaction.count && !chip) {
+        chip = reaction.id
+          ? button(
+              "",
+              () => choose(reaction),
+              "wall-reaction wall-reaction-chip",
+            )
+          : el("span", undefined, "wall-reaction wall-reaction-chip");
+        chip.append(
+          el("span", reaction.emoji),
+          el("span", undefined, "wall-reaction-count"),
+        );
+        buttons.set(reaction, chip);
+        chips.append(chip);
+        if (animate)
+          animateReaction(
+            chip,
+            [
+              { opacity: 0, transform: "scale(0.78)" },
+              { opacity: 1, transform: "scale(1.06)", offset: 0.64 },
+              { opacity: 1, transform: "none" },
+            ],
+            290,
+          );
+      } else if (chip && !reaction.count) {
+        if (document.activeElement === chip)
+          trigger.focus({ preventScroll: true });
+        buttons.delete(reaction);
+        chip.inert = true;
+        const removed = chip;
+        const leaving = animateReaction(
+          chip,
+          [
+            { opacity: 1, transform: "none" },
+            { opacity: 0, transform: "scale(0.78)" },
+          ],
+          190,
+        );
+        const finish = () => removed.remove();
+        if (leaving) leaving.finished.then(finish, finish);
+        else finish();
+        chip = undefined;
+      }
+      if (!chip) continue;
+      chip.setAttribute("aria-label", label(reaction));
+      if (reaction.id)
+        chip.setAttribute("aria-pressed", String(!!reaction.pressed));
+      chip.classList.toggle("selected", !!reaction.pressed);
+      addCount(chip, reaction, animate);
+    }
+  }
+
+  group.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && group.dataset.open === "true") {
       event.preventDefault();
-      menu.open = false;
-      trigger.focus();
+      trigger.focus({ preventScroll: true });
+      close();
     }
   });
-  menu.addEventListener("focusout", (event) => {
-    if (event.relatedTarget && !menu.contains(event.relatedTarget))
-      menu.open = false;
+  group.addEventListener("focusout", (event) => {
+    if (event.relatedTarget && !group.contains(event.relatedTarget)) close();
   });
-  menu.append(trigger, picker);
-  return menu;
+  renderReactions(false);
+  return group;
 }
 
 function teacherPhoto(people, name) {
@@ -375,6 +561,16 @@ function wallFeed(root, model, actions) {
   let teacherPhotos,
     warmed = false;
   const newest = [];
+  let openPicker;
+  root.addEventListener("pointerdown", (event) => {
+    if (openPicker && !openPicker.group.contains(event.target))
+      openPicker.close();
+  });
+  function openReactions(group, close) {
+    if (openPicker?.group !== group) openPicker?.close();
+    openPicker = { group, close };
+  }
+
   const observer =
     typeof IntersectionObserver === "function"
       ? new IntersectionObserver(
@@ -452,7 +648,12 @@ function wallFeed(root, model, actions) {
       }
       const footer = el("footer", undefined, "wall-post-footer");
       const controls = el("div", undefined, "wall-controls");
-      const menu = wallReactionMenu(doc.reactions || [], actions);
+      const menu = wallReactions(
+        footer,
+        doc.reactions || [],
+        actions,
+        openReactions,
+      );
       if (menu) controls.append(menu);
       for (const comment of doc.comments || [])
         controls.append(actionLink(comment, actions));
@@ -507,7 +708,9 @@ function wallFeed(root, model, actions) {
           if (!actions.readResource) return actions.resource(link.id);
           next.disabled = true;
           try {
-            const data = await actions.readResource(link.id);
+            const data = await actions.readResource(link.id, {
+              fresh: navigator.onLine,
+            });
             if (!next.isConnected) return;
             appendPosts(data.posts || []);
             root.mountOther();
