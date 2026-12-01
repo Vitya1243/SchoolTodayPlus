@@ -244,6 +244,7 @@ export function keyboardViewport(root = document.documentElement) {
   let frame = 0;
   let referenceWidth = window.innerWidth;
   let referenceHeight = Math.max(window.innerHeight, viewport?.height || 0);
+  let loginKeyboard = false;
   const update = () => {
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(() => {
@@ -251,7 +252,11 @@ export function keyboardViewport(root = document.documentElement) {
       const editing = focused?.matches(
         "textarea,input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=button]):not([type=submit]),[contenteditable=true]",
       );
-      if (!editing || Math.abs(window.innerWidth - referenceWidth) > 40) {
+      const loginVisible = !!root.querySelector("#login:not([hidden])");
+      const widthChanged = Math.abs(window.innerWidth - referenceWidth) > 40;
+      if (widthChanged || !loginVisible) loginKeyboard = false;
+      // iOS can blur the field before visualViewport restores its height.
+      if ((!editing && !loginKeyboard) || widthChanged) {
         referenceHeight = Math.max(window.innerHeight, viewport?.height || 0);
         referenceWidth = window.innerWidth;
       }
@@ -259,7 +264,11 @@ export function keyboardViewport(root = document.documentElement) {
         viewport &&
         viewport.scale === 1 &&
         referenceHeight - viewport.height > 120;
-      const keyboardOpen = !!editing && !!shrunk;
+      const overlap =
+        viewport?.scale === 1 ? referenceHeight - viewport.height : 0;
+      loginKeyboard =
+        loginVisible && (loginKeyboard ? overlap > 65 : !!editing && !!shrunk);
+      const keyboardOpen = loginVisible ? loginKeyboard : !!editing && !!shrunk;
       root.classList.toggle("keyboard-open", keyboardOpen);
       root.classList.toggle(
         "keyboard-portrait",

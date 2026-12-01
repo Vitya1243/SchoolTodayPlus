@@ -624,6 +624,11 @@ test("login composition follows viewport, theme and keyboard space", async ({
       await page.evaluate(() => window.scrollTo(0, 0));
       await expect(page.locator("#login")).toHaveCSS("border-top-width", "0px");
       await expect(page.locator("#login")).toHaveCSS("box-shadow", "none");
+      await art.evaluate((node) =>
+        Promise.allSettled(
+          node.getAnimations().map(({ finished }) => finished),
+        ),
+      );
       const hero = await art.boundingBox();
       const panel = await form.boundingBox();
       if (viewport.width > viewport.height)
@@ -671,4 +676,85 @@ test("login composition follows viewport, theme and keyboard space", async ({
         .toBeCloseTo(hero.height, -1);
     }
   }
+});
+
+test("login retargets keyboard motion and keeps privacy navigation native", async ({
+  page,
+}, info) => {
+  await page.addInitScript(() =>
+    sessionStorage.setItem("vtoday-browser-continue", "yes"),
+  );
+  await page.goto(app.origin);
+  const login = page.locator("#login");
+  const art = page.locator(".login-art");
+  const password = page.getByLabel("Пароль", { exact: true });
+  const remember = page.getByRole("checkbox", { name: "Залишатися в акаунті" });
+  await expect(password).toHaveAttribute("autocomplete", "current-password");
+  const getGlow = () =>
+    login.evaluate((node) => getComputedStyle(node, "::after").animationName);
+  expect(await getGlow()).toBe("login-glow-drift");
+  await remember.focus();
+  await remember.press("Space");
+  await expect(remember).not.toBeChecked();
+  await expect(page.locator(".login-switch")).toHaveCSS(
+    "transition-property",
+    /background-color.*transform/,
+  );
+
+  if (info.project.use.hasTouch) {
+    const viewport = page.viewportSize();
+    const short = { ...viewport, height: 410 };
+    const normal = await art.evaluate((node) => node.offsetHeight);
+    await password.focus();
+    await page.setViewportSize(short);
+    await expect(page.locator("html")).toHaveClass(/keyboard-open/);
+    await expect
+      .poll(() => art.evaluate((node) => node.offsetHeight))
+      .toBeLessThan(normal * 0.75);
+    await password.evaluate((node) => node.blur());
+    await expect(page.locator("html")).toHaveClass(/keyboard-open/);
+    await expect(art).toBeVisible();
+
+    await page.setViewportSize(viewport);
+    await expect(page.locator("html")).not.toHaveClass(/keyboard-open/);
+    await expect(login).toHaveCSS(
+      "transition-property",
+      /min-height.*margin-bottom/,
+    );
+    await password.focus();
+    await page.setViewportSize(short);
+    await expect(page.locator("html")).toHaveClass(/keyboard-open/);
+    const submit = login.locator("[type=submit]");
+    await submit.scrollIntoViewIfNeeded();
+    await expect(submit).toBeInViewport({ ratio: 1 });
+    await page.setViewportSize(viewport);
+    await expect
+      .poll(() => art.evaluate((node) => node.offsetHeight))
+      .toBeCloseTo(normal, -1);
+  }
+
+  const privacyLink = page.getByRole("link", { name: "Конфіденційність" });
+  await expect(privacyLink).toHaveAttribute("href", "/privacy.html");
+  await privacyLink.click();
+  await expect(page).toHaveURL(/\/privacy\.html$/);
+  const privacy = page.locator(".privacy-page");
+  await expect(privacy).toHaveCSS("animation-duration", "0.24s");
+  await page.goBack();
+  await expect(password).toBeVisible();
+  await expect(login).toHaveClass(/login-from-privacy/);
+  await expect(page.locator(".login-story")).toHaveCSS(
+    "animation-duration",
+    "0.23s",
+  );
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  expect(await getGlow()).toBe("none");
+  await expect(login).toHaveCSS("transition-property", "none");
+  await expect(page.locator(".login-switch")).toHaveCSS(
+    "transition-property",
+    "none",
+  );
+  await privacyLink.click();
+  await expect(privacy).toHaveCSS("animation-name", "none");
+  await page.getByRole("link", { name: /До SchoolToday\+/ }).click();
+  await expect(password).toBeVisible();
 });

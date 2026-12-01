@@ -755,7 +755,17 @@ async function showSession() {
   csrf = session.csrf;
   offline = false;
   const arriving = session.authenticated && !$("login").hidden;
-  $("login").hidden = session.authenticated;
+  const login = $("login");
+  login.hidden = session.authenticated;
+  if (session.authenticated) login.classList.remove("login-from-privacy");
+  else {
+    try {
+      if (sessionStorage.getItem("vtoday-privacy-return")) {
+        sessionStorage.removeItem("vtoday-privacy-return");
+        login.classList.add("login-from-privacy");
+      }
+    } catch {}
+  }
   document.querySelector(".skip-link").href = session.authenticated
     ? "#view"
     : "#login-title";

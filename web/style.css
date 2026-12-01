@@ -895,7 +895,7 @@ b {
   pointer-events: none;
 }
 :root:has(.login-shell:not([hidden])) {
-  --login-bg: #f6f3eb;
+  --login-bg: #f7f9fb;
   --login-ink: #18352f;
   --login-muted: #4d6b62;
   --login-accent: #237667;
@@ -903,8 +903,8 @@ b {
   --login-on-accent: #fff;
   --login-field: #ffffffec;
   --login-line: #326e5a30;
-  --login-glow: #9ccdbb75;
-  --login-halo: #d9e2cc9c;
+  --login-glow: #82d6bc8c;
+  --login-halo: #dcd4fa78;
   --login-orbit: #488f7f70;
   --login-orbit-far: #679f925d;
   --login-light: #378c79;
@@ -955,7 +955,10 @@ body:has(.login-shell:not([hidden])) {
   margin-inline: auto;
   padding: 20px clamp(20px, 6vw, 34px) max(20px, env(safe-area-inset-bottom));
   color: var(--login-ink);
-  transition: gap 310ms cubic-bezier(0.2, 0.68, 0.28, 1);
+  transition:
+    row-gap 320ms cubic-bezier(0.22, 0.72, 0.27, 1),
+    min-height 320ms cubic-bezier(0.22, 0.72, 0.27, 1),
+    margin-bottom 320ms cubic-bezier(0.22, 0.72, 0.27, 1);
 }
 .login-shell::before {
   position: fixed;
@@ -968,6 +971,30 @@ body:has(.login-shell:not([hidden])) {
     radial-gradient(ellipse at 72% 61%, var(--login-halo), transparent 46%),
     var(--login-bg);
   animation: login-atmosphere 16s ease-in-out infinite alternate;
+}
+.login-shell::after {
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  content: "";
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse at 40% 36%,
+    var(--login-glow),
+    transparent 45%
+  );
+  animation: login-glow-drift 13s ease-in-out infinite alternate;
+  opacity: 0.15;
+}
+@keyframes login-glow-drift {
+  from {
+    opacity: 0.1;
+    transform: translate3d(-2%, -1%, 0);
+  }
+  to {
+    opacity: 0.25;
+    transform: translate3d(5%, 3%, 0);
+  }
 }
 .login-story {
   display: grid;
@@ -1190,8 +1217,9 @@ body:has(.login-shell:not([hidden])) {
   padding: 2px;
   background: var(--surface-hover);
   transition:
-    background-color 210ms,
-    border-color 210ms;
+    background-color 280ms ease,
+    border-color 280ms ease,
+    transform 260ms cubic-bezier(0.22, 1.35, 0.44, 1);
 }
 .login-switch::before {
   content: "";
@@ -1200,8 +1228,11 @@ body:has(.login-shell:not([hidden])) {
   border-radius: 50%;
   background: var(--login-muted);
   transition:
-    transform 280ms cubic-bezier(0.2, 1.4, 0.45, 1),
-    background-color 210ms;
+    transform 360ms cubic-bezier(0.23, 1.44, 0.42, 1),
+    background-color 280ms ease;
+}
+.remember-label:active .login-switch {
+  transform: scale(0.94);
 }
 .remember-label input:checked + .login-switch {
   border-color: var(--login-accent);
@@ -1224,6 +1255,7 @@ body:has(.login-shell:not([hidden])) {
   font-weight: 720;
   color: var(--login-on-accent);
   background: var(--login-accent);
+  border-color: var(--login-accent);
   transition:
     transform 280ms cubic-bezier(0.2, 1.4, 0.45, 1),
     background-color 180ms;
@@ -1350,12 +1382,22 @@ body:has(.login-shell:not([hidden])) {
   .login-panel > :not(.login-notice) {
     animation: login-enter 520ms cubic-bezier(0.2, 0.7, 0.28, 1) both;
   }
+  .privacy-page {
+    animation: login-enter 240ms cubic-bezier(0.22, 0.72, 0.27, 1) both;
+  }
+  .login-from-privacy .login-story,
+  .login-from-privacy .login-panel > :not(.login-notice) {
+    animation-duration: 230ms;
+  }
   .login-panel > :nth-child(n + 2) {
     animation-delay: 35ms;
   }
   .login-panel > form,
   .login-panel > footer {
     animation-delay: 85ms;
+  }
+  .login-from-privacy .login-panel > :not(.login-notice) {
+    animation-delay: 0ms;
   }
   #workspace.login-arrival {
     animation: login-diary-arrival 390ms ease-out;
@@ -1391,12 +1433,10 @@ body:has(.login-shell:not([hidden])) {
     )
   );
   min-height: var(--visible-height, 100dvh);
-  padding-bottom: calc(
-    20px +
-      max(
-        env(safe-area-inset-bottom),
-        100dvh - var(--visible-height, 100dvh) - var(--visible-top, 0px)
-      )
+  /* Space below the grid keeps the submit button scrollable above an overlay keyboard. */
+  margin-bottom: max(
+    0px,
+    calc(100dvh - var(--visible-height, 100dvh) - var(--visible-top, 0px))
   );
   row-gap: clamp(
     10px,
@@ -1414,6 +1454,8 @@ body:has(.login-shell:not([hidden])) {
   .login-shell,
   .login-shell *,
   .login-shell::before,
+  .login-shell::after,
+  .login-switch::before,
   .login-orbit > span::after {
     animation: none !important;
     transition: none !important;

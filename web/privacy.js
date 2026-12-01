@@ -1,3 +1,8 @@
+window.addEventListener("pagehide", () => {
+  try {
+    sessionStorage.setItem("vtoday-privacy-return", "1");
+  } catch {}
+});
 const contact = document.getElementById("privacy-contact");
 try {
   const response = await fetch("/api/privacy", {
