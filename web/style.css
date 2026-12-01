@@ -895,77 +895,125 @@ b {
   pointer-events: none;
 }
 :root:has(.login-shell:not([hidden])) {
-  scroll-padding-bottom: max(24px, env(safe-area-inset-bottom));
+  --login-bg: #f6f3eb;
+  --login-ink: #18352f;
+  --login-muted: #4d6b62;
+  --login-accent: #237667;
+  --login-accent-hover: #196659;
+  --login-on-accent: #fff;
+  --login-field: #ffffffec;
+  --login-line: #326e5a30;
+  --login-glow: #9ccdbb75;
+  --login-halo: #d9e2cc9c;
+  --login-orbit: #488f7f70;
+  --login-orbit-far: #679f925d;
+  --login-light: #378c79;
+  --login-light-far: #638b83;
+  --login-logo-shadow: #4b7a6536;
+  scroll-padding-block: max(16px, env(safe-area-inset-bottom));
+  background: var(--login-bg);
+}
+:root[data-theme="dark"]:has(.login-shell:not([hidden])) {
+  --login-bg: #111c24;
+  --login-ink: #e5f1ed;
+  --login-muted: #a6c0b9;
+  --login-accent: #9cd6c6;
+  --login-accent-hover: #b0e2d3;
+  --login-on-accent: #16382f;
+  --login-field: #1d3039;
+  --login-line: #a0c9bd25;
+  --login-glow: #3974676b;
+  --login-halo: #3453656e;
+  --login-orbit: #9dd9ce65;
+  --login-orbit-far: #7ab7ad4d;
+  --login-light: #b3f3e1;
+  --login-light-far: #a1c8dc;
+  --login-logo-shadow: #08151e80;
+}
+body:has(.login-shell:not([hidden])) {
+  background: var(--login-bg);
 }
 .app-shell:has(> .login-shell:not([hidden])) {
   max-width: none;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  isolation: isolate;
 }
 .login-shell {
-  --login-sky: #152c3a;
-  --login-aqua: #ace9d7;
+  --art-natural: clamp(154px, 25svh, 240px);
+  --art-height: var(--art-natural);
+  --login-gap: clamp(22px, 4svh, 44px);
+  --login-compress-at: 640px;
   display: grid;
-  grid-template-columns: 1.05fr 1fr;
-  width: min(960px, calc(100% - 48px));
-  margin: clamp(24px, 8vh, 90px) auto max(24px, env(safe-area-inset-bottom));
-  border: 1px solid var(--line);
-  border-radius: 30px;
-  background: var(--surface);
-  box-shadow: 0 28px 86px color-mix(in srgb, #0f222e 14%, transparent);
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+  justify-items: center;
+  gap: var(--login-gap);
+  min-height: calc(100dvh - env(safe-area-inset-top));
+  width: min(100%, 460px);
+  margin-inline: auto;
+  padding: 20px clamp(20px, 6vw, 34px) max(20px, env(safe-area-inset-bottom));
+  color: var(--login-ink);
+  transition: gap 310ms cubic-bezier(0.2, 0.68, 0.28, 1);
 }
-.login-story {
-  position: relative;
-  display: grid;
-  grid-template-rows: auto minmax(220px, 1fr) auto;
-  gap: 8px;
-  isolation: isolate;
-  overflow: hidden;
-  border-radius: 29px 0 0 29px;
-  padding: clamp(24px, 4.2vw, 44px);
-  background: var(--login-sky);
-  color: #f2fbff;
-}
-.login-story::before {
-  position: absolute;
+.login-shell::before {
+  position: fixed;
   z-index: -1;
-  inset: -26%;
+  inset: -16%;
   content: "";
+  pointer-events: none;
   background:
-    radial-gradient(ellipse at 24% 25%, #4d709356, transparent 49%),
-    radial-gradient(ellipse at 73% 66%, #397a70a0, transparent 53%),
-    linear-gradient(145deg, #1f394f, #122635 65%);
+    radial-gradient(ellipse at 43% 33%, var(--login-glow), transparent 42%),
+    radial-gradient(ellipse at 72% 61%, var(--login-halo), transparent 46%),
+    var(--login-bg);
   animation: login-atmosphere 16s ease-in-out infinite alternate;
 }
-.login-brand {
-  display: flex;
-  gap: 9px;
+.login-story {
+  display: grid;
+  width: 100%;
+  justify-items: center;
   align-items: center;
-  font-size: 15px;
-  font-weight: 700;
-  letter-spacing: -0.025em;
+  text-align: center;
+}
+.login-brand {
+  position: relative;
+  font-size: clamp(30px, 9vw, 46px);
+  line-height: 1.08;
+  font-weight: 750;
+  letter-spacing: -0.055em;
 }
 .login-brand span {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--login-aqua);
-  box-shadow: 0 0 12px #ace9d780;
+  color: var(--login-accent);
 }
 .login-art {
   position: relative;
   display: grid;
   place-items: center;
-  width: min(100%, 340px);
-  aspect-ratio: 1.5;
-  margin: auto;
+  width: min(100%, calc(var(--art-height) * 1.5));
+  height: var(--art-height);
+  margin-bottom: -8px;
+  transition:
+    width 340ms cubic-bezier(0.2, 0.68, 0.28, 1),
+    height 340ms cubic-bezier(0.2, 0.68, 0.28, 1);
+}
+.login-art::before {
+  position: absolute;
+  width: 66%;
+  aspect-ratio: 1;
+  border: 1px solid var(--login-orbit-far);
+  border-radius: 50%;
+  opacity: 0.46;
+  content: "";
 }
 .login-art img {
   position: relative;
-  width: clamp(76px, 28%, 106px);
+  width: clamp(33px, 30%, 108px);
   height: auto;
   border-radius: 26%;
   box-shadow:
-    0 14px 32px #10212d84,
-    0 0 0 1px #f3ffff45;
+    0 13px 32px var(--login-logo-shadow),
+    0 0 0 1px var(--login-line);
   transform: rotate(-8deg);
   animation: login-float 7.6s ease-in-out infinite;
 }
@@ -983,7 +1031,7 @@ b {
 .login-orbit > span {
   position: absolute;
   inset: 0;
-  border: 1px solid #bad7f36b;
+  border: 1px solid var(--login-orbit);
   border-radius: 50%;
   transform: rotate(44deg);
   animation: login-lap 12s linear infinite;
@@ -995,8 +1043,8 @@ b {
   width: 9px;
   height: 12px;
   border-radius: 50%;
-  background: #ccf7e8;
-  box-shadow: 0 0 15px #a8fff5ad;
+  background: var(--login-light);
+  box-shadow: 0 0 15px var(--login-orbit);
   content: "";
 }
 .login-orbit-far {
@@ -1006,19 +1054,19 @@ b {
   animation-delay: -4s;
 }
 .login-orbit-far > span {
-  border-color: #a3ded14b;
+  border-color: var(--login-orbit-far);
   animation: login-lap 17s linear -11s infinite reverse;
 }
 .login-orbit-far > span::after {
   width: 7px;
   height: 9px;
-  background: #cfdbff;
+  background: var(--login-light-far);
 }
 .login-star {
   position: absolute;
   left: 13%;
   top: 24%;
-  color: #ccedf4;
+  color: var(--login-light);
   font-size: 1rem;
   animation: login-star 6s ease-in-out infinite;
 }
@@ -1030,69 +1078,60 @@ b {
   animation-delay: -3s;
 }
 .login-headline {
-  font-size: clamp(30px, 4.5vw, 50px);
-  font-weight: 700;
-  line-height: 1.04;
-  letter-spacing: -0.055em;
-}
-.login-headline em {
-  color: var(--login-aqua);
-  font-style: normal;
+  margin-top: 7px;
+  color: var(--login-muted);
+  font-size: 1rem;
+  font-weight: 550;
 }
 .login-panel {
-  align-self: center;
+  width: 100%;
   min-width: 0;
-  padding: clamp(25px, 5vw, 54px);
 }
 .login-panel h1 {
-  font-size: clamp(26px, 3.2vw, 35px);
-  line-height: 1.1;
-  letter-spacing: -0.045em;
-  font-weight: 720;
-}
-.login-intro {
-  margin: 10px 0 23px;
-  color: var(--muted);
-  line-height: 1.5;
+  margin: 0 0 12px;
+  font-size: 1.25rem;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  font-weight: 680;
 }
 .login-field {
-  margin-bottom: 13px;
+  margin-bottom: 10px;
 }
 .login-field label {
-  display: block;
-  margin-bottom: 6px;
-  font-size: 13px;
-  font-weight: 650;
-  color: var(--muted);
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 .login-control {
   display: flex;
   align-items: center;
   gap: 9px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--login-line);
   border-radius: 13px;
   padding: 0 10px 0 13px;
-  background: color-mix(in srgb, var(--surface) 68%, var(--bg));
+  background: var(--login-field);
   transition:
     box-shadow 180ms,
     border-color 180ms,
     background-color 180ms;
 }
 .login-control:focus-within {
-  border-color: var(--mint);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mint) 17%, transparent);
-  background: var(--surface);
+  border-color: var(--login-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--login-accent) 17%, transparent);
+  background: var(--login-field);
 }
 .login-control .icon {
   flex: none;
   width: 18px;
   height: 18px;
-  color: var(--muted);
+  color: var(--login-muted);
 }
 .login-control input {
   width: 100%;
   min-width: 0;
-  min-height: 49px;
+  min-height: 45px;
   border: 0;
   border-radius: 0;
   padding: 8px 0;
@@ -1100,6 +1139,10 @@ b {
   background: transparent;
   font-size: 16px;
   scroll-margin-block: 22px;
+}
+.login-control input::placeholder {
+  color: var(--login-muted);
+  opacity: 1;
 }
 .login-reveal {
   display: grid;
@@ -1123,9 +1166,9 @@ b {
   gap: 10px;
   width: fit-content;
   min-height: 39px;
-  margin: 2px 0 13px;
+  margin: 2px 0 8px;
   cursor: pointer;
-  color: var(--muted);
+  color: var(--login-muted);
   font-size: 13px;
 }
 .remember-label > input {
@@ -1155,21 +1198,21 @@ b {
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: var(--muted);
+  background: var(--login-muted);
   transition:
     transform 280ms cubic-bezier(0.2, 1.4, 0.45, 1),
     background-color 210ms;
 }
 .remember-label input:checked + .login-switch {
-  border-color: var(--mint);
-  background: var(--mint);
+  border-color: var(--login-accent);
+  background: var(--login-accent);
 }
 .remember-label input:checked + .login-switch::before {
-  background: var(--surface);
+  background: var(--login-field);
   transform: translateX(15px);
 }
 .remember-label input:focus-visible + .login-switch {
-  outline: 2px solid var(--blue);
+  outline: 2px solid var(--login-accent);
   outline-offset: 3px;
 }
 .login-panel .login-submit {
@@ -1179,9 +1222,14 @@ b {
   margin: 0;
   border-radius: 13px;
   font-weight: 720;
+  color: var(--login-on-accent);
+  background: var(--login-accent);
   transition:
     transform 280ms cubic-bezier(0.2, 1.4, 0.45, 1),
     background-color 180ms;
+}
+.login-panel .login-submit:hover:not(:disabled) {
+  background: var(--login-accent-hover);
 }
 .login-submit:active:not(:disabled),
 .login-reveal:active {
@@ -1237,15 +1285,15 @@ b {
   animation: login-enter 250ms ease-out both;
 }
 .login-footer {
-  margin-top: 23px;
-  padding-top: 14px;
-  border-top: 1px solid var(--line);
-  color: var(--muted);
+  margin-top: 15px;
+  text-align: center;
+  color: var(--login-muted);
   font-size: 12px;
 }
 .login-footer a {
   display: inline-block;
-  margin-top: 7px;
+  margin-top: 6px;
+  color: var(--login-accent);
 }
 @keyframes login-lap {
   from {
@@ -1320,55 +1368,52 @@ b {
     pointer-events: none;
   }
 }
-@media (max-width: 660px) {
-  .login-shell {
-    grid-template-columns: minmax(0, 1fr);
-    width: min(
-      450px,
-      calc(
-        100% - max(26px, env(safe-area-inset-left) + env(safe-area-inset-right))
-      )
-    );
-    margin-top: 12px;
-    border-radius: 23px;
-  }
-  .login-story {
-    grid-template-rows: auto minmax(94px, auto) auto;
-    gap: 3px;
-    padding: 17px 20px 19px;
-    border-radius: 22px 22px 0 0;
-  }
-  .login-art {
-    width: min(70%, 205px);
-  }
-  .login-art img {
-    width: 62px;
-  }
-  .login-headline {
-    font-size: clamp(26px, 7vw, 34px);
-  }
-  .login-panel {
-    padding: 23px 18px 19px;
-  }
-  .login-intro {
-    margin-bottom: 16px;
+@media (orientation: landscape) and (min-width: 760px) {
+  :root:not(.keyboard-portrait) .login-shell {
+    --art-natural: clamp(180px, 28svh, 278px);
+    --login-compress-at: 400px;
+    grid-template-columns: minmax(0, 1fr) minmax(270px, 365px);
+    align-items: center;
+    width: min(100%, 970px);
+    column-gap: clamp(30px, 7vw, 100px);
   }
 }
 .keyboard-open .login-shell {
-  margin-top: 8px;
-  margin-bottom: max(18px, var(--chat-keyboard-overlap, 0px));
-}
-.keyboard-open .login-art,
-.keyboard-open .login-headline {
-  display: none;
-}
-.keyboard-open .login-story {
-  display: block;
-  padding-block: 12px;
+  --art-height: max(
+    62px,
+    calc(
+      var(--art-natural) -
+        clamp(
+          0px,
+          (var(--login-compress-at) - var(--visible-height, 100dvh)) * 0.65,
+          180px
+        )
+    )
+  );
+  min-height: var(--visible-height, 100dvh);
+  padding-bottom: calc(
+    20px +
+      max(
+        env(safe-area-inset-bottom),
+        100dvh - var(--visible-height, 100dvh) - var(--visible-top, 0px)
+      )
+  );
+  row-gap: clamp(
+    10px,
+    calc(
+      var(--login-gap) -
+        max(
+          0px,
+          (var(--login-compress-at) - var(--visible-height, 100dvh)) * 0.08
+        )
+    ),
+    var(--login-gap)
+  );
 }
 @media (prefers-reduced-motion: reduce) {
+  .login-shell,
   .login-shell *,
-  .login-story::before,
+  .login-shell::before,
   .login-orbit > span::after {
     animation: none !important;
     transition: none !important;

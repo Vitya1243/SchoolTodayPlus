@@ -819,6 +819,8 @@ async function showSession() {
       input.id = "login-field-" + $("login-fields").childElementCount;
       label.htmlFor = input.id;
       input.name = f.name;
+      input.placeholder =
+        f.name === "Email" ? "Електронна пошта" : label.textContent;
       input.type = f.type;
       input.required = true;
       input.autocomplete = password

@@ -520,7 +520,12 @@ test("animated login handles loading, rejection, additional step and logout", as
     const viewport = page.viewportSize();
     await page.setViewportSize({ ...viewport, height: 420 });
     await expect(page.locator("html")).toHaveClass(/keyboard-open/);
-    await expect(page.locator(".login-art")).toBeHidden();
+    await expect(page.locator(".login-art")).toBeVisible();
+    await expect
+      .poll(() =>
+        page.locator(".login-art").evaluate((art) => art.offsetHeight),
+      )
+      .toBeLessThan(125);
     await expect(password).toBeInViewport();
     await page.setViewportSize(viewport);
     await expect(page.locator(".login-art")).toBeVisible();
@@ -586,4 +591,84 @@ test("animated login handles loading, rejection, additional step and logout", as
     page.getByRole("link", { name: "Конфіденційність" }),
   ).toBeVisible();
   expect(faults).toEqual([]);
+});
+
+test("login composition follows viewport, theme and keyboard space", async ({
+  page,
+}, info) => {
+  await page.addInitScript(() =>
+    sessionStorage.setItem("vtoday-browser-continue", "yes"),
+  );
+  await page.goto(app.origin);
+  const art = page.locator(".login-art");
+  const form = page.locator(".login-panel");
+  const password = page.getByLabel("Пароль", { exact: true });
+  const submit = page.locator("#login-form [type=submit]");
+  await expect(password).toBeVisible();
+  await expect
+    .poll(() => art.locator("img").evaluate((image) => image.naturalWidth))
+    .toBe(192);
+  const original = page.viewportSize();
+  const layouts = [[info.project.name.split("-")[1], original]];
+  if (info.project.name.endsWith("-tablet"))
+    layouts.push([
+      "landscape",
+      { width: original.height, height: original.width },
+    ]);
+  for (const [device, viewport] of layouts) {
+    for (const theme of ["light", "dark"]) {
+      await password.evaluate((input) => input.blur());
+      await page.setViewportSize(viewport);
+      await page.emulateMedia({ colorScheme: theme });
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await expect(page.locator("#login")).toHaveCSS("border-top-width", "0px");
+      await expect(page.locator("#login")).toHaveCSS("box-shadow", "none");
+      const hero = await art.boundingBox();
+      const panel = await form.boundingBox();
+      if (viewport.width > viewport.height)
+        expect(panel.x).toBeGreaterThan(hero.x + hero.width);
+      else expect(panel.y).toBeGreaterThan(hero.y + hero.height);
+      await capture(page, info, "layout-" + device + "-" + theme);
+      if (!info.project.use.hasTouch) continue;
+      await password.focus();
+      if (device === "tablet") {
+        await page.setViewportSize({ ...viewport, height: 870 });
+        await expect(page.locator("html")).toHaveClass(/keyboard-open/);
+        const uncompressed = await art.evaluate((node) => {
+          const style = getComputedStyle(node);
+          return (
+            style.getPropertyValue("--art-height") ===
+              style.getPropertyValue("--art-natural") ||
+            node.offsetHeight >= 200
+          );
+        });
+        expect(uncompressed).toBe(true);
+      }
+      await page.setViewportSize({ ...viewport, height: 420 });
+      await expect(page.locator("html")).toHaveClass(/keyboard-open/);
+      await expect(art).toBeVisible();
+      if (device !== "landscape") {
+        await expect
+          .poll(() => art.evaluate((el) => el.offsetHeight))
+          .toBeLessThan(hero.height * 0.72);
+        await expect(page.locator("#login")).toHaveCSS(
+          "grid-template-columns",
+          /^[\d.]+px$/,
+        );
+      } else {
+        await expect
+          .poll(() => art.evaluate((el) => el.offsetHeight))
+          .toBeGreaterThanOrEqual(178);
+      }
+      await submit.scrollIntoViewIfNeeded();
+      await expect(submit).toBeInViewport({ ratio: 1 });
+      await capture(page, info, "keyboard-" + device + "-" + theme);
+      await page.setViewportSize(viewport);
+      await expect(page.locator("html")).not.toHaveClass(/keyboard-open/);
+      await expect
+        .poll(() => art.evaluate((el) => el.offsetHeight))
+        .toBeCloseTo(hero.height, -1);
+    }
+  }
 });

@@ -259,7 +259,12 @@ export function keyboardViewport(root = document.documentElement) {
         viewport &&
         viewport.scale === 1 &&
         referenceHeight - viewport.height > 120;
-      root.classList.toggle("keyboard-open", !!editing && !!shrunk);
+      const keyboardOpen = !!editing && !!shrunk;
+      root.classList.toggle("keyboard-open", keyboardOpen);
+      root.classList.toggle(
+        "keyboard-portrait",
+        keyboardOpen && referenceHeight >= referenceWidth,
+      );
       const height =
         viewport?.scale === 1 ? viewport.height : window.innerHeight;
       root.style.setProperty("--visible-height", `${Math.round(height)}px`);
