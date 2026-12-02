@@ -903,14 +903,15 @@ b {
   --login-on-accent: #fff;
   --login-field: #ffffffec;
   --login-line: #326e5a30;
-  --login-glow: #82d6bc8c;
-  --login-halo: #dcd4fa78;
-  --login-orbit: #488f7f70;
-  --login-orbit-far: #679f925d;
+  --login-glow: #76d6bcad;
+  --login-halo: #c7b7f1a0;
+  --login-sky: #a6d2f065;
+  --login-orbit: #347e70a0;
+  --login-orbit-far: #558e8580;
   --login-light: #378c79;
-  --login-light-far: #638b83;
+  --login-light-far: #8b76b2;
   --login-logo-shadow: #4b7a6536;
-  scroll-padding-block: max(16px, env(safe-area-inset-bottom));
+  overflow: hidden;
   background: var(--login-bg);
 }
 :root[data-theme="dark"]:has(.login-shell:not([hidden])) {
@@ -931,6 +932,7 @@ b {
   --login-logo-shadow: #08151e80;
 }
 body:has(.login-shell:not([hidden])) {
+  overflow: hidden;
   background: var(--login-bg);
 }
 .app-shell:has(> .login-shell:not([hidden])) {
@@ -939,6 +941,16 @@ body:has(.login-shell:not([hidden])) {
   border: 0;
   border-radius: 0;
   isolation: isolate;
+  /* Keep Safari's document pan out of the form's scroll coordinates.
+     VisualViewport reports its offset relative to the fixed layout viewport. */
+  position: fixed;
+  inset-inline: 0;
+  top: var(--visible-top, 0px);
+  height: var(--visible-height, 100dvh);
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scroll-padding-block: max(16px, env(safe-area-inset-bottom));
 }
 .login-shell {
   --art-natural: clamp(154px, 25svh, 240px);
@@ -950,15 +962,14 @@ body:has(.login-shell:not([hidden])) {
   align-content: center;
   justify-items: center;
   gap: var(--login-gap);
-  min-height: calc(100dvh - env(safe-area-inset-top));
+  min-height: calc(var(--visible-height, 100dvh) - env(safe-area-inset-top));
   width: min(100%, 460px);
   margin-inline: auto;
   padding: 20px clamp(20px, 6vw, 34px) max(20px, env(safe-area-inset-bottom));
   color: var(--login-ink);
   transition:
-    row-gap 320ms cubic-bezier(0.22, 0.72, 0.27, 1),
-    min-height 320ms cubic-bezier(0.22, 0.72, 0.27, 1),
-    margin-bottom 320ms cubic-bezier(0.22, 0.72, 0.27, 1);
+    row-gap 320ms cubic-bezier(0.33, 0, 0.25, 1),
+    min-height 320ms cubic-bezier(0.33, 0, 0.25, 1);
 }
 .login-shell::before {
   position: fixed;
@@ -969,6 +980,11 @@ body:has(.login-shell:not([hidden])) {
   background:
     radial-gradient(ellipse at 43% 33%, var(--login-glow), transparent 42%),
     radial-gradient(ellipse at 72% 61%, var(--login-halo), transparent 46%),
+    radial-gradient(
+      ellipse at 78% 17%,
+      var(--login-sky, transparent),
+      transparent 42%
+    ),
     var(--login-bg);
   animation: login-atmosphere 16s ease-in-out infinite alternate;
 }
@@ -988,12 +1004,12 @@ body:has(.login-shell:not([hidden])) {
 }
 @keyframes login-glow-drift {
   from {
-    opacity: 0.1;
-    transform: translate3d(-2%, -1%, 0);
+    opacity: 0.13;
+    transform: translate3d(-8%, -4%, 0) scale(0.96);
   }
   to {
-    opacity: 0.25;
-    transform: translate3d(5%, 3%, 0);
+    opacity: 0.46;
+    transform: translate3d(12%, 7%, 0) scale(1.14);
   }
 }
 .login-story {
@@ -1431,12 +1447,6 @@ body:has(.login-shell:not([hidden])) {
           180px
         )
     )
-  );
-  min-height: var(--visible-height, 100dvh);
-  /* Space below the grid keeps the submit button scrollable above an overlay keyboard. */
-  margin-bottom: max(
-    0px,
-    calc(100dvh - var(--visible-height, 100dvh) - var(--visible-top, 0px))
   );
   row-gap: clamp(
     10px,

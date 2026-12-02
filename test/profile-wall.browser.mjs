@@ -717,10 +717,7 @@ test("login retargets keyboard motion and keeps privacy navigation native", asyn
 
     await page.setViewportSize(viewport);
     await expect(page.locator("html")).not.toHaveClass(/keyboard-open/);
-    await expect(login).toHaveCSS(
-      "transition-property",
-      /min-height.*margin-bottom/,
-    );
+    await expect(login).toHaveCSS("transition-property", /row-gap.*min-height/);
     await password.focus();
     await page.setViewportSize(short);
     await expect(page.locator("html")).toHaveClass(/keyboard-open/);
@@ -757,4 +754,116 @@ test("login retargets keyboard motion and keeps privacy navigation native", asyn
   await expect(privacy).toHaveCSS("animation-name", "none");
   await page.getByRole("link", { name: /До SchoolToday\+/ }).click();
   await expect(password).toBeVisible();
+});
+
+test("login scroll stays inside the visible viewport through repeated focus and autofill", async ({
+  page,
+}, info) => {
+  test.skip(!info.project.use.hasTouch, "Mobile VisualViewport geometry");
+  await page.addInitScript((height) => {
+    sessionStorage.setItem("vtoday-browser-continue", "yes");
+    const viewport = Object.assign(new EventTarget(), {
+      height,
+      offsetTop: 0,
+      scale: 1,
+    });
+    Object.defineProperty(window, "visualViewport", { value: viewport });
+    window.simulateKeyboard = (height, offsetTop, event) => {
+      Object.assign(viewport, { height, offsetTop });
+      viewport.dispatchEvent(new Event(event));
+    };
+  }, page.viewportSize().height);
+  await page.goto(app.origin);
+  const scrollport = page.locator(".app-shell");
+  const email = page.getByLabel("E-mail");
+  const password = page.getByLabel("Пароль", { exact: true });
+  const submit = page.locator("#login-form [type=submit]");
+  await expect(email).toHaveAttribute("autocomplete", "username");
+  await expect(password).toHaveAttribute("autocomplete", "current-password");
+  await expect(password).toBeVisible();
+  const { height } = page.viewportSize();
+  const viewport = (visible, top, event = "resize") =>
+    page.evaluate(
+      ([h, y, type]) => window.simulateKeyboard(h, y, type),
+      [visible, top, event],
+    );
+  const assertFrame = async (visible, top) => {
+    await expect
+      .poll(() =>
+        scrollport.evaluate((node) => {
+          const box = node.getBoundingClientRect();
+          return [Math.round(box.top), Math.round(box.height), window.scrollY];
+        }),
+      )
+      .toEqual([top, visible, 0]);
+  };
+
+  for (let cycle = 0; cycle < 3; cycle++) {
+    await (cycle === 0 ? email : password).focus();
+    // Safari can pan before resize, then report another pan after field layout changes.
+    await viewport(height, 115, "scroll");
+    await viewport(330, 115);
+    await assertFrame(330, 115);
+    await password.focus();
+    await viewport(310, 164, "scroll");
+    await assertFrame(310, 164);
+    await expect(password).toBeFocused();
+    if (cycle === 1) {
+      // Simulate a password manager filling both fields in the same event batch.
+      await page.evaluate(() => {
+        for (const [name, value] of [
+          ["Email", "demo@example.invalid"],
+          ["Password", "example-password"],
+        ]) {
+          const field = document.querySelector('[name="' + name + '"]');
+          field.value = value;
+          field.dispatchEvent(
+            new InputEvent("input", {
+              inputType: "insertReplacementText",
+              bubbles: true,
+            }),
+          );
+        }
+      });
+      await expect(email).toHaveValue("demo@example.invalid");
+      await expect(password).toHaveValue("example-password");
+    }
+    await scrollport.evaluate((node) => {
+      node.scrollTop = node.scrollHeight;
+    });
+    await expect
+      .poll(() =>
+        submit.evaluate((node) => {
+          const box = node.getBoundingClientRect();
+          const frame = node.closest(".app-shell").getBoundingClientRect();
+          return box.top >= frame.top - 1 && box.bottom <= frame.bottom + 1;
+        }),
+      )
+      .toBe(true);
+    await email.focus();
+    await password.focus();
+    await password.evaluate((node) => node.blur());
+    await viewport(310, 75, "scroll");
+    await assertFrame(310, 75);
+    await viewport(height, 75);
+    await viewport(height, 0, "scroll");
+    await assertFrame(height, 0);
+    await expect(page.locator("html")).not.toHaveClass(/keyboard-open/);
+  }
+  // Some iOS keyboard dismissals leave the password field focused.
+  await password.focus();
+  await viewport(355, 96);
+  await assertFrame(355, 96);
+  await viewport(height, 0);
+  await assertFrame(height, 0);
+  await expect(password).toBeFocused();
+  await viewport(300, 148, "scroll");
+  await assertFrame(300, 148);
+  await expect(page.locator("html")).toHaveClass(/keyboard-open/);
+  await password.evaluate((node) => node.blur());
+  await viewport(height, 0);
+  await assertFrame(height, 0);
+  await expect
+    .poll(() => scrollport.evaluate((node) => node.scrollTop))
+    .toBe(0);
 });
