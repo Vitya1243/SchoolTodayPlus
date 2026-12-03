@@ -41,13 +41,18 @@ export function emptyDaybookFixture() {
     <div class="card shadow-sm border-0"><div class="card-body text-center p-5"><div class="homework-title text-muted">На цей тиждень занять не знайдено.</div></div></div>
   </main>`;
 }
-export function performanceFixture() {
+export function performanceFixture(extraDates = []) {
+  const extraGrades = extraDates
+    .map(
+      () => `<td data-details='${JSON.stringify([{ marks: ["10"] }])}'>10</td>`,
+    )
+    .join("");
   return (
-    `<main><form action="/Diary/PupilDiary"><input name="PupilID" value="123" type="hidden"><select name="SchoolPeriodID"><option value="1" selected>І семестр</option><option value="2">ІІ семестр</option></select></form><table id="diaryTable"><thead><tr><th>Предмет</th><th>Середній бал</th><th>12.10</th><th>13.10</th></tr></thead><tbody>` +
+    `<main><form action="/Diary/PupilDiary"><input name="PupilID" value="123" type="hidden"><select name="SchoolPeriodID"><option value="1" selected>І семестр</option><option value="2">ІІ семестр</option></select></form><table id="diaryTable"><thead><tr><th>Предмет</th><th>Середній бал</th><th>12.10</th><th>13.10</th>${extraDates.map((date) => `<th>${date}</th>`).join("")}</tr></thead><tbody>` +
     ["Алгебра", "Українська мова", "Біологія", "Англійська мова"]
       .map(
         (name) =>
-          `<tr><td class="sticky-disc">${name}</td><td class="sticky-avg">8,25</td><td data-details='${JSON.stringify([{ topic: "Самостійна робота із прикладу", marks: [{ label: "Самостійна робота — 11", comment: "Синтетичний коментар", characteristics: null }] }])}'>11</td><td data-details='${JSON.stringify([{ topic: "Нова навчальна тема", marks: [{ label: "Класна робота — 12", comment: null, characteristics: null }] }])}'>12</td></tr>`,
+          `<tr><td class="sticky-disc">${name}</td><td class="sticky-avg">8,25</td><td data-details='${JSON.stringify([{ topic: "Самостійна робота із прикладу", marks: [{ label: "Самостійна робота — 11", comment: "Синтетичний коментар", characteristics: null }] }])}'>11</td><td data-details='${JSON.stringify([{ topic: "Нова навчальна тема", marks: [{ label: "Класна робота — 12", comment: null, characteristics: null }] }])}'>12</td>${extraGrades}</tr>`,
       )
       .join("") +
     `</tbody></table></main>`

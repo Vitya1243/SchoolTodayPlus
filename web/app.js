@@ -1831,7 +1831,7 @@ function animateDiaryList(list, { direction, kind }) {
   ]
     .slice(0, 3)
     .entries())
-    motion(card, { direction, kind: "cards", delay: index * 21 });
+    motion(card, { direction, kind: "cards", delay: index * 13 });
 }
 
 function display(
@@ -2115,10 +2115,7 @@ function display(
       animateDiaryList(node.querySelector(".lesson-list"), { direction, kind });
     else motion(node, { direction, kind });
     if (performanceDetail)
-      for (const [index, entry] of [...node.querySelectorAll(".grade-entry")]
-        .slice(0, 3)
-        .entries())
-        motion(entry, { kind: "marks", delay: 18 + index * 24 });
+      motion(node.querySelector(".grade-list"), { kind: "marks" });
     if (!diary && titleChanged) motion(titleNode, { kind: "settle" });
   } else if (
     hydrate &&

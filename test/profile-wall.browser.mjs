@@ -135,7 +135,7 @@ test.beforeAll(async () => {
       if (url.pathname === "/Diary/PupilDiary")
         return html(
           '<select name="PupilID"><option value="123" selected>Олена Приклад</option></select>' +
-            performanceFixture(),
+            performanceFixture(["14.10", "15.10", "16.10", "19.10"]),
         );
       if (url.pathname === "/PupilDaybook") {
         const week = url.searchParams.get("WeekDay") || undefined;
@@ -996,14 +996,17 @@ test("diary motion follows the latest input and keeps reduced-motion selection i
     animation.play();
     return frames;
   });
-  expect(frames[0].x).toBeGreaterThan(35);
-  expect(frames[0].scale).toBeLessThan(0.99);
-  expect(frames[0].opacity).toBeGreaterThan(0.7);
+  expect(frames[0].x).toBeGreaterThan(15);
+  expect(frames[0].x).toBeLessThanOrEqual(23);
+  expect(frames[0].scale).toBeGreaterThan(0.9909);
+  expect(frames[0].scale).toBeLessThan(1);
+  expect(frames[0].opacity).toBeGreaterThan(0.9);
   for (let i = 1; i < 6; i++) {
     expect(frames[i].x).toBeLessThan(frames[i - 1].x);
     expect(frames[i].opacity).toBeGreaterThan(frames[i - 1].opacity);
   }
-  expect(frames[6].x).toBeLessThan(-4);
+  expect(frames[6].x).toBeLessThan(-0.5);
+  expect(frames[6].x).toBeGreaterThan(-3);
   expect(frames[6].scale).toBeGreaterThan(1);
   expect(Math.abs(frames[7].x)).toBeLessThan(1);
 
@@ -1055,8 +1058,8 @@ test("diary motion follows the latest input and keeps reduced-motion selection i
   await page.getByRole("button", { name: "Попередній тиждень" }).click();
   await expect(day(16)).toHaveAttribute("aria-pressed", "true");
   expect(await page.evaluate(() => window.weekTransitions)).toEqual([
-    { origin: 74, busy: "false", cards: 3 },
-    { origin: -74, busy: "false", cards: 3 },
+    { origin: 34, busy: "false", cards: 3 },
+    { origin: -34, busy: "false", cards: 3 },
   ]);
 
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -1085,6 +1088,24 @@ test("tab selection retargets immediately and performance keeps marks and histor
   );
   const tabs = page.getByRole("navigation", { name: "Основні розділи" });
   const performance = tabs.getByRole("button", { name: "Успішність" });
+  await page.evaluate(() => {
+    window.performanceMotion = [];
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (frames, options) {
+      const cls = this.className;
+      if (["performance-view", "grade-list", "grade-entry"].includes(cls)) {
+        const first = new DOMMatrixReadOnly(frames[0].transform);
+        window.performanceMotion.push({
+          cls,
+          x: Math.abs(first.m41),
+          y: first.m42,
+          scale: first.m11,
+          delay: options.delay,
+        });
+      }
+      return animate.call(this, frames, options);
+    };
+  });
   await tabs.evaluate((node) => {
     for (const id of ["profile", "other", "daybook", "diary"])
       node.querySelector(`[data-primary="${id}"]`).click();
@@ -1097,7 +1118,15 @@ test("tab selection retargets immediately and performance keeps marks and histor
   await expect(page.getByText(/Повний журнал|Експорт/)).toHaveCount(0);
   await capture(page, info, "performance-subjects");
   await page.getByRole("button", { name: /Алгебра/ }).click();
-  await expect(page.locator(".grade-entry")).toHaveCount(2);
+  await expect(page.locator(".grade-entry")).toHaveCount(6);
+  const motion = await page.evaluate(() => window.performanceMotion);
+  const tabMotion = motion.find((entry) => entry.cls === "performance-view");
+  expect(tabMotion.x).toBeLessThanOrEqual(13);
+  expect(tabMotion.y).toBeLessThanOrEqual(6);
+  expect(tabMotion.scale).toBeGreaterThan(0.9929);
+  expect(motion.filter(({ cls }) => cls.startsWith("grade-"))).toEqual([
+    { cls: "grade-list", x: 0, y: 6, scale: 1, delay: 0 },
+  ]);
   await expect(page.getByText("Нова навчальна тема")).toBeVisible();
   await capture(page, info, "performance-marks");
   await page.goBack();
