@@ -62,9 +62,11 @@ test("navigation activates on pointerdown before release, deduplicates touchstar
       const n = calls.length;
       pointer(el);
       assert.equal(calls.length, n + 1);
+      assert.equal(el.classList.contains("touch-pressed"), true);
       touch(el);
       assert.equal(calls.length, n + 1);
       pointer(el, "pointerup");
+      assert.equal(el.classList.contains("touch-pressed"), false);
       touch(el, "touchend", 0);
       click(el);
       assert.equal(calls.length, n + 1);
@@ -74,10 +76,12 @@ test("navigation activates on pointerdown before release, deduplicates touchstar
 test("Touch Events-only input activates immediately and no movement, duration, cancel or end can undo it", () =>
   fixture(({ buttons: [, b, c], calls, touch, click, window }) => {
     assert.equal(touch(b).defaultPrevented, false);
+    assert.equal(b.classList.contains("touch-pressed"), true);
     assert.deepEqual(calls, ["diary"]);
     touch(b, "touchmove");
     b.dispatchEvent(new window.Event("contextmenu", { bubbles: true }));
     touch(b, "touchcancel", 0);
+    assert.equal(b.classList.contains("touch-pressed"), false);
     touch(b, "touchend", 0);
     assert.deepEqual(calls, ["diary"]);
     click(b);

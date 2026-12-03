@@ -999,21 +999,44 @@ test("diary motion follows the latest input and keeps reduced-motion selection i
         return readPose();
       },
     );
-    animation.currentTime = 80;
-    animation.play();
-    const before = readPose();
-    for (const number of [15, 12, 14, 13, 16])
+    let previous = animation;
+    const switches = [
+      [15, 80, 1],
+      [12, 210, -1],
+      [14, 391, 1],
+      [13, 38, -1],
+      [16, 170, 1],
+    ];
+    const changes = switches.map(([number, time, direction]) => {
+      previous.currentTime = time;
+      previous.play();
+      const before = readPose();
       document
         .querySelector(`.date-button[data-day="2026-10-${number}"]`)
         .click();
+      const current = list.getAnimations().at(-1);
+      current.pause();
+      current.currentTime = 0;
+      const start = readPose();
+      current.currentTime = 125;
+      const cue = readPose().x;
+      const change = {
+        restarted: current !== previous,
+        positionChange: Math.abs(start.x - before.x),
+        opacityChange: Math.abs(start.opacity - before.opacity),
+        directionalCue: cue * direction,
+      };
+      previous = current;
+      return change;
+    });
+    previous.play();
     return {
       frames,
       rapid: {
         index: document
           .querySelector(".date-strip[data-selection]")
           .style.getPropertyValue("--active-day"),
-        sameAnimation: list.getAnimations()[0] === animation,
-        positionChange: Math.abs(readPose().x - before.x),
+        changes,
       },
     };
   });
@@ -1029,9 +1052,32 @@ test("diary motion follows the latest input and keeps reduced-motion selection i
   }
   expect(frames.at(-1).x).toBe(0);
   expect(rapid.index).toBe("4");
-  expect(rapid.sameAnimation).toBe(true);
-  expect(rapid.positionChange).toBeLessThan(0.5);
+  for (const change of rapid.changes) {
+    expect(change.restarted).toBe(true);
+    expect(change.positionChange).toBeLessThan(0.5);
+    expect(change.opacityChange).toBeLessThan(0.005);
+    expect(change.directionalCue).toBeGreaterThan(3);
+    expect(change.directionalCue).toBeLessThan(13);
+  }
   await expect(day(16)).toHaveAttribute("aria-pressed", "true");
+  await expect
+    .poll(() =>
+      day(16).evaluate((button) => {
+        const strip = button.parentElement;
+        const indicator = getComputedStyle(strip, "::before");
+        const offset = new DOMMatrixReadOnly(indicator.transform).m41;
+        return {
+          duration: indicator.transitionDuration,
+          aligned:
+            Math.abs(
+              offset -
+                (button.getBoundingClientRect().left -
+                  strip.getBoundingClientRect().left),
+            ) < 1,
+        };
+      }),
+    )
+    .toEqual({ duration: "0.38s", aligned: true });
 
   const checkbox = list.locator(".homework-toggle").first();
   await checkbox.click();
@@ -1095,6 +1141,31 @@ test("tab selection retargets immediately and performance keeps marks and histor
     regular ? "regular" : "floating",
   );
   const tabs = page.getByRole("navigation", { name: "Основні розділи" });
+  const diaryTab = tabs.getByRole("button", { name: "Щоденник" });
+  const diaryIcon = diaryTab.locator(".icon");
+  await diaryTab.scrollIntoViewIfNeeded();
+  const box = await diaryTab.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  const iconScale = () =>
+    diaryIcon.evaluate((icon) => getComputedStyle(icon).scale);
+  await expect.poll(iconScale).toBe("0.88");
+  await page.mouse.up();
+  const recovery = await diaryIcon.evaluate((icon) => {
+    const animation = icon
+      .getAnimations()
+      .find((item) => item.transitionProperty === "scale");
+    if (!animation) return null;
+    animation.pause();
+    animation.currentTime = 135;
+    const scale = Number(getComputedStyle(icon).scale);
+    animation.play();
+    return { duration: animation.effect.getTiming().duration, scale };
+  });
+  expect(recovery.duration).toBe(440);
+  expect(recovery.scale).toBeGreaterThan(0.88);
+  expect(recovery.scale).toBeLessThan(0.99);
+  await expect.poll(iconScale).toBe("none");
   const performance = tabs.getByRole("button", { name: "Успішність" });
   await page.evaluate(() => {
     window.performanceMotion = [];

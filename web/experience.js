@@ -116,6 +116,33 @@ const navigationMotion = {
   settle: { duration: 295, x: 0, y: 4, opacity: 0.94 },
 };
 
+const navigationEase = "cubic-bezier(.29,.10,.25,1)";
+
+function dayRetargetFrames(node, direction) {
+  const { opacity, transform } = getComputedStyle(node);
+  const position = new DOMMatrixReadOnly(
+    transform === "none" ? undefined : transform,
+  );
+  // Keep the painted position on interruption, then give the incoming day a
+  // short directional cue before settling. The carry stays bounded on bursts.
+  const nextX = position.m41 * 0.25 + Math.sign(direction) * 8;
+  const nextY = position.m42 * 0.25 + (direction ? 0 : 2);
+  return [
+    {
+      opacity,
+      transform: `translate3d(${position.m41}px,${position.m42}px,0)`,
+      easing: "cubic-bezier(.35,.10,.45,1)",
+    },
+    {
+      offset: 0.29,
+      opacity: Math.min(Number(opacity), 0.97),
+      transform: `translate3d(${nextX}px,${nextY}px,0)`,
+      easing: navigationEase,
+    },
+    { opacity: 1, transform: "translate3d(0,0,0)" },
+  ];
+}
+
 export function motion(node, { direction = 0, sheet = false, kind } = {}) {
   if (!node?.animate) return;
   const previous = activeMotion.get(node);
@@ -125,9 +152,8 @@ export function motion(node, { direction = 0, sheet = false, kind } = {}) {
   }
 
   const interrupted = previous?.animation.playState === "running";
-  // Day selection replaces the contents of the same list immediately. Let its
-  // compositor animation keep its position and velocity through rapid taps.
-  if (kind === "day" && interrupted && previous.kind === kind) return;
+  const retarget = kind === "day" && interrupted && previous.kind === kind;
+  const frames = retarget ? dayRetargetFrames(node, direction) : null;
   previous?.animation.cancel();
 
   const style = navigationMotion[kind];
@@ -140,7 +166,7 @@ export function motion(node, { direction = 0, sheet = false, kind } = {}) {
     style?.duration ??
     (interrupted ? Math.round((sheet ? 230 : 215) * 0.82) : sheet ? 230 : 215);
   const animation = node.animate(
-    [
+    frames ?? [
       {
         opacity: interrupted ? Math.max(0.9, fade) : fade,
         transform: `translate3d(${x}px,${y}px,0)`,
@@ -149,9 +175,11 @@ export function motion(node, { direction = 0, sheet = false, kind } = {}) {
     ],
     {
       duration,
-      easing: style
-        ? "cubic-bezier(.29,.10,.25,1)"
-        : "cubic-bezier(.19,.73,.25,1)",
+      easing: retarget
+        ? "linear"
+        : style
+          ? navigationEase
+          : "cubic-bezier(.19,.73,.25,1)",
       fill: "backwards",
     },
   );

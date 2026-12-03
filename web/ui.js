@@ -182,6 +182,14 @@ export function updateBottomNav(nav, sections, current) {
 }
 function bindNavigationTap(nav, activate) {
   let pointerTouch = false;
+  let pressed = null;
+  // Touch presses may navigate before the browser applies :active.
+  const press = (button) => {
+    if (pressed === button) return;
+    pressed?.classList.remove("touch-pressed");
+    pressed = button;
+    pressed?.classList.add("touch-pressed");
+  };
   const target = (e) => {
     const b = e.target.closest?.("button[data-primary]");
     return b && nav.contains(b) && !b.disabled ? b : null;
@@ -196,6 +204,7 @@ function bindNavigationTap(nav, activate) {
       const b = target(e);
       if (!b) return;
       pointerTouch = e.pointerType === "touch";
+      if (pointerTouch) press(b);
       start(b);
     },
     { passive: true },
@@ -208,16 +217,21 @@ function bindNavigationTap(nav, activate) {
       if (e.touches.length !== 1) return;
       const b = target(e);
       if (!b) return;
-      if (!pointerTouch) start(b);
+      if (!pointerTouch) {
+        press(b);
+        start(b);
+      }
       pointerTouch = false;
     },
     { passive: true },
   );
-  const release = () => {
+  const release = (e) => {
+    if (e.isPrimary === false) return;
     pointerTouch = false;
+    press(null);
   };
-  nav.addEventListener("pointerup", release, { passive: true });
-  nav.addEventListener("pointercancel", release, { passive: true });
+  for (const event of ["pointerup", "pointercancel", "touchend", "touchcancel"])
+    nav.addEventListener(event, release, { passive: true });
   nav.addEventListener("click", (e) => {
     const b = target(e);
     if (!b) return;
