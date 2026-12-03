@@ -978,51 +978,59 @@ test("diary motion follows the latest input and keeps reduced-motion selection i
   const list = page.locator(".lesson-list");
   await expect(list.getByText("Алгебра", { exact: true })).toBeVisible();
   await day(12).click();
-  const frames = await day(13).evaluate((next) => {
+  const { frames, rapid } = await day(13).evaluate((next) => {
     // Sample the same compositor animation on 60 Hz and 120 Hz frame grids.
     next.click();
     const list = document.querySelector(".lesson-list");
     const animation = list.getAnimations().at(-1);
     animation.pause();
-    const frames = [0, 8.33, 16.67, 33.33, 80, 125, 200, 375].map((time) => {
-      animation.currentTime = time;
+    const readPose = () => {
       const style = getComputedStyle(list);
+      const transform = new DOMMatrixReadOnly(style.transform);
       return {
-        x: new DOMMatrixReadOnly(style.transform).m41,
-        scale: new DOMMatrixReadOnly(style.transform).m11,
+        x: transform.m41,
+        scale: transform.m11,
         opacity: Number(style.opacity),
       };
-    });
+    };
+    const frames = [0, 8.33, 16.67, 33.33, 80, 125, 200, 375, 425].map(
+      (time) => {
+        animation.currentTime = time;
+        return readPose();
+      },
+    );
+    animation.currentTime = 80;
     animation.play();
-    return frames;
-  });
-  expect(frames[0].x).toBeGreaterThan(15);
-  expect(frames[0].x).toBeLessThanOrEqual(23);
-  expect(frames[0].scale).toBeGreaterThan(0.9909);
-  expect(frames[0].scale).toBeLessThan(1);
-  expect(frames[0].opacity).toBeGreaterThan(0.9);
-  for (let i = 1; i < 6; i++) {
-    expect(frames[i].x).toBeLessThan(frames[i - 1].x);
-    expect(frames[i].opacity).toBeGreaterThan(frames[i - 1].opacity);
-  }
-  expect(frames[6].x).toBeLessThan(-0.5);
-  expect(frames[6].x).toBeGreaterThan(-3);
-  expect(frames[6].scale).toBeGreaterThan(1);
-  expect(Math.abs(frames[7].x)).toBeLessThan(1);
-
-  const rapid = await page.evaluate(() => {
+    const before = readPose();
     for (const number of [15, 12, 14, 13, 16])
       document
         .querySelector(`.date-button[data-day="2026-10-${number}"]`)
         .click();
     return {
-      index: document
-        .querySelector(".date-strip[data-selection]")
-        .style.getPropertyValue("--active-day"),
-      animations: document.querySelector(".lesson-list").getAnimations().length,
+      frames,
+      rapid: {
+        index: document
+          .querySelector(".date-strip[data-selection]")
+          .style.getPropertyValue("--active-day"),
+        sameAnimation: list.getAnimations()[0] === animation,
+        positionChange: Math.abs(readPose().x - before.x),
+      },
     };
   });
-  expect(rapid).toEqual({ index: "4", animations: 1 });
+  expect(frames[0].x).toBe(18);
+  expect(frames[0].opacity).toBeGreaterThan(0.9);
+  expect(frames[1].x).toBeGreaterThan(17);
+  expect(frames[7].x).toBeGreaterThan(0);
+  for (let i = 1; i < frames.length; i++) {
+    expect(frames[i].x).toBeGreaterThanOrEqual(0);
+    expect(frames[i].x).toBeLessThan(frames[i - 1].x);
+    expect(frames[i].scale).toBe(1);
+    expect(frames[i].opacity).toBeGreaterThan(frames[i - 1].opacity);
+  }
+  expect(frames.at(-1).x).toBe(0);
+  expect(rapid.index).toBe("4");
+  expect(rapid.sameAnimation).toBe(true);
+  expect(rapid.positionChange).toBeLessThan(0.5);
   await expect(day(16)).toHaveAttribute("aria-pressed", "true");
 
   const checkbox = list.locator(".homework-toggle").first();
@@ -1058,8 +1066,8 @@ test("diary motion follows the latest input and keeps reduced-motion selection i
   await page.getByRole("button", { name: "Попередній тиждень" }).click();
   await expect(day(16)).toHaveAttribute("aria-pressed", "true");
   expect(await page.evaluate(() => window.weekTransitions)).toEqual([
-    { origin: 34, busy: "false", cards: 3 },
-    { origin: -34, busy: "false", cards: 3 },
+    { origin: 27, busy: "false", cards: 3 },
+    { origin: -27, busy: "false", cards: 3 },
   ]);
 
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -1100,7 +1108,8 @@ test("tab selection retargets immediately and performance keeps marks and histor
           x: Math.abs(first.m41),
           y: first.m42,
           scale: first.m11,
-          delay: options.delay,
+          delay: options.delay ?? 0,
+          duration: options.duration,
         });
       }
       return animate.call(this, frames, options);
@@ -1121,11 +1130,12 @@ test("tab selection retargets immediately and performance keeps marks and histor
   await expect(page.locator(".grade-entry")).toHaveCount(6);
   const motion = await page.evaluate(() => window.performanceMotion);
   const tabMotion = motion.find((entry) => entry.cls === "performance-view");
-  expect(tabMotion.x).toBeLessThanOrEqual(13);
-  expect(tabMotion.y).toBeLessThanOrEqual(6);
-  expect(tabMotion.scale).toBeGreaterThan(0.9929);
+  expect(tabMotion.x).toBeLessThanOrEqual(11);
+  expect(tabMotion.y).toBeLessThanOrEqual(5);
+  expect(tabMotion.scale).toBe(1);
+  expect(tabMotion.duration).toBe(405);
   expect(motion.filter(({ cls }) => cls.startsWith("grade-"))).toEqual([
-    { cls: "grade-list", x: 0, y: 6, scale: 1, delay: 0 },
+    { cls: "grade-list", x: 0, y: 5, scale: 1, delay: 0, duration: 380 },
   ]);
   await expect(page.getByText("Нова навчальна тема")).toBeVisible();
   await capture(page, info, "performance-marks");

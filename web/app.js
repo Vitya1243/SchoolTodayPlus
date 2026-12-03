@@ -1823,17 +1823,6 @@ async function warmAttachments(version) {
     }
   }
 }
-function animateDiaryList(list, { direction, kind }) {
-  motion(list, { direction, kind });
-  if (kind !== "day" && kind !== "week") return;
-  for (const [index, card] of [
-    ...list.querySelectorAll(":scope > .lesson-card"),
-  ]
-    .slice(0, 3)
-    .entries())
-    motion(card, { direction, kind: "cards", delay: index * 13 });
-}
-
 function display(
   result,
   {
@@ -2111,8 +2100,7 @@ function display(
           : returningToSubjects
             ? "subjects"
             : "detail");
-    if (diary)
-      animateDiaryList(node.querySelector(".lesson-list"), { direction, kind });
+    if (diary) motion(node.querySelector(".lesson-list"), { direction, kind });
     else motion(node, { direction, kind });
     if (performanceDetail)
       motion(node.querySelector(".grade-list"), { kind: "marks" });
@@ -2503,7 +2491,7 @@ const actions = {
       { ...window.history.state, target: { ...current } },
       "",
     );
-    animateDiaryList(document.querySelector(".lesson-list"), {
+    motion(document.querySelector(".lesson-list"), {
       direction,
       kind: "day",
     });

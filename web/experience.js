@@ -105,162 +105,58 @@ export function subjectsWithMarksFirst(subjects) {
   ];
 }
 const activeMotion = new WeakMap();
-// Sample the damped response once. The browser interpolates transforms and
-// opacity during playback, so fast inputs do not start a frame loop in JS.
-const springs = {
-  day: {
-    duration: 345,
-    x: 23,
-    y: 3,
-    squash: 0.009,
-    opacity: 0.91,
-    damping: 0.6,
-    cycles: 1.12,
-  },
-  week: {
-    duration: 390,
-    x: 34,
-    y: 5,
-    squash: 0.01,
-    opacity: 0.87,
-    damping: 0.64,
-    cycles: 1.12,
-  },
-  tab: {
-    duration: 320,
-    x: 13,
-    y: 6,
-    squash: 0.007,
-    opacity: 0.93,
-    damping: 0.71,
-    cycles: 1.15,
-  },
-  detail: {
-    duration: 340,
-    x: 17,
-    y: 5,
-    squash: 0.008,
-    opacity: 0.91,
-    damping: 0.69,
-    cycles: 1.1,
-  },
-  subject: {
-    duration: 335,
-    x: 15,
-    y: 4,
-    squash: 0.007,
-    opacity: 0.92,
-    damping: 0.68,
-    cycles: 1.12,
-  },
-  marks: {
-    duration: 310,
-    x: 0,
-    y: 6,
-    squash: 0,
-    opacity: 0.97,
-    damping: 0.65,
-    cycles: 1.09,
-  },
-  cards: {
-    duration: 310,
-    x: 3,
-    y: 3,
-    squash: 0,
-    opacity: 0.98,
-    damping: 0.63,
-    cycles: 1.09,
-  },
-  subjects: {
-    duration: 320,
-    x: 17,
-    y: 3,
-    squash: 0.008,
-    opacity: 0.93,
-    damping: 0.68,
-    cycles: 1.1,
-  },
+const navigationMotion = {
+  day: { duration: 425, x: 18, y: 3, opacity: 0.94 },
+  week: { duration: 465, x: 27, y: 4, opacity: 0.91 },
+  tab: { duration: 405, x: 11, y: 5, opacity: 0.95 },
+  detail: { duration: 420, x: 15, y: 5, opacity: 0.93 },
+  subject: { duration: 425, x: 13, y: 4, opacity: 0.94 },
+  subjects: { duration: 405, x: 14, y: 3, opacity: 0.95 },
+  marks: { duration: 380, x: 0, y: 5, opacity: 0.97 },
+  settle: { duration: 295, x: 0, y: 4, opacity: 0.94 },
 };
 
-function springFrames(style, direction, interrupted) {
-  const { damping, cycles } = style;
-  const omega = 2 * Math.PI * cycles;
-  const damped = Math.sqrt(1 - damping ** 2);
-  const impulse = interrupted ? 0.73 : 1;
-  const opacity = interrupted ? Math.max(0.84, style.opacity) : style.opacity;
-  return Array.from({ length: 25 }, (_, index) => {
-    const offset = index / 24;
-    const phase = omega * damped * offset;
-    const decay =
-      index === 24
-        ? 0
-        : Math.exp(-damping * omega * offset) *
-          (Math.cos(phase) + (damping / damped) * Math.sin(phase)) *
-          (1 - Math.max(0, (offset - 0.76) / 0.24) ** 2);
-    // Move along the navigation axis first. The smaller perpendicular
-    // movement gives the landing a little weight without rocking the text.
-    const x = direction * style.x * decay * impulse;
-    const y = style.y * decay * (direction && style.x ? 0.48 : 1) * impulse;
-    const deformation = style.squash * decay * impulse;
-    const scaleX = 1 - deformation;
-    const scaleY = 1 - deformation * 0.55;
-    return {
-      offset,
-      opacity: index === 24 ? 1 : 1 - (1 - opacity) * (1 - offset) ** 4,
-      transform: `translate3d(${x}px,${y}px,0) scale(${scaleX},${scaleY})`,
-    };
-  });
-}
-
-const springKeyframes = new Map();
-function framesFor(kind, direction, interrupted) {
-  const index = `${kind}:${direction}:${interrupted}`;
-  if (!springKeyframes.has(index))
-    springKeyframes.set(
-      index,
-      springFrames(springs[kind], direction, interrupted),
-    );
-  return springKeyframes.get(index);
-}
-
-export function motion(
-  node,
-  { direction = 0, sheet = false, kind, delay = 0 } = {},
-) {
+export function motion(node, { direction = 0, sheet = false, kind } = {}) {
   if (!node?.animate) return;
   const previous = activeMotion.get(node);
-  const interrupted = previous?.playState === "running";
-  previous?.cancel();
-  if (globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches)
+  if (globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
+    previous?.animation.cancel();
     return;
+  }
 
-  const spring = springs[kind];
+  const interrupted = previous?.animation.playState === "running";
+  // Day selection replaces the contents of the same list immediately. Let its
+  // compositor animation keep its position and velocity through rapid taps.
+  if (kind === "day" && interrupted && previous.kind === kind) return;
+  previous?.animation.cancel();
+
+  const style = navigationMotion[kind];
+  const fade = style?.opacity ?? (sheet ? 0.45 : 0.68);
+  const x = sheet
+    ? 0
+    : Math.sign(direction) * (style?.x ?? (interrupted ? 8.7 : 15));
+  const y = x ? 0 : sheet ? 24 : (style?.y ?? 7);
   const duration =
-    spring?.duration || (sheet ? 230 : kind === "settle" ? 185 : 215);
-  const fade = sheet ? 0.45 : kind === "settle" ? 0.86 : 0.68;
-  const frames = spring
-    ? framesFor(kind, Math.sign(direction), interrupted)
-    : [
-        {
-          opacity: interrupted ? Math.max(0.9, fade) : fade,
-          transform: sheet
-            ? "translate3d(0,24px,0)"
-            : direction
-              ? `translate3d(${direction * (interrupted ? 8.7 : 15)}px,0,0)`
-              : `translate3d(0,${kind === "settle" ? 5 : 7}px,0)`,
-        },
-        { opacity: 1, transform: "translate3d(0,0,0)" },
-      ];
-  const animation = node.animate(frames, {
-    duration: interrupted
-      ? Math.round(duration * (spring ? 0.79 : 0.82))
-      : duration,
-    delay: interrupted ? 0 : delay,
-    easing: spring ? "linear" : "cubic-bezier(.19,.73,.25,1)",
-    fill: "backwards",
-  });
+    style?.duration ??
+    (interrupted ? Math.round((sheet ? 230 : 215) * 0.82) : sheet ? 230 : 215);
+  const animation = node.animate(
+    [
+      {
+        opacity: interrupted ? Math.max(0.9, fade) : fade,
+        transform: `translate3d(${x}px,${y}px,0)`,
+      },
+      { opacity: 1, transform: "translate3d(0,0,0)" },
+    ],
+    {
+      duration,
+      easing: style
+        ? "cubic-bezier(.29,.10,.25,1)"
+        : "cubic-bezier(.19,.73,.25,1)",
+      fill: "backwards",
+    },
+  );
   animation.finished.catch(() => {});
-  activeMotion.set(node, animation);
+  activeMotion.set(node, { animation, kind });
 }
 
 // Only horizontal intent in the content area is handled. Vertical pan and pinch stay native.
