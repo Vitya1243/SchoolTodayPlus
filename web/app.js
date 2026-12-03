@@ -1416,8 +1416,8 @@ async function openDiaryWeek(
   if (!result) result = preview;
   display(result, {
     direction,
-    animate: !quiet,
-    motionKind: calendarGesture ? "settle" : "week",
+    animate: !quiet && !result.value.weekLoading,
+    motionKind: pendingTabIntent ? "tab" : "week",
     calendarGesture,
     // A data selection during native calendar momentum must not scroll the
     // containing page (Safari can interrupt the inner scroller when it does).
@@ -1492,7 +1492,12 @@ async function openDiaryWeek(
           peekPersonal(scope) || { available: false },
         ),
       };
-      display(result, { scroll: window.scrollY });
+      display(result, {
+        direction,
+        animate: !quiet && lastResult?.value.weekLoading,
+        motionKind: "week",
+        scroll: window.scrollY,
+      });
       if (
         !refresh &&
         !offline &&
@@ -1553,7 +1558,12 @@ async function openDiaryWeek(
       return answer;
     });
     if (loaded && active()) {
-      display(loaded, { scroll: window.scrollY });
+      display(loaded, {
+        direction,
+        animate: !quiet && lastResult?.value.weekLoading,
+        motionKind: "week",
+        scroll: window.scrollY,
+      });
       updatePersonalInBackground();
     }
   } catch (e) {
@@ -1813,6 +1823,17 @@ async function warmAttachments(version) {
     }
   }
 }
+function animateDiaryList(list, { direction, kind }) {
+  motion(list, { direction, kind });
+  if (kind !== "day" && kind !== "week") return;
+  for (const [index, card] of [
+    ...list.querySelectorAll(":scope > .lesson-card"),
+  ]
+    .slice(0, 3)
+    .entries())
+    motion(card, { direction, kind: "cards", delay: index * 21 });
+}
+
 function display(
   result,
   {
@@ -2074,13 +2095,30 @@ function display(
     window.scrollTo(0, y);
   memory.remember(current, node, result, y);
   if (animate && (changed || (diary && motionKind))) {
-    const kind = motionKind || (pendingTabIntent ? "tab" : "detail");
-    motion(diary ? node.querySelector(".lesson-list") : node, {
-      direction: kind === "settle" ? 0 : direction,
-      kind,
-    });
-    if (diary && motionKind === "week")
-      motion(node.querySelector(".week-picker"), { direction, kind: "tab" });
+    const performanceDetail = result.value.kind === "performance" && subject;
+    const returningToSubjects =
+      result.value.kind === "performance" &&
+      !subject &&
+      !pendingTabIntent &&
+      previousResult?.value.kind === "performance" &&
+      direction < 0;
+    const kind =
+      motionKind ||
+      (pendingTabIntent
+        ? "tab"
+        : performanceDetail
+          ? "subject"
+          : returningToSubjects
+            ? "subjects"
+            : "detail");
+    if (diary)
+      animateDiaryList(node.querySelector(".lesson-list"), { direction, kind });
+    else motion(node, { direction, kind });
+    if (performanceDetail)
+      for (const [index, entry] of [...node.querySelectorAll(".grade-entry")]
+        .slice(0, 3)
+        .entries())
+        motion(entry, { kind: "marks", delay: 18 + index * 24 });
     if (!diary && titleChanged) motion(titleNode, { kind: "settle" });
   } else if (
     hydrate &&
@@ -2468,7 +2506,10 @@ const actions = {
       { ...window.history.state, target: { ...current } },
       "",
     );
-    motion(document.querySelector(".lesson-list"), { direction, kind: "day" });
+    animateDiaryList(document.querySelector(".lesson-list"), {
+      direction,
+      kind: "day",
+    });
   },
   shiftDay: (direction) => {
     if (

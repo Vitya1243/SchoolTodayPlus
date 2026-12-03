@@ -24,6 +24,7 @@ const authForm = (fields = loginFields, extra = "") =>
   extra +
   "</form>";
 let releaseLogin;
+let pausedWeek;
 let app, image;
 let rejectedWrites = 0;
 const ownReactions = new Map();
@@ -136,10 +137,11 @@ test.beforeAll(async () => {
           '<select name="PupilID"><option value="123" selected>Олена Приклад</option></select>' +
             performanceFixture(),
         );
-      if (url.pathname === "/PupilDaybook")
-        return html(
-          daybookFixture(url.searchParams.get("WeekDay") || undefined),
-        );
+      if (url.pathname === "/PupilDaybook") {
+        const week = url.searchParams.get("WeekDay") || undefined;
+        if (week === "10.19.2026") await pausedWeek;
+        return html(daybookFixture(week));
+      }
       if (url.pathname === "/PupilLesson/HomeworkAnswer")
         return html(
           '<div class="modal-content"><div class="modal-body"><div class="outside-form"><div class="form-control" disabled>Домашнє завдання із прикладу</div></div></div></div>',
@@ -966,6 +968,10 @@ test("diary motion follows the latest input and keeps reduced-motion selection i
   page,
 }, info) => {
   await page.clock.setFixedTime(new Date("2026-10-12T12:00:00Z"));
+  let releaseWeek;
+  pausedWeek = new Promise((resolve) => {
+    releaseWeek = resolve;
+  });
   const errors = await login(page, false);
   const day = (date) =>
     page.locator(`.date-button[data-day="2026-10-${date}"]`);
@@ -978,23 +984,28 @@ test("diary motion follows the latest input and keeps reduced-motion selection i
     const list = document.querySelector(".lesson-list");
     const animation = list.getAnimations().at(-1);
     animation.pause();
-    const frames = [0, 8.33, 16.67, 33.33, 80, 125].map((time) => {
+    const frames = [0, 8.33, 16.67, 33.33, 80, 125, 200, 375].map((time) => {
       animation.currentTime = time;
       const style = getComputedStyle(list);
       return {
         x: new DOMMatrixReadOnly(style.transform).m41,
+        scale: new DOMMatrixReadOnly(style.transform).m11,
         opacity: Number(style.opacity),
       };
     });
     animation.play();
     return frames;
   });
-  expect(frames[0].x).toBeGreaterThan(10);
+  expect(frames[0].x).toBeGreaterThan(35);
+  expect(frames[0].scale).toBeLessThan(0.99);
   expect(frames[0].opacity).toBeGreaterThan(0.7);
-  for (let i = 1; i < frames.length; i++) {
+  for (let i = 1; i < 6; i++) {
     expect(frames[i].x).toBeLessThan(frames[i - 1].x);
     expect(frames[i].opacity).toBeGreaterThan(frames[i - 1].opacity);
   }
+  expect(frames[6].x).toBeLessThan(-4);
+  expect(frames[6].scale).toBeGreaterThan(1);
+  expect(Math.abs(frames[7].x)).toBeLessThan(1);
 
   const rapid = await page.evaluate(() => {
     for (const number of [15, 12, 14, 13, 16])
@@ -1018,10 +1029,35 @@ test("diary motion follows the latest input and keeps reduced-motion selection i
   await capture(page, info, "diary-checked");
   await checkbox.click();
   await expect(checkbox).toHaveAttribute("aria-pressed", "false");
-  await page.getByRole("button", { name: "Наступний тиждень" }).click();
-  await expect(day(23)).toHaveAttribute("aria-pressed", "true");
+  await list.evaluate((node) => {
+    // Record transitions on the live list across cached and newly fetched weeks.
+    window.weekTransitions = [];
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (frames, options) {
+      if (this.classList.contains(node.className))
+        window.weekTransitions.push({
+          origin: new DOMMatrixReadOnly(frames[0].transform).m41,
+          busy: this.getAttribute("aria-busy"),
+          cards: this.querySelectorAll(".lesson-card").length,
+        });
+      return animate.call(this, frames, options);
+    };
+  });
+  try {
+    await page.getByRole("button", { name: "Наступний тиждень" }).click();
+    await expect(day(23)).toHaveAttribute("aria-pressed", "true");
+    await expect(list).toHaveAttribute("aria-busy", "true");
+    expect(await page.evaluate(() => window.weekTransitions)).toEqual([]);
+  } finally {
+    releaseWeek();
+  }
+  await expect(list).toHaveAttribute("aria-busy", "false");
   await page.getByRole("button", { name: "Попередній тиждень" }).click();
   await expect(day(16)).toHaveAttribute("aria-pressed", "true");
+  expect(await page.evaluate(() => window.weekTransitions)).toEqual([
+    { origin: 74, busy: "false", cards: 3 },
+    { origin: -74, busy: "false", cards: 3 },
+  ]);
 
   await page.emulateMedia({ reducedMotion: "reduce" });
   expect(

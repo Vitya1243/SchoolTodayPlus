@@ -105,42 +105,160 @@ export function subjectsWithMarksFirst(subjects) {
   ];
 }
 const activeMotion = new WeakMap();
-const motionCurves = {
-  day: { distance: 24, vertical: 7, opacity: 0.77, duration: 245 },
-  week: { distance: 31, vertical: 7, opacity: 0.74, duration: 275 },
-  settle: { distance: 0, vertical: 5, opacity: 0.86, duration: 185 },
-  tab: { distance: 13, vertical: 8, opacity: 0.82, duration: 240 },
-  detail: { distance: 19, vertical: 9, opacity: 0.81, duration: 265 },
-  sheet: { distance: 0, vertical: 24, opacity: 0.45, duration: 230 },
-  reveal: { distance: 15, vertical: 7, opacity: 0.68, duration: 215 },
+// Sample the damped response once. The browser interpolates transforms and
+// opacity during playback, so fast inputs do not start a frame loop in JS.
+const springs = {
+  day: {
+    duration: 390,
+    x: 54,
+    y: 8,
+    squash: 0.028,
+    opacity: 0.76,
+    damping: 0.45,
+    cycles: 1.12,
+  },
+  week: {
+    duration: 440,
+    x: 74,
+    y: 12,
+    squash: 0.03,
+    opacity: 0.66,
+    damping: 0.54,
+    cycles: 1.12,
+  },
+  tab: {
+    duration: 370,
+    x: 36,
+    y: 21,
+    squash: 0.032,
+    opacity: 0.7,
+    damping: 0.63,
+    cycles: 1.15,
+  },
+  detail: {
+    duration: 390,
+    x: 37,
+    y: 10,
+    squash: 0.016,
+    opacity: 0.74,
+    damping: 0.62,
+    cycles: 1.1,
+  },
+  subject: {
+    duration: 385,
+    x: 34,
+    y: 10,
+    squash: 0.018,
+    opacity: 0.73,
+    damping: 0.58,
+    cycles: 1.12,
+  },
+  marks: {
+    duration: 387,
+    x: 0,
+    y: 19,
+    squash: 0.012,
+    opacity: 0.86,
+    damping: 0.5,
+    cycles: 1.09,
+  },
+  cards: {
+    duration: 355,
+    x: 10,
+    y: 8,
+    squash: 0,
+    opacity: 0.94,
+    damping: 0.52,
+    cycles: 1.09,
+  },
+  subjects: {
+    duration: 360,
+    x: 38,
+    y: 6,
+    squash: 0.022,
+    opacity: 0.78,
+    damping: 0.61,
+    cycles: 1.1,
+  },
 };
-export function motion(node, { direction = 0, sheet = false, kind } = {}) {
+
+function springFrames(style, direction, interrupted) {
+  const { damping, cycles } = style;
+  const omega = 2 * Math.PI * cycles;
+  const damped = Math.sqrt(1 - damping ** 2);
+  const impulse = interrupted ? 0.73 : 1;
+  const opacity = interrupted ? Math.max(0.84, style.opacity) : style.opacity;
+  return Array.from({ length: 25 }, (_, index) => {
+    const offset = index / 24;
+    const phase = omega * damped * offset;
+    const decay =
+      index === 24
+        ? 0
+        : Math.exp(-damping * omega * offset) *
+          (Math.cos(phase) + (damping / damped) * Math.sin(phase)) *
+          (1 - Math.max(0, (offset - 0.76) / 0.24) ** 2);
+    // Move along the navigation axis first. The smaller perpendicular
+    // movement gives the landing a little weight without rocking the text.
+    const x = direction * style.x * decay * impulse;
+    const y = style.y * decay * (direction && style.x ? 0.48 : 1) * impulse;
+    const deformation = style.squash * decay * impulse;
+    const scaleX = 1 - deformation;
+    const scaleY = 1 - deformation * 0.55;
+    return {
+      offset,
+      opacity: index === 24 ? 1 : 1 - (1 - opacity) * (1 - offset) ** 4,
+      transform: `translate3d(${x}px,${y}px,0) scale(${scaleX},${scaleY})`,
+    };
+  });
+}
+
+const springKeyframes = new Map();
+function framesFor(kind, direction, interrupted) {
+  const index = `${kind}:${direction}:${interrupted}`;
+  if (!springKeyframes.has(index))
+    springKeyframes.set(
+      index,
+      springFrames(springs[kind], direction, interrupted),
+    );
+  return springKeyframes.get(index);
+}
+
+export function motion(
+  node,
+  { direction = 0, sheet = false, kind, delay = 0 } = {},
+) {
   if (!node?.animate) return;
   const previous = activeMotion.get(node);
   const interrupted = previous?.playState === "running";
   previous?.cancel();
   if (globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches)
     return;
-  const style = motionCurves[sheet ? "sheet" : kind || "reveal"];
-  const distance = interrupted ? style.distance * 0.58 : style.distance;
-  const from =
-    direction && distance
-      ? `translate3d(${direction * distance}px,0,0)`
-      : `translate3d(0,${style.vertical}px,0)`;
-  const animation = node.animate(
-    [
-      {
-        opacity: interrupted ? Math.max(0.9, style.opacity) : style.opacity,
-        transform: from,
-      },
-      { opacity: 1, transform: "translate3d(0,0,0)" },
-    ],
-    {
-      duration: interrupted ? Math.min(180, style.duration) : style.duration,
-      easing: "cubic-bezier(.19,.73,.25,1)",
-      fill: "backwards",
-    },
-  );
+
+  const spring = springs[kind];
+  const duration =
+    spring?.duration || (sheet ? 230 : kind === "settle" ? 185 : 215);
+  const fade = sheet ? 0.45 : kind === "settle" ? 0.86 : 0.68;
+  const frames = spring
+    ? framesFor(kind, Math.sign(direction), interrupted)
+    : [
+        {
+          opacity: interrupted ? Math.max(0.9, fade) : fade,
+          transform: sheet
+            ? "translate3d(0,24px,0)"
+            : direction
+              ? `translate3d(${direction * (interrupted ? 8.7 : 15)}px,0,0)`
+              : `translate3d(0,${kind === "settle" ? 5 : 7}px,0)`,
+        },
+        { opacity: 1, transform: "translate3d(0,0,0)" },
+      ];
+  const animation = node.animate(frames, {
+    duration: interrupted
+      ? Math.round(duration * (spring ? 0.79 : 0.82))
+      : duration,
+    delay: interrupted ? 0 : delay,
+    easing: spring ? "linear" : "cubic-bezier(.19,.73,.25,1)",
+    fill: "backwards",
+  });
   animation.finished.catch(() => {});
   activeMotion.set(node, animation);
 }

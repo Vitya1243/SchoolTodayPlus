@@ -6652,13 +6652,13 @@ html.chat-screen,
     var(--mint-soft);
 }
 #navigation[data-style] .bottom-nav::before {
-  transition: transform 300ms cubic-bezier(0.2, 0.75, 0.2, 1);
+  transition: transform 380ms cubic-bezier(0.24, 0.68, 0.28, 1.12);
 }
 .bottom-nav button .icon {
-  transition: transform 260ms cubic-bezier(0.2, 0.75, 0.25, 1);
+  transition: transform 360ms cubic-bezier(0.25, 0.66, 0.27, 1.24);
 }
 .bottom-nav button.active .icon {
-  transform: translateY(-1px);
+  transform: translateY(-2px) scale(1.09);
 }
 .bottom-nav button:active:not(:disabled) .icon {
   transform: translateY(1px) scale(0.88);
@@ -6806,4 +6806,11 @@ html.chat-screen,
   .performance-view .subject-row:active .icon {
     transform: none;
   }
+}
+
+/* Keep the first lines anchored when a tall list compresses slightly. */
+.lesson-list,
+.performance-view,
+.grade-entry {
+  transform-origin: center top;
 }
