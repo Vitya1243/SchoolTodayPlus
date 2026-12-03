@@ -568,6 +568,17 @@ test("animated login handles loading, rejection, additional step and logout", as
     page.getByRole("navigation", { name: "Основні розділи" }),
   ).toBeVisible();
   await expect(guest).not.toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const appearance = window.vTodayAppearance;
+        return (
+          document.querySelector('meta[name="theme-color"]').content ===
+          appearance.backgroundColor(appearance.theme())
+        );
+      }),
+    )
+    .toBe(true);
   await expect(page.locator("#view .daybook-view")).toBeVisible();
   await page.getByRole("button", { name: "Профіль", exact: true }).click();
   await page.getByRole("button", { name: "Вийти з SchoolToday+" }).click();
@@ -621,6 +632,13 @@ test("login composition follows viewport, theme and keyboard space", async ({
       await page.setViewportSize(viewport);
       await page.emulateMedia({ colorScheme: theme });
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute(
+        "content",
+        theme === "dark" ? "#111c24" : "#f7f9fb",
+      );
+      await expect(
+        page.locator('meta[name="apple-mobile-web-app-status-bar-style"]'),
+      ).toHaveAttribute("content", theme === "dark" ? "black" : "default");
       await page.evaluate(() => window.scrollTo(0, 0));
       await expect(page.locator("#login")).toHaveCSS("border-top-width", "0px");
       await expect(page.locator("#login")).toHaveCSS("box-shadow", "none");
@@ -691,7 +709,9 @@ test("login retargets keyboard motion and keeps privacy navigation native", asyn
   const remember = page.getByRole("checkbox", { name: "Залишатися в акаунті" });
   await expect(password).toHaveAttribute("autocomplete", "current-password");
   const getGlow = () =>
-    login.evaluate((node) => getComputedStyle(node, "::after").animationName);
+    page
+      .locator(".app-shell")
+      .evaluate((node) => getComputedStyle(node, "::after").animationName);
   expect(await getGlow()).toBe("login-glow-drift");
   await remember.focus();
   await remember.press("Space");
@@ -717,7 +737,7 @@ test("login retargets keyboard motion and keeps privacy navigation native", asyn
 
     await page.setViewportSize(viewport);
     await expect(page.locator("html")).not.toHaveClass(/keyboard-open/);
-    await expect(login).toHaveCSS("transition-property", /row-gap.*min-height/);
+    await expect(login).toHaveCSS("transition-property", "all");
     await password.focus();
     await page.setViewportSize(short);
     await expect(page.locator("html")).toHaveClass(/keyboard-open/);
@@ -798,6 +818,58 @@ test("login scroll stays inside the visible viewport through repeated focus and 
       .toEqual([top, visible, 0]);
   };
 
+  await email.focus();
+  const frames = await page.evaluate(async (fullHeight) => {
+    const login = document.querySelector("#login");
+    const read = (key) =>
+      Number.parseFloat(login.style.getPropertyValue("--login-motion-" + key));
+    const sequence = [
+      [365, 95],
+      [455, 24],
+      [315, 145],
+      [fullHeight, 0],
+      [315, 141],
+      [fullHeight, 0],
+    ];
+    const sample = () => ({
+      height: read("height"),
+      top: read("top"),
+      sceneTop: login.getBoundingClientRect().top,
+      scroll: read("scroll"),
+      viewportTop: login.parentElement.getBoundingClientRect().top,
+    });
+    const steps = [sample()];
+    for (const [height, top] of sequence) {
+      window.simulateKeyboard(height, top, "resize");
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      );
+      steps.push(sample());
+    }
+    return steps;
+  }, height);
+  expect(frames[0].height).toBe(height);
+  expect(frames[1].height).toBeLessThan(height);
+  expect(frames[1].height).toBeGreaterThan(365);
+  expect(frames[1].top).toBeGreaterThan(0);
+  expect(frames[1].top).toBeLessThan(95);
+  expect(frames[1].viewportTop).toBe(95);
+  expect(frames[1].sceneTop).toBeCloseTo(frames[1].top - frames[1].scroll, 0);
+  expect(frames[1].sceneTop).toBeLessThan(frames[1].viewportTop);
+  for (const [index, frame] of frames.slice(1).entries()) {
+    expect(Math.abs(frame.height - frames[index].height)).toBeLessThan(
+      height * 0.46,
+    );
+  }
+  await expect
+    .poll(() =>
+      page
+        .locator("#login")
+        .evaluate((node) =>
+          parseFloat(node.style.getPropertyValue("--login-motion-height")),
+        ),
+    )
+    .toBe(height);
   for (let cycle = 0; cycle < 3; cycle++) {
     await (cycle === 0 ? email : password).focus();
     // Safari can pan before resize, then report another pan after field layout changes.

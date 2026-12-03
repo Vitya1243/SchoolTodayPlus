@@ -368,6 +368,17 @@
       } catch {}
     }
   };
+  function applyChrome(theme, background) {
+    const loginColor = document.querySelector("#login:not([hidden])")
+      ? getComputedStyle(root).getPropertyValue("--login-bg").trim()
+      : "";
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute("content", loginColor || background);
+    document
+      .querySelector('meta[name="apple-mobile-web-app-status-bar-style"]')
+      ?.setAttribute("content", theme === "dark" ? "black" : "default");
+  }
   const apply = () => {
     const { mode, accent, navigation } = values;
     const theme =
@@ -387,13 +398,7 @@
     for (const [name, color] of Object.entries(tokens))
       root.style.setProperty("--" + name, color);
     appliedTokens = Object.keys(tokens);
-    document
-      .querySelector('meta[name="theme-color"]')
-      ?.setAttribute("content", bg);
-    // Preserve the existing safe-area layout (no translucent status-bar mode).
-    document
-      .querySelector('meta[name="apple-mobile-web-app-status-bar-style"]')
-      ?.setAttribute("content", theme === "dark" ? "black" : "default");
+    applyChrome(theme, bg);
     document.querySelectorAll('select[name="themeMode"]').forEach((select) => {
       select.value = mode;
     });
@@ -406,6 +411,16 @@
     window.dispatchEvent(new Event("vtoday-appearance-change"));
   };
   window.vTodayAppearance = Object.freeze({
+    syncChrome() {
+      const theme = root.dataset.theme;
+      applyChrome(
+        theme,
+        backgroundColor(
+          values[theme === "dark" ? "darkBackground" : "background"],
+          theme,
+        ),
+      );
+    },
     mode: () => values.mode,
     backgrounds,
     darkBackgrounds,

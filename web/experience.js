@@ -239,12 +239,79 @@ export function bindSwipe(
     true,
   );
 }
+function loginViewportMotion() {
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+  let node, target, displayed, frame, lastTime;
+  const vars = ["height", "top", "compression", "scroll"];
+  function paint() {
+    for (const name of vars)
+      node.style.setProperty(
+        "--login-motion-" + name,
+        displayed[name].toFixed(2) + "px",
+      );
+  }
+  function tick(now) {
+    frame = undefined;
+    const dt = Math.min(32, Math.max(1, now - lastTime));
+    const blend = reduced.matches ? 1 : 1 - Math.exp(-dt / 55);
+    lastTime = now;
+    let unsettled = false;
+    for (const name of vars) {
+      const difference = target[name] - displayed[name];
+      if (Math.abs(difference) < 0.65) displayed[name] = target[name];
+      else {
+        displayed[name] += difference * blend;
+        unsettled = true;
+      }
+    }
+    paint();
+    if (unsettled && !reduced.matches) frame = requestAnimationFrame(tick);
+  }
+  return (login, next, snap) => {
+    if (
+      !login ||
+      next.width !== target?.width ||
+      reduced.matches ||
+      snap ||
+      login !== node
+    ) {
+      cancelAnimationFrame(frame);
+      frame = undefined;
+      node = login;
+      target = next;
+      if (login) {
+        displayed = { ...next };
+        paint();
+      }
+      return;
+    }
+    target = next;
+    if (next.manualScroll) {
+      displayed.scroll = next.scroll;
+      node.style.setProperty("--login-motion-scroll", next.scroll + "px");
+    }
+    if (
+      frame === undefined &&
+      vars.some((name) => displayed[name] !== next[name])
+    ) {
+      lastTime = performance.now();
+      frame = requestAnimationFrame(tick);
+    }
+  };
+}
+
 export function keyboardViewport(root = document.documentElement) {
   const viewport = window.visualViewport;
   let frame = 0;
   let referenceWidth = window.innerWidth;
   let referenceHeight = Math.max(window.innerHeight, viewport?.height || 0);
   let loginKeyboard = false;
+  const updateLoginMotion = loginViewportMotion();
+  const loginScrollport = root.querySelector("#login")?.parentElement;
+  let manualScrollUntil = 0;
+  const preserveManualScroll = () => {
+    manualScrollUntil = performance.now() + 500;
+  };
   const update = () => {
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(() => {
@@ -252,9 +319,9 @@ export function keyboardViewport(root = document.documentElement) {
       const editing = focused?.matches(
         "textarea,input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=button]):not([type=submit]),[contenteditable=true]",
       );
-      const loginVisible = !!root.querySelector("#login:not([hidden])");
+      const login = root.querySelector("#login:not([hidden])");
       const widthChanged = Math.abs(window.innerWidth - referenceWidth) > 40;
-      if (widthChanged || !loginVisible) loginKeyboard = false;
+      if (widthChanged || !login) loginKeyboard = false;
       // iOS can blur the field before visualViewport restores its height.
       if ((!editing && !loginKeyboard) || widthChanged) {
         referenceHeight = Math.max(window.innerHeight, viewport?.height || 0);
@@ -267,8 +334,8 @@ export function keyboardViewport(root = document.documentElement) {
       const overlap =
         viewport?.scale === 1 ? referenceHeight - viewport.height : 0;
       loginKeyboard =
-        loginVisible && (loginKeyboard ? overlap > 65 : !!editing && !!shrunk);
-      const keyboardOpen = loginVisible ? loginKeyboard : !!editing && !!shrunk;
+        !!login && (loginKeyboard ? overlap > 65 : !!editing && !!shrunk);
+      const keyboardOpen = login ? loginKeyboard : !!editing && !!shrunk;
       root.classList.toggle("keyboard-open", keyboardOpen);
       root.classList.toggle(
         "keyboard-portrait",
@@ -276,17 +343,57 @@ export function keyboardViewport(root = document.documentElement) {
       );
       const height =
         viewport?.scale === 1 ? viewport.height : window.innerHeight;
-      root.style.setProperty("--visible-height", `${Math.round(height)}px`);
+      const top = Math.round(viewport?.scale === 1 ? viewport.offsetTop : 0);
+      const visible = Math.round(height);
+      const scroll = login?.parentElement.scrollTop || 0;
+      root.style.setProperty("--visible-height", `${visible}px`);
+      root.style.setProperty("--visible-top", `${top}px`);
+      if (login) {
+        login.style.setProperty(
+          "--login-design-height",
+          referenceHeight + "px",
+        );
+        login.style.setProperty("--login-scroll-raw", scroll + "px");
+      }
+      updateLoginMotion(
+        login,
+        {
+          width: referenceWidth,
+          height: visible,
+          top,
+          compression: keyboardOpen ? visible : Math.max(visible, 640),
+          scroll,
+          manualScroll: performance.now() < manualScrollUntil,
+        },
+        viewport?.scale !== 1,
+      );
       root.style.setProperty(
         "--chat-keyboard-overlap",
         `${Math.max(0, referenceHeight - height)}px`,
       );
-      root.style.setProperty(
-        "--visible-top",
-        `${Math.round(viewport?.scale === 1 ? viewport.offsetTop : 0)}px`,
-      );
     });
   };
+  loginScrollport?.addEventListener("touchmove", preserveManualScroll, {
+    passive: true,
+  });
+  loginScrollport?.addEventListener("wheel", preserveManualScroll, {
+    passive: true,
+  });
+  loginScrollport?.addEventListener(
+    "scroll",
+    () => {
+      const login = loginScrollport.querySelector("#login:not([hidden])");
+      if (!login) return;
+      const offset = loginScrollport.scrollTop + "px";
+      login.style.setProperty("--login-scroll-raw", offset);
+      if (performance.now() < manualScrollUntil) {
+        preserveManualScroll();
+        login.style.setProperty("--login-motion-scroll", offset);
+      }
+      update();
+    },
+    { passive: true },
+  );
   viewport?.addEventListener("resize", update, { passive: true });
   viewport?.addEventListener("scroll", update, { passive: true });
   document.addEventListener("focusin", update);

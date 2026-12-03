@@ -116,9 +116,10 @@ function boot({
     },
     document: {
       documentElement: root,
-      querySelector: (selector) => ({
-        setAttribute: (_, value) => (meta[selector] = value),
-      }),
+      querySelector: (selector) =>
+        selector === "#login:not([hidden])"
+          ? null
+          : { setAttribute: (_, value) => (meta[selector] = value) },
       querySelectorAll: (selector) =>
         selector === 'select[name="themeMode"]' ? [select] : [],
     },

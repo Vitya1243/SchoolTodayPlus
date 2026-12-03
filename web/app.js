@@ -757,6 +757,7 @@ async function showSession() {
   const arriving = session.authenticated && !$("login").hidden;
   const login = $("login");
   login.hidden = session.authenticated;
+  window.vTodayAppearance?.syncChrome?.();
   if (session.authenticated) login.classList.remove("login-from-privacy");
   else {
     try {
@@ -2935,6 +2936,7 @@ async function cachedLaunch() {
   authenticatedScope = scope;
   offline = true;
   $("login").hidden = true;
+  window.vTodayAppearance?.syncChrome?.();
   document.querySelector(".skip-link").href = "#view";
   $("workspace").hidden = false;
   $("app-header").hidden = false;
@@ -3000,6 +3002,7 @@ try {
     if (!restoredShell) {
       session = { authenticated: false };
       $("login").hidden = true;
+      window.vTodayAppearance?.syncChrome?.();
       document.querySelector(".skip-link").href = "#view";
       $("workspace").hidden = false;
       $("app-header").hidden = false;

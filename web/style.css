@@ -925,11 +925,22 @@ b {
   --login-line: #a0c9bd25;
   --login-glow: #3974676b;
   --login-halo: #3453656e;
+  --login-sky: #a6d2f01e;
   --login-orbit: #9dd9ce65;
   --login-orbit-far: #7ab7ad4d;
   --login-light: #b3f3e1;
   --login-light-far: #a1c8dc;
   --login-logo-shadow: #08151e80;
+}
+/* Extend the chrome color through the native inset, then blend into the scene. */
+:root:has(.login-shell:not([hidden]))::before {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 1;
+  height: calc(env(safe-area-inset-top) * 1.65);
+  background: linear-gradient(var(--login-bg) 60%, transparent);
+  pointer-events: none;
+  content: "";
 }
 body:has(.login-shell:not([hidden])) {
   overflow: hidden;
@@ -953,25 +964,45 @@ body:has(.login-shell:not([hidden])) {
   scroll-padding-block: max(16px, env(safe-area-inset-bottom));
 }
 .login-shell {
-  --art-natural: clamp(154px, 25svh, 240px);
-  --art-height: var(--art-natural);
-  --login-gap: clamp(22px, 4svh, 44px);
+  --art-natural: clamp(
+    154px,
+    calc(var(--login-design-height, 100svh) * 0.25),
+    240px
+  );
+  --login-compress-by: max(
+    0px,
+    var(--login-compress-at) - var(--login-motion-compression, 640px)
+  );
+  --art-height: max(
+    62px,
+    calc(var(--art-natural) - min(180px, var(--login-compress-by) * 0.65))
+  );
+  --login-gap: clamp(
+    22px,
+    calc(var(--login-design-height, 100svh) * 0.04),
+    44px
+  );
   --login-compress-at: 640px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: center;
   justify-items: center;
   gap: var(--login-gap);
-  min-height: calc(var(--visible-height, 100dvh) - env(safe-area-inset-top));
+  row-gap: max(10px, calc(var(--login-gap) - var(--login-compress-by) * 0.08));
+  min-height: calc(
+    var(--login-motion-height, 100dvh) - env(safe-area-inset-top)
+  );
+  translate: 0
+    calc(
+      var(--login-motion-top, 0px) - var(--visible-top, 0px) +
+        var(--login-scroll-raw, 0px) - var(--login-motion-scroll, 0px)
+    );
   width: min(100%, 460px);
   margin-inline: auto;
   padding: 20px clamp(20px, 6vw, 34px) max(20px, env(safe-area-inset-bottom));
   color: var(--login-ink);
-  transition:
-    row-gap 320ms cubic-bezier(0.33, 0, 0.25, 1),
-    min-height 320ms cubic-bezier(0.33, 0, 0.25, 1);
 }
-.login-shell::before {
+.app-shell:has(> .login-shell:not([hidden]))::before {
   position: fixed;
   z-index: -1;
   inset: -16%;
@@ -988,7 +1019,7 @@ body:has(.login-shell:not([hidden])) {
     var(--login-bg);
   animation: login-atmosphere 16s ease-in-out infinite alternate;
 }
-.login-shell::after {
+.app-shell:has(> .login-shell:not([hidden]))::after {
   position: fixed;
   z-index: -1;
   inset: 0;
@@ -1036,9 +1067,6 @@ body:has(.login-shell:not([hidden])) {
   width: min(100%, calc(var(--art-height) * 1.5));
   height: var(--art-height);
   margin-bottom: -8px;
-  transition:
-    width 340ms cubic-bezier(0.2, 0.68, 0.28, 1),
-    height 340ms cubic-bezier(0.2, 0.68, 0.28, 1);
 }
 .login-art::before {
   position: absolute;
@@ -1428,7 +1456,11 @@ body:has(.login-shell:not([hidden])) {
 }
 @media (orientation: landscape) and (min-width: 760px) {
   :root:not(.keyboard-portrait) .login-shell {
-    --art-natural: clamp(180px, 28svh, 278px);
+    --art-natural: clamp(
+      180px,
+      calc(var(--login-design-height, 100svh) * 0.28),
+      278px
+    );
     --login-compress-at: 400px;
     grid-template-columns: minmax(0, 1fr) minmax(270px, 365px);
     align-items: center;
@@ -1436,35 +1468,11 @@ body:has(.login-shell:not([hidden])) {
     column-gap: clamp(30px, 7vw, 100px);
   }
 }
-.keyboard-open .login-shell {
-  --art-height: max(
-    62px,
-    calc(
-      var(--art-natural) -
-        clamp(
-          0px,
-          (var(--login-compress-at) - var(--visible-height, 100dvh)) * 0.65,
-          180px
-        )
-    )
-  );
-  row-gap: clamp(
-    10px,
-    calc(
-      var(--login-gap) -
-        max(
-          0px,
-          (var(--login-compress-at) - var(--visible-height, 100dvh)) * 0.08
-        )
-    ),
-    var(--login-gap)
-  );
-}
 @media (prefers-reduced-motion: reduce) {
   .login-shell,
   .login-shell *,
-  .login-shell::before,
-  .login-shell::after,
+  .app-shell:has(> .login-shell:not([hidden]))::before,
+  .app-shell:has(> .login-shell:not([hidden]))::after,
   .login-switch::before,
   .login-orbit > span::after {
     animation: none !important;
