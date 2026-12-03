@@ -71,6 +71,34 @@ export function refreshHomeworkUI(root, actions) {
     const state = actions.homeworkState?.(toggle.homeworkRef) || {};
     const enabled = state.enabled !== false;
     toggle.hidden = !enabled;
+    const wasDone = toggle.getAttribute("aria-pressed");
+    if (enabled && wasDone !== null && wasDone !== String(!!state.done)) {
+      const check = toggle.firstElementChild;
+      if (
+        check?.animate &&
+        !globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches
+      ) {
+        toggle.homeworkMotion?.cancel();
+        toggle.homeworkMotion = check.animate(
+          state.done
+            ? [
+                { transform: "scale(.76)" },
+                { transform: "scale(1.15)", offset: 0.53 },
+                { transform: "scale(1)" },
+              ]
+            : [
+                { transform: "scale(1)" },
+                { transform: "scale(.84)", offset: 0.45 },
+                { transform: "scale(1)" },
+              ],
+          {
+            duration: state.done ? 300 : 230,
+            easing: "cubic-bezier(.25,.7,.28,1)",
+          },
+        );
+        toggle.homeworkMotion.finished.catch(() => {});
+      }
+    }
     toggle.setAttribute("aria-pressed", String(!!state.done));
     const homeworkLabel =
       toggle.homeworkDirection === "next"
@@ -290,6 +318,7 @@ function dateStrip(model, actions, showWeekends, desired, week, active) {
     : Array.from({ length: showWeekends ? 7 : 5 }, (_, i) => ({
         date: plusDays(week.date, i),
       }));
+  if (active) dates.style.setProperty("--day-count", days.length);
   for (const [i, d] of days.entries()) {
     const b = active
       ? button("", () => actions.day(d.date || d.key), "date-button")
@@ -306,6 +335,10 @@ function dateStrip(model, actions, showWeekends, desired, week, active) {
       ? (d.date || d.key) === desired
       : i === selectedWeekday;
     b.classList.toggle("selected", selected);
+    if (active && selected) {
+      dates.dataset.selection = "";
+      dates.style.setProperty("--active-day", i);
+    }
     if (active) b.setAttribute("aria-pressed", String(selected));
     const today = d.date === todayISO();
     b.classList.toggle("today", today);
@@ -428,10 +461,15 @@ export function updateDaybook(root, model, actions, desired) {
     state.pager.update(weekPages(model));
   }
   // A date tap stays immediate even while the native scroller is settling.
-  for (const b of root.querySelectorAll(".date-button[data-day]")) {
+  const dateButtons = root.querySelectorAll(".date-button[data-day]");
+  for (const [index, b] of dateButtons.entries()) {
     const selected = b.dataset.day === root.dataset.day;
     b.classList.toggle("selected", selected);
     b.setAttribute("aria-pressed", String(selected));
+    if (selected) {
+      b.parentElement.dataset.selection = "";
+      b.parentElement.style.setProperty("--active-day", index);
+    }
   }
   const unknownDay =
     !day?.lessons.length &&
@@ -798,7 +836,7 @@ function renderPerformance(model, actions, { subject: key } = {}) {
       const b = button("", () => actions.subject(s.key), "subject-row");
       b.append(
         el("span", s.name),
-        el("strong", s.average || "—"),
+        el("strong", s.average || "—", "subject-average"),
         icon("next"),
       );
       list.append(b);
@@ -808,19 +846,16 @@ function renderPerformance(model, actions, { subject: key } = {}) {
       root.append(el("p", "Предметів за цей період немає.", "empty-state"));
   } else {
     const summary = el("div", undefined, "subject-summary");
-    summary.append(
-      el("h2", subject.name),
-      el("p", model.periodLabel || "Вибраний період", "muted"),
-    );
     const avg = el("div", undefined, "average-line");
-    avg.append(
-      el("span", "Середній бал"),
-      el("strong", subject.average || "—"),
-    );
+    const caption = el("div", undefined, "average-caption");
+    caption.append(el("span", "Середній бал"));
+    if (model.periodLabel) caption.append(el("p", model.periodLabel, "muted"));
+    avg.append(caption, el("strong", subject.average || "—"));
     summary.append(avg);
     root.append(summary);
     if (!subject.entries.length)
       root.append(el("p", "За цей період оцінок ще немає.", "empty-state"));
+    const grades = el("div", undefined, "grade-list");
     for (const grade of subject.entries) {
       const row = el("article", undefined, "grade-entry");
       row.dataset.gradeKey = grade.key;
@@ -842,16 +877,10 @@ function renderPerformance(model, actions, { subject: key } = {}) {
           render({ kind: "records", data: grade.characteristics }, actions),
         );
       row.append(copy);
-      root.append(row);
+      grades.append(row);
     }
+    if (grades.children.length) root.append(grades);
   }
-  root.append(
-    disclosure(
-      "Повний журнал і експорт",
-      () => render(model.source, actions),
-      "source-fallback",
-    ),
-  );
   return root;
 }
 function settingsRow(label, value) {

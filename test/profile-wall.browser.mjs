@@ -1,10 +1,12 @@
 import { test, expect } from "@playwright/test";
 import sharp from "sharp";
 import { createApplication } from "../src/server.mjs";
+import { PersonalStore } from "../src/personal-store.mjs";
 import {
   daybookFixture,
   nativeProfileFixture,
   nativeWallFixture,
+  performanceFixture,
 } from "./student-fixtures.mjs";
 
 const html = (value, headers = {}) =>
@@ -37,6 +39,18 @@ test.beforeAll(async () => {
     .toBuffer();
   const records = new Map();
   app = await createApplication({
+    personal: {
+      async api(session, operation) {
+        const key = "notebook:" + session.id;
+        const store = new PersonalStore({
+          get: async () => records.get(key),
+          set: async (_, value) => records.set(key, structuredClone(value)),
+        });
+        return operation
+          ? store.mutate(operation)
+          : store.view(await store.read());
+      },
+    },
     vault: {
       init: async () => {},
       get: async (key) => records.get(key),
@@ -119,9 +133,17 @@ test.beforeAll(async () => {
       if (url.pathname === "/Account/Login") return html(authForm());
       if (url.pathname === "/Diary/PupilDiary")
         return html(
-          '<select name="PupilID"><option value="123" selected>Олена Приклад</option></select><table id="diaryTable"></table>',
+          '<select name="PupilID"><option value="123" selected>Олена Приклад</option></select>' +
+            performanceFixture(),
         );
-      if (url.pathname === "/PupilDaybook") return html(daybookFixture());
+      if (url.pathname === "/PupilDaybook")
+        return html(
+          daybookFixture(url.searchParams.get("WeekDay") || undefined),
+        );
+      if (url.pathname === "/PupilLesson/HomeworkAnswer")
+        return html(
+          '<div class="modal-content"><div class="modal-body"><div class="outside-form"><div class="form-control" disabled>Домашнє завдання із прикладу</div></div></div></div>',
+        );
       if (url.pathname === "/Profile")
         return html(
           nativeProfileFixture(
@@ -938,4 +960,113 @@ test("login scroll stays inside the visible viewport through repeated focus and 
   await expect
     .poll(() => scrollport.evaluate((node) => node.scrollTop))
     .toBe(0);
+});
+
+test("diary motion follows the latest input and keeps reduced-motion selection immediate", async ({
+  page,
+}, info) => {
+  await page.clock.setFixedTime(new Date("2026-10-12T12:00:00Z"));
+  const errors = await login(page, false);
+  const day = (date) =>
+    page.locator(`.date-button[data-day="2026-10-${date}"]`);
+  const list = page.locator(".lesson-list");
+  await expect(list.getByText("Алгебра", { exact: true })).toBeVisible();
+  await day(12).click();
+  const frames = await day(13).evaluate((next) => {
+    // Sample the same compositor animation on 60 Hz and 120 Hz frame grids.
+    next.click();
+    const list = document.querySelector(".lesson-list");
+    const animation = list.getAnimations().at(-1);
+    animation.pause();
+    const frames = [0, 8.33, 16.67, 33.33, 80, 125].map((time) => {
+      animation.currentTime = time;
+      const style = getComputedStyle(list);
+      return {
+        x: new DOMMatrixReadOnly(style.transform).m41,
+        opacity: Number(style.opacity),
+      };
+    });
+    animation.play();
+    return frames;
+  });
+  expect(frames[0].x).toBeGreaterThan(10);
+  expect(frames[0].opacity).toBeGreaterThan(0.7);
+  for (let i = 1; i < frames.length; i++) {
+    expect(frames[i].x).toBeLessThan(frames[i - 1].x);
+    expect(frames[i].opacity).toBeGreaterThan(frames[i - 1].opacity);
+  }
+
+  const rapid = await page.evaluate(() => {
+    for (const number of [15, 12, 14, 13, 16])
+      document
+        .querySelector(`.date-button[data-day="2026-10-${number}"]`)
+        .click();
+    return {
+      index: document
+        .querySelector(".date-strip[data-selection]")
+        .style.getPropertyValue("--active-day"),
+      animations: document.querySelector(".lesson-list").getAnimations().length,
+    };
+  });
+  expect(rapid).toEqual({ index: "4", animations: 1 });
+  await expect(day(16)).toHaveAttribute("aria-pressed", "true");
+
+  const checkbox = list.locator(".homework-toggle").first();
+  await checkbox.click();
+  await expect(checkbox).toHaveAttribute("aria-pressed", "true");
+  await page.evaluate(() => scrollTo(0, 0));
+  await capture(page, info, "diary-checked");
+  await checkbox.click();
+  await expect(checkbox).toHaveAttribute("aria-pressed", "false");
+  await page.getByRole("button", { name: "Наступний тиждень" }).click();
+  await expect(day(23)).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Попередній тиждень" }).click();
+  await expect(day(16)).toHaveAttribute("aria-pressed", "true");
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  expect(
+    await day(14).evaluate((date) => {
+      date.click();
+      return document.querySelector(".lesson-list").getAnimations().length;
+    }),
+  ).toBe(0);
+  await expect(day(14)).toHaveAttribute("aria-pressed", "true");
+  expect(errors).toEqual([]);
+});
+
+test("tab selection retargets immediately and performance keeps marks and history", async ({
+  page,
+}, info) => {
+  const regular = info.project.name.endsWith("desktop");
+  if (regular)
+    await page.addInitScript(() =>
+      localStorage.setItem("vtoday-navigation-style", "regular"),
+    );
+  const errors = await login(page, false);
+  await expect(page.locator("#navigation")).toHaveAttribute(
+    "data-style",
+    regular ? "regular" : "floating",
+  );
+  const tabs = page.getByRole("navigation", { name: "Основні розділи" });
+  const performance = tabs.getByRole("button", { name: "Успішність" });
+  await tabs.evaluate((node) => {
+    for (const id of ["profile", "other", "daybook", "diary"])
+      node.querySelector(`[data-primary="${id}"]`).click();
+  });
+  await expect(performance).toHaveAttribute("aria-current", "page");
+  await expect(page.locator(".performance-view")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Алгебра/ })).toContainText(
+    "8,25",
+  );
+  await expect(page.getByText(/Повний журнал|Експорт/)).toHaveCount(0);
+  await capture(page, info, "performance-subjects");
+  await page.getByRole("button", { name: /Алгебра/ }).click();
+  await expect(page.locator(".grade-entry")).toHaveCount(2);
+  await expect(page.getByText("Нова навчальна тема")).toBeVisible();
+  await capture(page, info, "performance-marks");
+  await page.goBack();
+  await expect(page.locator(".subject-list")).toBeVisible();
+  await tabs.getByRole("button", { name: "Щоденник" }).press("Enter");
+  await expect(page.locator(".lesson-list")).toBeVisible();
+  expect(errors).toEqual([]);
 });

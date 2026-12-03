@@ -104,30 +104,47 @@ export function subjectsWithMarksFirst(subjects) {
     ...subjects.filter((s) => !s.entries?.length),
   ];
 }
-export function motion(node, { direction = 0, sheet = false } = {}) {
-  if (
-    !node?.animate ||
-    globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches
-  )
+const activeMotion = new WeakMap();
+const motionCurves = {
+  day: { distance: 24, vertical: 7, opacity: 0.77, duration: 245 },
+  week: { distance: 31, vertical: 7, opacity: 0.74, duration: 275 },
+  settle: { distance: 0, vertical: 5, opacity: 0.86, duration: 185 },
+  tab: { distance: 13, vertical: 8, opacity: 0.82, duration: 240 },
+  detail: { distance: 19, vertical: 9, opacity: 0.81, duration: 265 },
+  sheet: { distance: 0, vertical: 24, opacity: 0.45, duration: 230 },
+  reveal: { distance: 15, vertical: 7, opacity: 0.68, duration: 215 },
+};
+export function motion(node, { direction = 0, sheet = false, kind } = {}) {
+  if (!node?.animate) return;
+  const previous = activeMotion.get(node);
+  const interrupted = previous?.playState === "running";
+  previous?.cancel();
+  if (globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches)
     return;
-  for (const a of node.getAnimations()) a.cancel();
-  const from = sheet
-    ? "translateY(24px)"
-    : direction
-      ? `translateX(${direction * 18}px)`
-      : "translateY(7px)";
-  node.animate(
+  const style = motionCurves[sheet ? "sheet" : kind || "reveal"];
+  const distance = interrupted ? style.distance * 0.58 : style.distance;
+  const from =
+    direction && distance
+      ? `translate3d(${direction * distance}px,0,0)`
+      : `translate3d(0,${style.vertical}px,0)`;
+  const animation = node.animate(
     [
-      { opacity: 0.45, transform: from + " translateZ(0)" },
+      {
+        opacity: interrupted ? Math.max(0.9, style.opacity) : style.opacity,
+        transform: from,
+      },
       { opacity: 1, transform: "translate3d(0,0,0)" },
     ],
     {
-      duration: sheet ? 230 : 210,
-      easing: "cubic-bezier(.2,.7,.2,1)",
+      duration: interrupted ? Math.min(180, style.duration) : style.duration,
+      easing: "cubic-bezier(.19,.73,.25,1)",
       fill: "backwards",
     },
   );
+  animation.finished.catch(() => {});
+  activeMotion.set(node, animation);
 }
+
 // Only horizontal intent in the content area is handled. Vertical pan and pinch stay native.
 const gestureDocuments = new WeakMap();
 export function gestureClickGuard(node) {

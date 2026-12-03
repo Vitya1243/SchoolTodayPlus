@@ -51,7 +51,14 @@ export function bindWeekPager(viewport, track, { render, commit }) {
         buttons.map((b) => b.dataset.day).join() ===
           fresh.map((b) => b.dataset.day).join()
       ) {
-        // Keep a focused date button alive across refreshes and day selection.
+        // Keep the focused button and the moving date highlight alive on refresh.
+        if (content.dataset?.selection === "") {
+          old.dataset.selection = "";
+          old.style.setProperty(
+            "--active-day",
+            content.style.getPropertyValue("--active-day"),
+          );
+        }
         for (let j = 0; j < buttons.length; j++) {
           buttons[j].className = fresh[j].className;
           buttons[j].setAttribute(
@@ -73,7 +80,13 @@ export function bindWeekPager(viewport, track, { render, commit }) {
     // geometry and scroll position completely untouched until the engine stops.
     if (busy()) return;
     const index = pages.findIndex((w) => w.date === current);
-    const rebuild = !pages.length || index < 2 || index >= pages.length - 2;
+    const nearEdge = index < 2 || index >= pages.length - 2;
+    const newRange =
+      pages.length !== next.pages.length ||
+      next.pages.some((page, i) => page.date !== pages[i].date);
+    // A short calendar is always near an edge. Keep the current strip while
+    // the offered dates still fit in the existing native track.
+    const rebuild = index < 0 || (nearEdge && newRange);
     if (rebuild) {
       pages = next.pages;
       track.replaceChildren(

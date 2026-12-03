@@ -1416,14 +1416,14 @@ async function openDiaryWeek(
   if (!result) result = preview;
   display(result, {
     direction,
-    animate: !quiet && !calendarGesture,
+    animate: !quiet,
+    motionKind: calendarGesture ? "settle" : "week",
     calendarGesture,
     // A data selection during native calendar momentum must not scroll the
     // containing page (Safari can interrupt the inner scroller when it does).
     scroll: quiet || calendarGesture ? window.scrollY : undefined,
   });
   $("back").hidden = true;
-  if (calendarGesture) motion(document.querySelector(".lesson-list"));
   if (!fromPop)
     window.history[back || !hadCurrent ? "replaceState" : "pushState"](
       { target: { ...current }, scope, depth: history.length },
@@ -1815,7 +1815,13 @@ async function warmAttachments(version) {
 }
 function display(
   result,
-  { direction = 0, animate = false, scroll, calendarGesture = false } = {},
+  {
+    direction = 0,
+    animate = false,
+    scroll,
+    calendarGesture = false,
+    motionKind,
+  } = {},
 ) {
   const previousResult = lastResult;
   document.documentElement.classList.remove("chat-screen");
@@ -1868,7 +1874,7 @@ function display(
     if (chosen) current.day = chosen.date || chosen.key;
   }
   const subject = result.value.subjects?.find((s) => s.key === current.subject);
-  $("view-title").textContent =
+  const title =
     subject?.name ||
     (current.id === "admin" ? "Адмінпанель" : null) ||
     settingsTitles[current.id] ||
@@ -1876,6 +1882,9 @@ function display(
     (result.value.title !== "School Today" ? result.value.title : null) ||
     result.resourceTitle ||
     "Деталі";
+  const titleNode = $("view-title");
+  const titleChanged = titleNode.textContent !== title;
+  titleNode.textContent = title;
   syncStatus.textContent =
     (offline
       ? "Офлайн · "
@@ -2064,12 +2073,21 @@ function display(
   if (!lessonSheet.open && Math.abs(window.scrollY - y) > 0.5)
     window.scrollTo(0, y);
   memory.remember(current, node, result, y);
-  if (animate && changed)
+  if (animate && (changed || (diary && motionKind))) {
+    const kind = motionKind || (pendingTabIntent ? "tab" : "detail");
     motion(diary ? node.querySelector(".lesson-list") : node, {
-      direction: diary ? 0 : direction,
+      direction: kind === "settle" ? 0 : direction,
+      kind,
     });
-  if (hydrate && previousResult.value.weekLoading && !result.value.weekLoading)
-    motion(node.querySelector(".lesson-list"));
+    if (diary && motionKind === "week")
+      motion(node.querySelector(".week-picker"), { direction, kind: "tab" });
+    if (!diary && titleChanged) motion(titleNode, { kind: "settle" });
+  } else if (
+    hydrate &&
+    previousResult.value.weekLoading &&
+    !result.value.weekLoading
+  )
+    motion(node.querySelector(".lesson-list"), { kind: "settle" });
   for (const row of node.querySelectorAll(".grade-target"))
     row.classList.remove("grade-target");
   if (current.gradeTarget) {
@@ -2450,7 +2468,7 @@ const actions = {
       { ...window.history.state, target: { ...current } },
       "",
     );
-    motion(document.querySelector(".lesson-list"), { direction });
+    motion(document.querySelector(".lesson-list"), { direction, kind: "day" });
   },
   shiftDay: (direction) => {
     if (
@@ -2493,7 +2511,10 @@ const actions = {
     return lessonDismissal;
   },
   subject: (subject) =>
-    navigate({ ...current, subject, gradeTarget: undefined }).catch(showError),
+    navigate(
+      { ...current, subject, gradeTarget: undefined },
+      { direction: 1 },
+    ).catch(showError),
   grade: (gradeLink) =>
     navigate(rootTarget("diary"), { gradeLink, direction: 1 }).catch(showError),
   clearOffline: async () => {
@@ -2917,7 +2938,9 @@ window.addEventListener("offline", () => {
   }
 });
 window.addEventListener("popstate", (event) => {
-  history = history.slice(0, event.state?.depth || 0);
+  const depth = event.state?.depth || 0;
+  const direction = Math.sign(depth - history.length);
+  history = history.slice(0, depth);
   const target =
     event.state?.scope === session?.cacheScope
       ? event.state.target
@@ -2925,7 +2948,9 @@ window.addEventListener("popstate", (event) => {
         ? rootTarget("laboratory")
         : rootTarget("daybook");
   if (session?.authenticated || offline)
-    navigate({ ...target, fromPop: true }, { back: true }).catch(showError);
+    navigate({ ...target, fromPop: true }, { back: true, direction }).catch(
+      showError,
+    );
 });
 async function cachedLaunch() {
   const scope = await offlineScope().catch(() => null);
