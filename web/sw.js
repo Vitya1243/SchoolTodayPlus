@@ -1,11 +1,11 @@
-const ENTRY = "/start.1214331e9bb1d36d.js";
+const ENTRY = "/start.ca9e4c1b8db0c630.js";
 const STYLES = [
   "/themes.221d1ebbe5f32f4a.css",
   "/style.8cab1d613a1ab2b7.css",
   "/glass.21af42004171c686.css",
   "/admin.9b5b98a82a2651b4.css",
 ];
-const CACHE = "vtoday-shell-v78-homework-border:" + ENTRY;
+const CACHE = "vtoday-shell-v79-ebooks-catalogue:" + ENTRY;
 const ASSETS = [
   "/offline.html",
   "/app.js",

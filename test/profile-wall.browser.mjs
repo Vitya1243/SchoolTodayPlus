@@ -2,6 +2,7 @@ import { test, expect } from "@playwright/test";
 import sharp from "sharp";
 import { createApplication } from "../src/server.mjs";
 import { PersonalStore } from "../src/personal-store.mjs";
+import { ebookLanding, ebookList } from "./other-fixtures.mjs";
 import {
   daybookFixture,
   nativeProfileFixture,
@@ -147,12 +148,25 @@ test.beforeAll(async () => {
         return html(
           '<div class="modal-content"><div class="modal-body"><div class="outside-form"><div class="form-control" disabled>Домашнє завдання із прикладу</div></div></div></div>',
         );
+      if (url.pathname === "/ElectronicLibrary") return html(ebookLanding);
+      if (url.pathname === "/ElectronicLibrary/List")
+        return html(ebookList(Number(url.searchParams.get("page") || 1)));
+      if (
+        url.pathname === "/sample/ebook.pdf" &&
+        url.hostname === "schoolappweb.blob.core.windows.net"
+      )
+        return new Response("%PDF-1.4\n%%EOF", {
+          headers: { "content-type": "application/pdf" },
+        });
       if (url.pathname === "/Profile")
         return html(
           nativeProfileFixture(
             /identity=photo/.test(
               opts.headers.Cookie || opts.headers.cookie || "",
             ),
+          ).replace(
+            '<nav class="sidebar">',
+            '<nav class="sidebar"><a href="/ElectronicLibrary">Е-бібліотека</a>',
           ),
         );
       if (url.pathname === "/ClassWall")
@@ -1296,4 +1310,55 @@ test("split homework shares one outline in every completion state", async ({
   } finally {
     splitHomework = false;
   }
+});
+
+test("ebook catalogue restores the existing interface from the paginated source", async ({
+  page,
+}, info) => {
+  const errors = await login(page, false);
+  await page.getByRole("button", { name: "Інше", exact: true }).click();
+  await page.getByRole("button", { name: "Е-бібліотека", exact: true }).click();
+  const cards = page.locator(".other-books .other-book");
+  const search = page.getByRole("searchbox", { name: "Пошук у каталозі" });
+  await expect(cards).toHaveCount(2);
+  await expect
+    .poll(() =>
+      cards
+        .first()
+        .locator("img")
+        .evaluate((img) => img.naturalWidth),
+    )
+    .toBeGreaterThan(0);
+  await search.fill("другої сторінки");
+  await expect(cards).toHaveCount(1);
+  await expect(
+    cards.first().getByRole("link", { name: "Відкрити посилання" }),
+  ).toHaveAttribute("href", "https://example.invalid/material");
+  await search.clear();
+  await page.getByText("Фільтри каталогу", { exact: true }).click();
+  await page
+    .locator(".other-book-filters summary")
+    .getByText("Клас", { exact: true })
+    .click();
+  await page.getByRole("checkbox", { name: "9 клас", exact: true }).check();
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toContainText("Алгебра з прикладу");
+  await page
+    .locator(".other-book-filters summary")
+    .getByText("Предмет", { exact: true })
+    .click();
+  await page.getByRole("checkbox", { name: "STEM(7-9)", exact: true }).check();
+  await expect(cards).toHaveCount(1);
+  await capture(page, info, "ebook-catalogue");
+  const download = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname.startsWith("/api/files/") &&
+      response.headers()["content-type"]?.includes("application/pdf"),
+  );
+  await cards
+    .first()
+    .getByRole("button", { name: /^Відкрити або завантажити:/ })
+    .click();
+  expect((await download).ok()).toBe(true);
+  expect(errors).toEqual([]);
 });

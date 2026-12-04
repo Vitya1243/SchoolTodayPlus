@@ -1082,7 +1082,11 @@ async function navigate(
         ((target.type === "section" && target.id === "wall") ||
           saved?.value?.section === "wall") &&
         saved?.value?.wallSchema !== 5;
-      if (saved?.value && !legacyProfile && !legacyWall) {
+      const legacyEbooks =
+        target.type === "section" &&
+        target.id === "ebooks" &&
+        saved?.value?.kind !== "ebooks";
+      if (saved?.value && !legacyProfile && !legacyWall && !legacyEbooks) {
         remembered = { result: saved, offline: !navigator.onLine };
         const age = Date.now() - Date.parse(saved.updatedAt);
         revalidate =

@@ -103,6 +103,19 @@ test("achievement content inside a teacher POST form is retained read-only, and 
   );
   assert.notEqual(unknown.contentState, "empty");
 });
+test("the new library catalogue allows only its exact paging reads", () => {
+  const catalogue = "/ElectronicLibrary/List";
+  assert.equal(readUrl(catalogue).search, "");
+  assert.equal(readUrl(catalogue + "?page=2").search, "?page=2");
+  for (const query of [
+    "?page=0",
+    "?page=25",
+    "?page=2&page=3",
+    "?page=2&folder=class",
+    "?q=book",
+  ])
+    assert.throws(() => readUrl(catalogue + query));
+});
 test("only exact report generation/status/file contracts pass the source read gate", () => {
   for (const path of [
     "/Report/PupilTimesheetExport?pupilID=101&yearID=2025&convertToPdf=true",

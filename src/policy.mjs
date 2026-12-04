@@ -32,6 +32,7 @@ const verifiedReads = new Set([
   "/Report/GetExportStatus",
   "/Report/GetReport",
   "/Manuals",
+  "/ElectronicLibrary/List",
   "/Messages/SendMessage",
   "/ClassWall/Comments",
   "/SchoolNews/View",
@@ -145,6 +146,12 @@ export function readUrl(value, base = SCHOOL_ORIGIN) {
   )
     throw new AppError("confirmation-required-for-source-action", 409);
   if (!knownReadPath(url.pathname))
+    throw new AppError("unclassified-source-route", 409);
+  if (
+    url.pathname === "/ElectronicLibrary/List" &&
+    url.search &&
+    !/^\?page=(?:[1-9]|1\d|2[0-4])$/.test(url.search)
+  )
     throw new AppError("unclassified-source-route", 409);
   if (url.pathname.startsWith("/Report/") && !reportRead(url))
     throw new AppError("unclassified-source-route", 409);

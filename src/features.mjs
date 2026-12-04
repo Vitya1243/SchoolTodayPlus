@@ -5,7 +5,7 @@ import * as cheerio from "cheerio";
 import { parseMessages, ownMessageSender } from "./messages.mjs";
 import { ADAPTER_VERSION } from "./version.mjs";
 import { notificationItems, notificationsHistory } from "./notifications.mjs";
-import { parseEbooks } from "./ebooks.mjs";
+import { ebookListLink, parseEbooks, readEbookCatalogue } from "./ebooks.mjs";
 import { parseOther } from "./other-view.mjs";
 import { parseHomeworkAttachments } from "./homework-attachments.mjs";
 import {
@@ -83,6 +83,14 @@ export class Features {
       const own = ownMessageSender(r.text);
       if (!own) throw new AppError("own-message-sender-unresolved", 409);
       s.client.ownSender = own;
+    }
+    if (new URL(r.url).pathname === "/ElectronicLibrary") {
+      const list = ebookListLink(r.text, r.url);
+      if (list)
+        return readEbookCatalogue(s.client, list, {
+          resources: s.resources,
+          ownPupil: s.client.ownPupil,
+        });
     }
     const value = (
       new URL(r.url).pathname === "/Messages"
@@ -202,6 +210,7 @@ export class Features {
       "section:" +
         id +
         (id === "daybook" ? ":homework-v2" : "") +
+        (id === "ebooks" ? ":catalogue-v2" : "") +
         (id === "wall"
           ? ":profile-wall-v5"
           : id === "profile"

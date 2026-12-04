@@ -227,3 +227,18 @@ export const calendarEvents = [
     end: "2026-10-13T13:00:00+03:00",
   },
 ];
+
+export const ebookLanding =
+  '<main><form role="search" method="get" action="/ElectronicLibrary/List"><input type="search" name="q"><a href="/ElectronicLibrary/List">Усі матеріали (2)</a></form></main>';
+export function ebookList(page) {
+  return `<main><form id="libraryFilters" method="get" action="/ElectronicLibrary/List">
+    <select name="degree"><option value="9">9 клас (1)</option><option value="none">Для всіх паралелей (1)</option></select>
+    <select name="discipline"><option value="1">STEM(7-9) (1)</option><option value="2">Фізика (1)</option><option value="none">Без предмета (1)</option></select>
+    <select name="type"><option value="file">Файли (1)</option><option value="link">Посилання (1)</option></select></form>
+    <div class="st-cover-grid" id="libraryCards"><div class="st-cover-card"><div class="st-cover">${page === 1 ? '<img src="https://schoolappweb.blob.core.windows.net/sample/ebook.jpg" alt="Тестова обкладинка">' : ""}</div><div class="card-body">
+    ${page === 1 ? "<strong class=st-cover-title>Алгебра з прикладу</strong><small>Укладач із прикладу</small><small>8–9 класи · STEM (7-9), Фізика · 2026</small>" : "<strong class=st-cover-title>Геометрія з прикладу</strong><small>Пояснення із другої сторінки</small>"}
+    <div class="st-cover-actions-main">${page === 1 ? '<a href="https://schoolappweb.blob.core.windows.net/sample/ebook.pdf"><i class="fa-download"></i>Завантажити</a>' : '<a href="https://example.invalid/material"><i class="fa-external-link-alt"></i>Відкрити посилання</a>'}</div></div></div></div>
+    <small id="libraryShown">${page} з 2</small>
+    ${page === 1 ? '<ul class="pagination"><li class="page-item"><a href="/ElectronicLibrary/List?page=2" aria-label="Наступні">Далі</a></li></ul>' : ""}
+    </main>`;
+}
