@@ -242,3 +242,59 @@ export function ebookList(page) {
     ${page === 1 ? '<ul class="pagination"><li class="page-item"><a href="/ElectronicLibrary/List?page=2" aria-label="Наступні">Далі</a></li></ul>' : ""}
     </main>`;
 }
+
+export function messengerSource({
+  recipient = "456",
+  sent = [],
+  reacted = false,
+  history = false,
+} = {}) {
+  const conversation = (id, name, snippet, photo = "") => `
+    <div class="list-group-item list-group-item-action ${id === recipient ? "active" : ""}">
+      <div class="d-flex align-items-start"><div class="align-self-start me-2">${photo}</div>
+        <div class="flex-fill text-truncate"><p class="mb-1"><a class="stretched-link text-reset text-decoration-none" href="/Messages?recipientID=${id}&amp;senderID=123"><strong><span>${name}</span></strong></a></p>
+          <p class="mb-1 text-sm">${snippet}</p></div>
+        <div class="ms-auto"><small>12.10.2026, 10:10</small><button class="st-important-toggle" aria-pressed="${id === "456"}"></button></div>
+      </div>
+    </div>`;
+  const row = (id, text, outgoing, controls = "") => `
+    <tr data-message-id="${id}" data-user="${outgoing ? "Олена Приклад" : "Марта Приклад"}">
+      <td><div class="message-container ${outgoing ? "outgoing" : "incoming"}">
+        <div class="message-content"><div class="badge-message">${text}</div>
+          <div class="divbutton"><button class="reply-btn" data-message-id="${id}" data-reply-text="${text}">Reply</button></div>
+        </div>
+        <small class="text-muted">12.10.2026, 10:10</small>${controls}
+      </div></td>
+    </tr>`;
+  if (history) return row(20, "Раніше в цій розмові.", false);
+  const choices = reacted
+    ? '<div class="reaction-summary"><button class="reaction-remove" data-reaction="👍" data-message-id="21">👍 1</button></div>'
+    : '<div class="reaction-popup"><button class="reaction-option" data-reaction="👍" data-message-id="21">👍</button></div>';
+  return `
+    <main><form id="sender" method="get" action="/Messages"><select id="SenderID" name="SenderID"><option value="123" selected>Олена Приклад</option></select></form>
+      <div class="list-group">
+        ${conversation(
+          "456",
+          "Марта Приклад",
+          sent.at(-1) || "Надішли мені, будь ласка, ідеї.",
+          '<img src="https://schoolappweb.blob.core.windows.net/sample/teacher.jpg">',
+        )}
+        ${conversation("457", "Богдан Приклад", "Дякую за матеріали.")}
+      </div>
+      <form method="get" action="/Messages?senderID=123"><select id="recipientID" name="recipientID"><option value="0">Вибрати</option><option value="456">Марта Приклад</option><option value="457">Богдан Приклад</option><option value="458">Назар Приклад</option></select></form>
+      <button data-url="/Messages/SendMessage?senderID=123&amp;recipientID=${recipient}">Compose</button>
+      <table id="MessageTable"><tbody>
+        ${
+          recipient === "456"
+            ? sent
+                .map((text, index) => row(index + 23, text, true))
+                .reverse()
+                .join("") +
+              row(22, "Гаразд, підготую.", true) +
+              row(21, "Надішли мені, будь ласка, ідеї.", false, choices) +
+              '<tr><td><button id="btnLoadMore" data-id="21">More</button></td></tr>'
+            : ""
+        }
+      </tbody></table>
+    </main><div id="sendMessageModal"><input id="senderID" value="123"><input id="recipientID" value="${recipient}"><button id="btnSend"></button></div>`;
+}

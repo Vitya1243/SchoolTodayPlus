@@ -3,6 +3,8 @@ import { parseDocument } from "./document.mjs";
 import { SCHOOL_ORIGIN } from "./policy.mjs";
 import { AppError } from "./errors.mjs";
 
+export const MESSENGER_VERSION = 2;
+
 const numeric = (v) => /^-?\d+$/.test(String(v ?? ""));
 export function ownMessageSender(html) {
   const $ = cheerio.load(html);
@@ -35,6 +37,9 @@ const hidden = (name, value) => ({
   type: "hidden",
   hidden: true,
 });
+const messageThreadUrl = (sender, recipient) =>
+  "/Messages?senderID=" + sender + "&recipientID=" + recipient;
+
 export function parseMessages(
   html,
   { url, resources, ownPupil, context } = {},
@@ -45,7 +50,12 @@ export function parseMessages(
     check('form[action*="Account/Login"]').length
   )
     throw new AppError("session-expired", 401);
-  const partial = !!context && !html.includes('id="MessageTable"');
+  if (
+    !context &&
+    !check("form#sender,#MessageTable,.divRecipient[data-url]").length
+  )
+    throw new AppError("messages-schema-unexpected", 502);
+  const partial = !!context && !check("#MessageTable").length;
   const $ = cheerio.load(
     partial
       ? '<main><table id="MessageTable"><tbody>' +
@@ -56,30 +66,92 @@ export function parseMessages(
   const sender = $("#sendMessageModal #senderID").val() ?? context?.sender;
   const recipient =
     $("#sendMessageModal #recipientID").val() ?? context?.recipient;
-  const title =
-    context?.title ||
-    $(".divRecipient")
-      .filter((i, e) => $(e).parent().hasClass("active"))
-      .first()
-      .text()
-      .trim() ||
-    "Поточна розмова";
-  const thread = { sender, recipient, title };
+  const clean = (text) => text.replace(/\s+/g, " ").trim();
   const conversations = [];
-  for (const e of $(".divRecipient[data-url]").toArray()) {
+  const seen = new Set();
+  for (const e of $(
+    ".list-group-item a.stretched-link[href], .divRecipient[data-url]",
+  ).toArray()) {
+    const link = $(e);
+    const modern = link.is("a");
+    const row = modern ? link.closest(".list-group-item") : link.parent();
+    let target;
     try {
+      target = new URL(link.attr(modern ? "href" : "data-url"), url);
+    } catch {
+      continue;
+    }
+    const selectedSender = target.searchParams.get("senderID");
+    const selectedRecipient = target.searchParams.get("recipientID");
+    if (
+      target.origin !== SCHOOL_ORIGIN ||
+      target.pathname !== "/Messages" ||
+      target.searchParams.size !== 2 ||
+      target.username ||
+      target.password ||
+      !numeric(selectedSender) ||
+      !numeric(selectedRecipient) ||
+      Number(selectedRecipient) === 0 ||
+      (numeric(sender) && String(sender) !== selectedSender) ||
+      seen.has(selectedRecipient)
+    )
+      continue;
+    const name =
+      clean(
+        modern
+          ? link.text()
+          : link.find(".media-body p,.media-body strong").first().text(),
+      ) || clean(link.text());
+    if (!name) continue;
+    const snippet = modern
+      ? clean(row.find("p.text-sm").first().text())
+      : clean(link.text())
+          .replace(name, "")
+          .replace(/^\s*·\s*/, "")
+          .trim();
+    const photo = row.find("img[src]").first();
+    const avatar = photo.length
+      ? parseDocument("<main>" + $.html(photo) + "</main>", {
+          url,
+          resources,
+          ownPupil,
+          interactive: false,
+        }).tree.find((node) => node.type === "image")
+      : undefined;
+    try {
+      const id = resources.add(
+        messageThreadUrl(selectedSender, selectedRecipient),
+        { title: name },
+      );
+      seen.add(selectedRecipient);
       conversations.push({
-        title: $(e).text().trim(),
-        id: resources.add(new URL($(e).attr("data-url"), url), {
-          title: $(e).text().trim(),
-        }),
-        active: $(e).parent().hasClass("active"),
-        name:
-          $(e).find(".media-body p,.media-body strong").first().text().trim() ||
-          $(e).text().trim(),
+        id,
+        name,
+        title: name,
+        snippet,
+        avatar,
+        date: modern ? clean(row.find("small").first().text()) : "",
+        active: row.hasClass("active"),
+        important:
+          row.find('.st-important-toggle[aria-pressed="true"]').length > 0,
       });
     } catch {}
   }
+  const title =
+    context?.title ||
+    conversations.find((conversation) => conversation.active)?.name ||
+    clean(
+      $("select#recipientID[name=recipientID] option")
+        .filter(
+          (_, option) =>
+            $(option).attr("value") === String(recipient) &&
+            Number(recipient) !== 0,
+        )
+        .first()
+        .text(),
+    ) ||
+    "Поточна розмова";
+  const thread = { sender, recipient, title };
   const canSend =
     numeric(sender) &&
     numeric(recipient) &&
@@ -134,7 +206,9 @@ export function parseMessages(
       .trim();
     const id = q.attr("data-message-id");
     const content = q.find(".message-content").first().clone();
-    content.find(".reaction-popup,.divbutton,.reply-btn").remove();
+    content
+      .find(".reaction-popup,.reaction-summary,.divbutton,.reply-btn")
+      .remove();
     const doc = parseDocument(
       "<main>" +
         (content.length ? content.html() : q.find("td").last().html() || "") +
@@ -142,12 +216,18 @@ export function parseMessages(
       { url, resources, ownPupil, interactive: false },
     );
     const reactions = [];
-    for (const e of q.find("[data-reaction][data-message-id]").toArray()) {
+    for (const e of q
+      .find(
+        ".reaction-option[data-reaction][data-message-id], .reaction-remove[data-reaction][data-message-id], .reaction-popup [data-reaction][data-message-id]",
+      )
+      .toArray()) {
       const x = $(e);
       const value = x.attr("data-reaction");
-      const target = x.closest(".reaction-popup").length
-        ? "/Messages/AddReaction"
-        : "/Messages/RemoveReaction";
+      if (!numeric(id) || x.attr("data-message-id") !== id || !value) continue;
+      const target =
+        x.is(".reaction-option") || x.closest(".reaction-popup").length
+          ? "/Messages/AddReaction"
+          : "/Messages/RemoveReaction";
       const resourceId = action(
         resources,
         target,
@@ -163,7 +243,9 @@ export function parseMessages(
         details = JSON.parse(x.attr("data-reaction-details") || "[]");
       } catch {}
       reactions.push({
-        label: x.text().trim() || value,
+        label: clean(x.text()) || value,
+        emoji: value,
+        pressed: target === "/Messages/RemoveReaction",
         id: resourceId,
         details,
       });
@@ -176,6 +258,7 @@ export function parseMessages(
         (!q.find("td").first().find(".message-content").length
           ? q.find("td").first().text().trim()
           : ""),
+      replyText: q.find(".reply-btn").first().attr("data-reply-text") || "",
       sent: container.hasClass("outgoing")
         ? true
         : container.hasClass("incoming")
@@ -240,15 +323,12 @@ export function parseMessages(
     );
   return {
     kind: "messages",
-    messengerVersion: 1,
+    messengerVersion: MESSENGER_VERSION,
     title: "Повідомлення",
     threadTitle: title,
     threadId:
       numeric(sender) && numeric(recipient)
-        ? resources.add(
-            `/Messages?senderID=${sender}&recipientID=${recipient}`,
-            { title },
-          )
+        ? resources.add(messageThreadUrl(sender, recipient), { title })
         : undefined,
     conversations,
     messages,

@@ -211,6 +211,7 @@ export class Features {
         id +
         (id === "daybook" ? ":homework-v2" : "") +
         (id === "ebooks" ? ":catalogue-v2" : "") +
+        (id === "messages" ? ":messenger-v2" : "") +
         (id === "wall"
           ? ":profile-wall-v5"
           : id === "profile"
@@ -516,6 +517,9 @@ export class Features {
         id +
         (new URL(r.url).pathname === "/Course/Item" ? ":course-lazy-v1" : "") +
         (new URL(r.url).pathname === "/PupilDaybook" ? ":homework-v2" : "") +
+        (["/Messages", "/Messages/LoadMore"].includes(new URL(r.url).pathname)
+          ? ":messenger-v2"
+          : "") +
         (["/ClassWall", "/ClassWall/LoadMore"].includes(new URL(r.url).pathname)
           ? ":profile-wall-v5"
           : new URL(r.url).pathname === "/Profile"
@@ -662,6 +666,10 @@ export class Features {
       [
         "/Messages/SendMessage",
         "/api/MessageApi/SendMessage",
+        "/Messages/AddReaction",
+        "/Messages/RemoveReaction",
+        "/api/Notifications/MarkAllRead",
+        "/api/Notifications/MarkRead",
         wallReactionPath,
       ].includes(path)
     )
@@ -675,6 +683,13 @@ export class Features {
         ))
     )
       return "editable";
+    if (
+      (path === "/PupilLesson/HomeworkAnswer" &&
+        [values.RemovedFiles].flat().some(Boolean)) ||
+      (/^\/Persons\/EditPhoto\/\d+$/.test(path) &&
+        resource.title === "Видалити фото профілю")
+    )
+      return "destructive";
     return "required";
   }
   async preview(s, id, values, files = [], button = {}) {
@@ -856,6 +871,9 @@ export class Features {
           ownPupil: s.client.ownPupil,
         });
         const refreshSource =
+          /^\/Messages\/(?:SendMessage|AddReaction|RemoveReaction)$/.test(
+            new URL(r.url).pathname,
+          ) ||
           /^\/Persons\/EditPhoto\/\d+$/.test(new URL(r.url).pathname) ||
           new URL(r.url).pathname === wallReactionPath;
         if (refreshSource)

@@ -608,6 +608,10 @@ const errors = {
     "School Today вимагає CAPTCHA. Автоматичний вхід зупинено.",
   "upstream-network-unavailable": "School Today тимчасово недоступний.",
   "confirmation-expired": "Підтвердження застаріло. Підготуй дію знову.",
+  "messages-schema-unexpected":
+    "Не вдалося прочитати розмови School Today. Спробуй оновити.",
+  "action-result-unknown":
+    "Не вдалося перевірити результат. Онови дані перед повторною дією.",
   "csrf-validation-failed": "Сторінка застаріла. Онови її перед входом.",
   "already-authenticated":
     "У цьому браузері вже виконано вхід. Для зміни акаунта спочатку вийди.",
@@ -793,6 +797,7 @@ async function showSession() {
     headerTools.append(refreshButton);
     $("main-content").prepend(syncStatus);
     $("confirmation").close();
+    pendingConfirmation?.finish?.({ outcome: "cancelled" });
     pendingConfirmation = null;
     $("confirmation-fields").replaceChildren();
     $("confirmation-notice").textContent = "";
@@ -1086,7 +1091,19 @@ async function navigate(
         target.type === "section" &&
         target.id === "ebooks" &&
         saved?.value?.kind !== "ebooks";
-      if (saved?.value && !legacyProfile && !legacyWall && !legacyEbooks) {
+      const brokenMessengerSnapshot =
+        navigator.onLine &&
+        target.type === "section" &&
+        target.id === "messages" &&
+        saved?.value?.messengerVersion !== 2 &&
+        !saved?.value?.conversations?.length;
+      if (
+        saved?.value &&
+        !legacyProfile &&
+        !legacyWall &&
+        !legacyEbooks &&
+        !brokenMessengerSnapshot
+      ) {
         remembered = { result: saved, offline: !navigator.onLine };
         const age = Date.now() - Date.parse(saved.updatedAt);
         revalidate =
@@ -1095,7 +1112,7 @@ async function navigate(
           revalidate = true;
         if (
           saved.value.kind === "messages" &&
-          saved.value.messengerVersion !== 1
+          saved.value.messengerVersion !== 2
         )
           revalidate = true;
         // Upgrade only legacy secondary section snapshots in the background.
@@ -2270,7 +2287,11 @@ const actions = {
     const thread = node.viewMode === "thread";
     document.documentElement.classList.toggle("chat-screen", thread);
     syncStatus.hidden = thread;
-    $("view-title").textContent = node.pageTitle;
+    const heading = $("view-title");
+    if (thread && node.titleAvatar) {
+      heading.replaceChildren(node.titleAvatar, el("span", node.pageTitle));
+      node.titleAvatar.loadPhoto?.();
+    } else heading.textContent = node.pageTitle;
     $("back").hidden = false;
     $("back").setAttribute("aria-label", thread ? "До списку розмов" : "Назад");
   },
@@ -2324,6 +2345,20 @@ const actions = {
     if (item.active && lastResult?.value === model)
       memory.put(target, { ...lastResult, value: model }, offline);
     navigate(target, { direction: 1 }).catch(showError);
+  },
+  refreshConversation: async (node, update) => {
+    const route = current;
+    const scope = session.cacheScope;
+    const result = await readTarget(route, true);
+    if (scope !== session?.cacheScope || route !== current || !node.isConnected)
+      return false;
+    if (result.stale || result.value?.kind !== "messages")
+      throw Error("Не вдалося оновити розмову");
+    if (!update(result.value)) return false;
+    lastResult = result;
+    const list = { type: "section", id: "messages", primary: "other" };
+    saveView(scope, sectionKey(list), result).catch(() => {});
+    return true;
   },
   prefetchResource: (id) =>
     actions.readResource(id, { background: true }).catch(() => {}),
@@ -2616,8 +2651,13 @@ const actions = {
   confirmationEnabled: (category) => confirmationEnabled(category),
   setConfirmationEnabled: (category, enabled) =>
     setConfirmationEnabled(category, enabled),
-  preview: async (id, values, files, button, applyWallReaction) => {
-    if (offline || pendingConfirmation || actionBusy) return;
+  preview: async (id, values, files, button, local) => {
+    if (offline || pendingConfirmation || actionBusy)
+      return { outcome: "unavailable" };
+    let finish;
+    const completion = new Promise((resolve) => {
+      finish = resolve;
+    });
     const scope = session?.cacheScope;
     const route = current;
     actionBusy = true;
@@ -2633,27 +2673,29 @@ const actions = {
           method: "POST",
           data: { resourceId: id, values, button },
         });
-      if (scope !== session?.cacheScope || !session?.authenticated) return;
+      if (scope !== session?.cacheScope || !session?.authenticated)
+        return { outcome: "cancelled" };
       if (route !== current) {
         await api("/api/actions/cancel", {
           method: "POST",
           data: { confirmationId: result.confirmationId },
         });
-        return;
+        return { outcome: "cancelled" };
       }
       pendingConfirmation = {
         id: result.confirmationId,
         category: result.confirmationCategory,
         scope,
         route,
-        applyWallReaction,
+        local,
+        finish,
       };
       if (
         canSkipConfirmation(result.confirmationCategory) &&
         !confirmationEnabled(result.confirmationCategory)
       ) {
         await submitPending(false);
-        return;
+        return completion;
       }
       $("skip-confirmation-choice").hidden = !canSkipConfirmation(
         result.confirmationCategory,
@@ -2686,8 +2728,10 @@ const actions = {
       }
       $("confirmation-fields").replaceChildren(preview);
       $("confirmation").showModal();
+      return completion;
     } catch (e) {
-      if (scope === session?.cacheScope) showError(e);
+      if (scope === session?.cacheScope && !local?.inline) showError(e);
+      return { outcome: "failed", code: e.code };
     } finally {
       actionBusy = false;
     }
@@ -2789,6 +2833,7 @@ $("back").addEventListener("click", () => {
   if (target) navigate(target, { back: true }).catch(showError);
 });
 function cancelPending() {
+  pendingConfirmation?.finish?.({ outcome: "cancelled" });
   if (pendingConfirmation && pendingConfirmation.scope === session?.cacheScope)
     api("/api/actions/cancel", {
       method: "POST",
@@ -2805,7 +2850,7 @@ $("confirmation").addEventListener("cancel", (event) => {
   cancelPending();
 });
 const canSkipConfirmation = (category) =>
-  ["routine", "editable"].includes(category);
+  ["routine", "editable", "destructive"].includes(category);
 const confirmationKey = (category) =>
   "vtoday-confirmation:" + session.cacheScope + ":" + category;
 function confirmationEnabled(category) {
@@ -2816,9 +2861,12 @@ function confirmationEnabled(category) {
   )
     return true;
   try {
-    return localStorage.getItem(confirmationKey(category)) !== "off";
+    const preference = localStorage.getItem(confirmationKey(category));
+    return (
+      preference === "on" || (preference !== "off" && category !== "routine")
+    );
   } catch {
-    return true;
+    return category !== "routine";
   }
 }
 function setConfirmationEnabled(category, enabled) {
@@ -2829,8 +2877,7 @@ function setConfirmationEnabled(category, enabled) {
   )
     return false;
   try {
-    if (enabled) localStorage.removeItem(confirmationKey(category));
-    else localStorage.setItem(confirmationKey(category), "off");
+    localStorage.setItem(confirmationKey(category), enabled ? "on" : "off");
     return true;
   } catch {
     return false;
@@ -2849,38 +2896,65 @@ async function submitPending(remember) {
   actionBusy = true;
   pendingConfirmation = null;
   if (remember) setConfirmationEnabled(category, false);
+  let outcome = { outcome: "cancelled" };
   try {
+    $("confirmation").close();
+    pending.local?.start?.();
     const result = await api("/api/actions/confirm", {
       method: "POST",
       data: { confirmationId, confirm: true },
     });
     if (scope !== session?.cacheScope) return;
+    outcome = result;
     clearLaboratoryReads(session);
-    memory.clear();
-    diaryWeeks.clear();
-    $("confirmation").close();
-    if (route !== current) return;
-    const updatedReaction =
-      result.wallReactionChanges &&
-      pending.applyWallReaction?.(result.wallReactionChanges);
-    if (updatedReaction && lastResult?.value.section === "wall") {
-      memory.put(route, lastResult, false);
-      saveView(scope, sectionKey(route), lastResult).catch(() => {});
-    } else {
-      if (result.value) display(result);
-      else if (current) await navigate(current, { refresh: true, back: true });
+    // Read caches are invalidated, but a locally updated screen keeps its DOM
+    // and scroll position. A later visit can still revalidate fresh data.
+    if (route !== current) {
+      memory.clear();
+      diaryWeeks.clear();
+      return;
     }
-    message(
-      result.outcome === "rejected"
-        ? "School Today відхилив дію. Перевір форму."
-        : result.completed
-          ? "Виконання підтверджено School Today."
-          : "School Today повернув відповідь. Успішність зміни потрібно перевірити у даних.",
-    );
+    let updated = false;
+    if (result.outcome !== "rejected" && pending.local?.apply) {
+      try {
+        updated = await pending.local.apply(result);
+      } catch {
+        outcome = { ...result, refreshFailed: true };
+      }
+    }
+    if (route !== current || scope !== session?.cacheScope) return;
+    if (updated || pending.local?.inline || result.outcome === "rejected") {
+      if (updated) {
+        const node = $("view").firstElementChild;
+        memory.data.clear();
+        memory.views.clear();
+        memory.put(route, lastResult, false);
+        memory.remember(route, node, lastResult, window.scrollY);
+        saveView(scope, sectionKey(route), lastResult).catch(() => {});
+      }
+    } else {
+      memory.clear();
+      diaryWeeks.clear();
+      if (result.value) display(result);
+      else await navigate(route, { refresh: true, back: true });
+    }
+    if (!pending.local?.inline && !updated)
+      message(
+        result.outcome === "rejected"
+          ? "School Today відхилив дію. Перевір форму."
+          : result.completed
+            ? "Виконання підтверджено School Today."
+            : "School Today повернув відповідь. Успішність зміни потрібно перевірити у даних.",
+      );
   } catch (e) {
-    if (scope === session?.cacheScope) showError(e);
-    $("confirmation").close();
+    outcome = {
+      outcome:
+        e.code === "action-result-unknown" || !e.code ? "unknown" : "failed",
+      code: e.code,
+    };
+    if (scope === session?.cacheScope && !pending.local?.inline) showError(e);
   } finally {
+    pending.finish?.(outcome);
     actionBusy = false;
     button.disabled = false;
     $("confirmation-fields").replaceChildren();

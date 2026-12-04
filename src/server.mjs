@@ -188,6 +188,8 @@ export async function createApplication({
         try {
           parser = Busboy({
             headers: req.headers,
+            // Browser FormData encodes ordinary filename parameters in UTF-8.
+            defParamCharset: "utf8",
             limits: {
               // Busboy emits "limit" at equality; allow exactly 25 MB.
               fileSize: 25_000_001,

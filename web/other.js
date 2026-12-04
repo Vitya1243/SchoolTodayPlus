@@ -410,9 +410,25 @@ function wallReactions(footer, reactions, actions, onOpen) {
     return true;
   }
 
-  function choose(reaction) {
+  async function choose(reaction) {
     close();
-    actions.preview(reaction.id, {}, [], {}, applyChanges);
+    if (group.getAttribute("aria-busy") === "true") return;
+    group.setAttribute("aria-busy", "true");
+    try {
+      await actions.preview(
+        reaction.id,
+        {},
+        [],
+        {},
+        {
+          apply: (result) =>
+            result.wallReactionChanges &&
+            applyChanges(result.wallReactionChanges),
+        },
+      );
+    } finally {
+      group.removeAttribute("aria-busy");
+    }
   }
 
   function label(reaction) {
@@ -1586,6 +1602,7 @@ function messages(model, actions, options) {
     preview,
     empty,
     formNodes,
+    teacherPhoto,
     disclosure,
   });
 }
@@ -1739,7 +1756,24 @@ function notifications(model, actions) {
     toolbar.append(
       button(
         "Прочитати всі",
-        () => actions.preview(model.markAllReadActionId, {}, [], {}),
+        () =>
+          actions.preview(
+            model.markAllReadActionId,
+            {},
+            [],
+            {},
+            {
+              apply: (result) => {
+                if (!result.completed || !root.isConnected) return false;
+                for (const item of model.items || []) item.isNew = false;
+                for (const card of root.querySelectorAll(
+                  ".other-notification.unread",
+                ))
+                  card.classList.remove("unread");
+                return true;
+              },
+            },
+          ),
         "other-link",
       ),
     );

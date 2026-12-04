@@ -430,7 +430,7 @@ test("profile photo upload and deletion remain separate confirmed operations; em
     deletion[1].definition.buttons[0],
   );
   assert.equal(bodies.length, 1);
-  assert.equal(d.confirmationCategory, "required");
+  assert.equal(d.confirmationCategory, "destructive");
   await f.confirm(s, d.confirmationId);
   assert.equal(new URLSearchParams(bodies[1]).has("croppedImage"), false);
 });

@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test";
 import sharp from "sharp";
 import { createApplication } from "../src/server.mjs";
 import { PersonalStore } from "../src/personal-store.mjs";
-import { ebookLanding, ebookList } from "./other-fixtures.mjs";
+import { ebookLanding, ebookList, messengerSource } from "./other-fixtures.mjs";
 import {
   daybookFixture,
   nativeProfileFixture,
@@ -33,6 +33,16 @@ const ownReactions = new Map();
 let rejectReaction = false;
 let unrelatedReaction = false;
 let reactionWrites = 0;
+let sentMessages = [],
+  messageWrites = 0,
+  reacted = false,
+  replyContract,
+  sendGate;
+const messageForm = `<form id="main-form" method="post" action="/Messages/SendMessage">
+<input type="hidden" name="SenderID" value="123"><input type="hidden" name="RecipientID" value="456">
+<textarea name="Message"></textarea><input type="checkbox" name="SendPush" value="true"></form>
+<button id="btnSave">Надіслати</button>
+<script>const formData = new FormData(); formData.append("files", file); const path = "/Messages/SendMessage";</script>`;
 const sourceFiles = new Map();
 test.beforeAll(async () => {
   image = await sharp({
@@ -129,6 +139,63 @@ test.beforeAll(async () => {
         }
         return Response.json(changes);
       }
+      if (url.pathname === "/Messages/LoadMore" && opts.method === "POST") {
+        if (url.searchParams.get("lastID") !== "21")
+          throw new Error("Wrong message history cursor");
+        return html(messengerSource({ history: true }));
+      }
+      if (
+        url.pathname === "/api/MessageApi/SendMessage" &&
+        opts.method === "POST"
+      ) {
+        const data = new URLSearchParams(opts.body);
+        messageWrites++;
+        replyContract = [
+          data.get("SenderID"),
+          data.get("RecipientID"),
+          data.get("ReplyMessageID"),
+        ];
+        if (data.get("Message") === "Відхилене повідомлення")
+          return Response.json({ status: false });
+        await sendGate;
+        sentMessages.push(data.get("Message"));
+        return Response.json({ status: true });
+      }
+      if (url.pathname === "/Messages/SendMessage" && opts.method === "POST") {
+        const data = opts.body;
+        if (
+          data.get("files")?.name !== "ідеї.txt" ||
+          data.get("RecipientID") !== "456"
+        )
+          throw new Error("Wrong message attachment contract");
+        messageWrites++;
+        sentMessages.push(data.get("Message") || "Вкладення");
+        return html(
+          '<main><div class="validation-summary-valid"></div></main>',
+        );
+      }
+      if (
+        ["/Messages/AddReaction", "/Messages/RemoveReaction"].includes(
+          url.pathname,
+        ) &&
+        opts.method === "POST"
+      ) {
+        const data = new URLSearchParams(opts.body);
+        if (data.get("messageID") !== "21" || data.get("reaction") !== "👍")
+          throw new Error("Wrong message reaction contract");
+        reacted = url.pathname.endsWith("/AddReaction");
+        return html("<span>Confirmed reaction fragment</span>");
+      }
+      if (url.pathname === "/Messages/SendMessage" && opts.method === "GET")
+        return html(messageForm);
+      if (url.pathname === "/Messages" && opts.method === "GET")
+        return html(
+          messengerSource({
+            recipient: url.searchParams.get("recipientID") || "456",
+            sent: sentMessages,
+            reacted,
+          }),
+        );
       if (opts.method !== "GET") {
         rejectedWrites++;
         throw new Error("Unexpected synthetic school write");
@@ -166,7 +233,7 @@ test.beforeAll(async () => {
             ),
           ).replace(
             '<nav class="sidebar">',
-            '<nav class="sidebar"><a href="/ElectronicLibrary">Е-бібліотека</a>',
+            '<nav class="sidebar"><a href="/ElectronicLibrary">Е-бібліотека</a><a href="/Messages">Повідомлення</a>',
           ),
         );
       if (url.pathname === "/ClassWall")
@@ -313,6 +380,16 @@ test("native wall animates confirmed reactions and keeps the date readable", asy
       height: info.project.use.viewport.height,
     });
   const errors = await login(page, false);
+  const settings = page.getByRole("button", {
+    name: /Налаштування/,
+    exact: true,
+  });
+  await page.getByRole("button", { name: "Профіль", exact: true }).click();
+  await settings.click();
+  await page
+    .getByRole("button", { name: "Підтвердження дій", exact: true })
+    .click();
+  await page.getByRole("checkbox", { name: "Повідомлення й реакції" }).check();
   await page.getByRole("button", { name: "Інше", exact: true }).click();
   await page.getByRole("button", { name: "Стіна класу", exact: true }).click();
   const cards = page.locator(".wall-post");
@@ -1361,4 +1438,157 @@ test("ebook catalogue restores the existing interface from the paginated source"
     .click();
   expect((await download).ok()).toBe(true);
   expect(errors).toEqual([]);
+});
+
+test("modern messenger reconciles server writes without remounting the conversation", async ({
+  page,
+}, info) => {
+  sentMessages = [];
+  messageWrites = 0;
+  reacted = false;
+  let release;
+  sendGate = new Promise((resolve) => {
+    release = resolve;
+  });
+  try {
+    const errors = await login(page, false);
+    const back = page.locator("#back");
+    await page.getByRole("button", { name: "Інше", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Повідомлення", exact: true })
+      .click();
+    const roster = page.locator(".other-conversation");
+    await expect(roster).toHaveCount(2);
+    await expect(roster.first()).toContainText("Надішли мені");
+    await expect(roster.first().locator("img")).toBeVisible();
+    await expect(roster.last().locator(".chat-avatar")).toHaveText("БП");
+    await capture(page, info, "messenger-roster");
+    const search = page.getByRole("searchbox", { name: "Пошук розмови" });
+    await search.fill("матеріали");
+    await expect(roster).toHaveCount(1);
+    await search.clear();
+    await page.getByRole("button", { name: "Нове повідомлення" }).click();
+    await page
+      .getByRole("searchbox", { name: "Пошук одержувача" })
+      .fill("Назар");
+    await expect(page.locator(".chat-person")).toHaveCount(1);
+    await capture(page, info, "messenger-contacts");
+    await page.getByRole("button", { name: "Назар Приклад" }).click();
+    await expect(page.getByText("Повідомлень поки немає")).toBeVisible();
+    await expect(page.locator("#view-title")).toContainText("Назар Приклад");
+    await back.click();
+    await roster.first().click();
+    const input = page.getByRole("textbox", {
+      name: "Повідомлення",
+      exact: true,
+    });
+    const send = page.getByRole("button", {
+      name: "Надіслати повідомлення",
+      exact: true,
+    });
+    const latest = page.locator(".chat-bubble[data-message-key='21']");
+    await expect(latest).toBeVisible();
+    await expect(page.locator("#view-title")).toContainText("Марта Приклад");
+    await capture(page, info, "messenger-thread");
+    if (info.project.use.hasTouch) {
+      const size = page.viewportSize();
+      await page.setViewportSize({ width: size.width, height: 470 });
+      await input.focus();
+      await expect
+        .poll(() =>
+          send.evaluate(
+            (node) => node.getBoundingClientRect().bottom <= innerHeight,
+          ),
+        )
+        .toBe(true);
+      await capture(page, info, "messenger-compact-viewport");
+      await input.blur();
+      await page.setViewportSize(size);
+    }
+    await page.getByRole("button", { name: "Попередні повідомлення" }).click();
+    await expect(page.getByText("Раніше в цій розмові.")).toBeVisible();
+    await latest.getByRole("button", { name: "Відповісти" }).click();
+    await expect(page.locator(".chat-reply-bar")).toContainText(
+      "Марта Приклад",
+    );
+    await input.fill("Нова відповідь із прикладу");
+    await input.evaluate((node) => {
+      window.originalComposer = node;
+    });
+    await send.click();
+    await expect(page.locator(".chat-pending")).toContainText("Надсилаємо");
+    await expect(page.locator("#confirmation")).not.toBeVisible();
+    await expect(send).toBeDisabled();
+    await expect.poll(() => messageWrites).toBe(1);
+    await capture(page, info, "messenger-pending");
+    release();
+    await expect(page.locator(".chat-pending")).toHaveCount(0);
+    await expect(page.locator(".chat-bubble.outgoing").last()).toContainText(
+      "Нова відповідь із прикладу",
+    );
+    await expect(input).toHaveValue("");
+    expect(replyContract).toEqual(["123", "456", "21"]);
+    expect(
+      await input.evaluate((node) => window.originalComposer === node),
+    ).toBe(true);
+    await expect(page.getByText("Раніше в цій розмові.")).toBeVisible();
+    await input.fill("Відхилене повідомлення");
+    await send.click();
+    await expect(
+      page.getByRole("status").filter({ hasText: "Чернетку збережено" }),
+    ).toBeVisible();
+    await expect(input).toHaveValue("Відхилене повідомлення");
+    expect(messageWrites).toBe(2);
+    await input.fill("Матеріал із вкладенням");
+    const selecting = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "Додати вкладення" }).click();
+    await (
+      await selecting
+    ).setFiles({
+      name: "ідеї.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("Synthetic attachment"),
+    });
+    await expect(
+      page.getByRole("button", { name: "Прибрати вкладення: ідеї.txt" }),
+    ).toBeVisible();
+    await send.click();
+    await expect(
+      page
+        .locator(".chat-bubble[data-message-key]")
+        .getByText("Матеріал із вкладенням", { exact: true }),
+    ).toBeVisible();
+    expect(messageWrites).toBe(3);
+    await latest.locator(".chat-reaction-picker > summary").click();
+    await latest.getByRole("button", { name: "Додати реакцію 👍" }).click();
+    await expect(
+      latest.getByRole("button", { name: "Прибрати реакцію 👍" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await latest.getByRole("button", { name: "Прибрати реакцію 👍" }).click();
+    await expect(
+      latest.locator(".chat-reaction-picker > summary"),
+    ).toBeVisible();
+    expect(
+      await input.evaluate((node) => window.originalComposer === node),
+    ).toBe(true);
+    await back.click();
+    await expect(roster.first()).toContainText("Матеріал із вкладенням");
+    await page.getByRole("button", { name: "Профіль", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Налаштування SchoolToday+", exact: true })
+      .click();
+    await page
+      .getByRole("button", { name: "Підтвердження дій", exact: true })
+      .click();
+    await expect(
+      page.getByRole("checkbox", { name: "Повідомлення й реакції" }),
+    ).not.toBeChecked();
+    await expect(
+      page.getByRole("checkbox", { name: "Видалення власних даних" }),
+    ).toBeChecked();
+    expect(errors).toEqual([]);
+  } finally {
+    release();
+    sendGate = undefined;
+  }
 });
