@@ -248,6 +248,7 @@ export function messengerSource({
   sent = [],
   reacted = false,
   history = false,
+  own = "Гаразд, підготую.",
 } = {}) {
   const conversation = (id, name, snippet, photo = "") => `
     <div class="list-group-item list-group-item-action ${id === recipient ? "active" : ""}">
@@ -260,10 +261,13 @@ export function messengerSource({
   const row = (id, text, outgoing, controls = "") => `
     <tr data-message-id="${id}" data-user="${outgoing ? "Олена Приклад" : "Марта Приклад"}">
       <td><div class="message-container ${outgoing ? "outgoing" : "incoming"}">
-        <div class="message-content"><div class="badge-message">${text}</div>
-          <div class="divbutton"><button class="reply-btn" data-message-id="${id}" data-reply-text="${text}">Reply</button></div>
+        <div class="message-content">${text === "Нова відповідь із прикладу" ? '<div class="reply-block" data-scroll-id="21">Надішли мені, будь ласка, ідеї.</div>' : ""}
+          <div class="badge-message">${text === "voice-fixture" ? '<audio src="https://schoolappweb.blob.core.windows.net/sample/voice-message.wav"></audio>' : text}</div>
+          ${text === "Матеріал із вкладенням" ? '<a href="https://schoolappweb.blob.core.windows.net/sample/chat-attachment.txt" download>ідеї.txt</a>' : ""}
+          <div class="divbutton"><button class="reply-btn" data-message-id="${id}" data-reply-text="${text === "voice-fixture" ? "" : text}">Reply</button></div>
         </div>
         <small class="text-muted">12.10.2026, 10:10</small>${controls}
+        ${id === 22 ? '<button data-url="/Messages/EditMessage/22">Edit</button><button data-url="/Messages/DeleteMessage/22">Delete</button>' : ""}
       </div></td>
     </tr>`;
   if (history) return row(20, "Раніше в цій розмові.", false);
@@ -281,7 +285,9 @@ export function messengerSource({
         )}
         ${conversation("457", "Богдан Приклад", "Дякую за матеріали.")}
       </div>
-      <form method="get" action="/Messages?senderID=123"><select id="recipientID" name="recipientID"><option value="0">Вибрати</option><option value="456">Марта Приклад</option><option value="457">Богдан Приклад</option><option value="458">Назар Приклад</option></select></form>
+      <form method="get" action="/Messages?senderID=123"><label>Персонал</label><select id="recipientID" name="recipientID"><option value="0">Вибрати</option><option value="458">Назар Приклад</option></select></form>
+      <form method="get" action="/Messages?senderID=123"><label>Вчителі</label><select id="recipientID" name="recipientID"><option value="456">Марта Приклад</option></select></form>
+      <form method="get" action="/Messages?senderID=123"><label>Учні</label><select id="recipientID" name="recipientID"><option value="457">Богдан Приклад</option></select></form>
       <button data-url="/Messages/SendMessage?senderID=123&amp;recipientID=${recipient}">Compose</button>
       <table id="MessageTable"><tbody>
         ${
@@ -290,7 +296,7 @@ export function messengerSource({
                 .map((text, index) => row(index + 23, text, true))
                 .reverse()
                 .join("") +
-              row(22, "Гаразд, підготую.", true) +
+              (own === null ? "" : row(22, own, true)) +
               row(21, "Надішли мені, будь ласка, ідеї.", false, choices) +
               '<tr><td><button id="btnLoadMore" data-id="21">More</button></td></tr>'
             : ""

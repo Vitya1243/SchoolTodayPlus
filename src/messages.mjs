@@ -1,9 +1,9 @@
 import * as cheerio from "cheerio";
 import { parseDocument } from "./document.mjs";
-import { SCHOOL_ORIGIN } from "./policy.mjs";
+import { messageModalPath, SCHOOL_ORIGIN } from "./policy.mjs";
 import { AppError } from "./errors.mjs";
 
-export const MESSENGER_VERSION = 2;
+export const MESSENGER_VERSION = 3;
 
 const numeric = (v) => /^-?\d+$/.test(String(v ?? ""));
 export function ownMessageSender(html) {
@@ -39,6 +39,72 @@ const hidden = (name, value) => ({
 });
 const messageThreadUrl = (sender, recipient) =>
   "/Messages?senderID=" + sender + "&recipientID=" + recipient;
+
+export function parseMessageOperation(html, options) {
+  const url = new URL(options.url);
+  const [, operation, id] = messageModalPath.exec(url.pathname) || [];
+  const $ = cheerio.load(html);
+  const form = $("form").filter((_, node) => {
+    const candidate = $(node);
+    return (
+      candidate.attr("method")?.toLowerCase() === "post" &&
+      candidate.attr("action") === url.pathname &&
+      candidate.find("input[type=hidden][name=ID]").val() === id &&
+      !!candidate
+        .find("input[type=hidden][name=__RequestVerificationToken]")
+        .val()
+    );
+  });
+  const edit = operation === "EditMessage";
+  if (
+    !id ||
+    form.length !== 1 ||
+    (edit && form.find("textarea[name=Text]").length !== 1)
+  )
+    throw new AppError("source-document-format-unexpected", 502);
+  const fields = [
+    hidden("ID", id),
+    hidden(
+      "__RequestVerificationToken",
+      form.find("input[name=__RequestVerificationToken]").val(),
+    ),
+  ];
+  const validity = form.find("input[type=hidden][name=IsValid]").val();
+  if (validity != null) fields.push(hidden("IsValid", validity));
+  const visible = edit
+    ? [
+        {
+          name: "Text",
+          type: "textarea",
+          value: form.find("textarea[name=Text]").val(),
+          label: "Текст повідомлення",
+          required: true,
+        },
+      ]
+    : [];
+  const title = edit ? "Редагувати повідомлення" : "Видалити повідомлення";
+  const buttons = [
+    { name: "", value: "", label: edit ? "Зберегти" : "Видалити" },
+  ];
+  return {
+    kind: "message-operation",
+    tree: [
+      {
+        type: "form",
+        method: "POST",
+        id: action(
+          options.resources,
+          url.pathname,
+          title,
+          [...fields, ...visible],
+          buttons,
+        ),
+        fields: visible,
+        buttons,
+      },
+    ],
+  };
+}
 
 export function parseMessages(
   html,
@@ -209,6 +275,25 @@ export function parseMessages(
     content
       .find(".reaction-popup,.reaction-summary,.divbutton,.reply-btn")
       .remove();
+    const original = q.find(".reply-block[data-scroll-id]").first();
+    const originalKey = original.attr("data-scroll-id");
+    const quote = /^\d{1,24}$/.test(originalKey || "")
+      ? { key: originalKey, text: clean(original.text()) }
+      : undefined;
+    if (quote) content.find(".reply-block[data-scroll-id]").remove();
+    function operation(name, label) {
+      const path = "/Messages/" + name + "/" + id;
+      if (
+        container.hasClass("outgoing") &&
+        messageModalPath.test(path) &&
+        q.find(
+          'button[data-url="' +
+            path +
+            '"]:not([disabled],[aria-disabled=true])',
+        ).length
+      )
+        return resources.add(path, { title: label, kind: "message-operation" });
+    }
     const doc = parseDocument(
       "<main>" +
         (content.length ? content.html() : q.find("td").last().html() || "") +
@@ -266,6 +351,9 @@ export function parseMessages(
           : null,
       order: /^\d{1,24}$/.test(id) ? id : null,
       content: doc,
+      quote,
+      editId: operation("EditMessage", "Редагувати повідомлення"),
+      deleteId: operation("DeleteMessage", "Видалити повідомлення"),
       reply: canSend && q.find(".reply-btn").length ? makeSend(id) : null,
       reactions,
     });
@@ -306,13 +394,22 @@ export function parseMessages(
     .filter(
       (q) => q.length && (q.attr("method") || "GET").toUpperCase() === "GET",
     )
-    .map((q) =>
-      parseDocument("<main>" + $.html(q) + "</main>", {
-        url,
-        resources,
-        ownPupil,
-      }),
-    );
+    .map((q) => {
+      const label = clean(q.find("label").first().text());
+      const category = {
+        Персонал: "general",
+        Вчителі: "teachers",
+        Учні: "classmates",
+      }[label];
+      return {
+        ...parseDocument("<main>" + $.html(q) + "</main>", {
+          url,
+          resources,
+          ownPupil,
+        }),
+        category,
+      };
+    });
   let ignoreActionId;
   if (numeric(sender) && numeric(recipient) && $("#IgnoreMessage").length)
     ignoreActionId = action(

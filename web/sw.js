@@ -1,11 +1,11 @@
-const ENTRY = "/start.6b92fbbe94c8f648.js";
+const ENTRY = "/start.8c1dacffbfaa1f22.js";
 const STYLES = [
   "/themes.221d1ebbe5f32f4a.css",
-  "/style.6233e5dc6cd612a3.css",
+  "/style.75d829484dee357e.css",
   "/glass.21af42004171c686.css",
   "/admin.9b5b98a82a2651b4.css",
 ];
-const CACHE = "vtoday-shell-v80-messenger:" + ENTRY;
+const CACHE = "vtoday-shell-v81-chat-polish:" + ENTRY;
 const ASSETS = [
   "/offline.html",
   "/app.js",
@@ -25,6 +25,7 @@ const ASSETS = [
   "/mobile.js",
   "/other.js",
   "/messenger.js",
+  "/chat-interactions.js",
   "/reports.js",
   "/other-availability.js",
   "/experience.js",

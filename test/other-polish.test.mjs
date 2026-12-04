@@ -128,8 +128,9 @@ test("paperclip opens the same native picker synchronously, cancellation adds no
     assert.equal(previews.length, 1);
     assert.equal(previews[0][2][0].field, "files");
     assert.equal(previews[0][2][0].file.name, "example.txt");
-    root.querySelector(".chat-file-chip").click();
     assert.equal(root.querySelectorAll(".chat-file-chip").length, 0);
+    assert.equal(hasDraft(root), true);
+    root.querySelector('[aria-label="Прибрати локальне повідомлення"]').click();
     assert.equal(hasDraft(root), false);
   }));
 test("empty chat history has a dedicated centered state without changing nonempty conversations", () =>

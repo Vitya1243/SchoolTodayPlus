@@ -200,7 +200,15 @@ export function render(
     if (attachments === "hidden" && n.type === "image")
       return document.createTextNode("");
     if (n.type === "text") return document.createTextNode(n.value || "");
-    if (n.type === "link") return link(n);
+    if (n.type === "link") {
+      if (
+        n.kind === "file" &&
+        actions.voicePlayer &&
+        /\.(?:wav|m4a|mp3|ogg|aac)$/i.test(n.filename || n.label || "")
+      )
+        return actions.voicePlayer(n.id);
+      return link(n);
+    }
     if (n.type === "action") {
       const b = element("button", n.label);
       b.addEventListener("click", () => actions.preview(n.id, {}, [], {}));
@@ -262,6 +270,8 @@ export function render(
       return img;
     }
     if (n.type === "media") {
+      if (n.mediaType === "audio" && actions.voicePlayer)
+        return actions.voicePlayer(n.id);
       const wrapper = element("div");
       const player = element(n.mediaType === "audio" ? "audio" : "video");
       player.controls = true;

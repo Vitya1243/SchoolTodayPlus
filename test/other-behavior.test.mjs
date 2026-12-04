@@ -201,7 +201,7 @@ async function dom(run) {
     window.happyDOM.abort();
   }
 }
-test("chat has one application back path, no duplicate header or Parameters disclosure, and keeps notify inline", () =>
+test("chat has one application back path, no duplicate header or Parameters disclosure, and toggles recipient notification directly", () =>
   dom(async () => {
     const { parseMessages } = await import("../src/messages.mjs"),
       calls = [];
@@ -215,7 +215,10 @@ test("chat has one application back path, no duplicate header or Parameters disc
     await Promise.resolve();
     assert.equal(root.querySelector(".chat-header"), null);
     assert.equal(root.querySelector(".chat-extra details"), null);
-    assert.ok(root.querySelector('.chat-extra input[name="SendPush"]'));
+    const bell = root.querySelector(".chat-bell");
+    assert.equal(bell.getAttribute("aria-pressed"), "false");
+    bell.click();
+    assert.equal(bell.getAttribute("aria-pressed"), "true");
     root.localBack();
     assert.deepEqual(calls, ["messages"]);
     const list = renderOtherSection(

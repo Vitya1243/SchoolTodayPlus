@@ -7,6 +7,7 @@ import {
   SCHOOL_ORIGIN,
   safeRoute,
   readPostAllowed,
+  messageModalPath,
 } from "./policy.mjs";
 import { AppError } from "./errors.mjs";
 import { externalFileUrl } from "./files.mjs";
@@ -41,6 +42,12 @@ export class Resources {
       kind === "file" && method === "GET" && !!externalFileUrl(u);
     if ((!external && u.origin !== SCHOOL_ORIGIN) || u.protocol !== "https:")
       throw new AppError("external-source-not-proxied");
+    if (
+      method === "GET" &&
+      messageModalPath.test(u.pathname) &&
+      kind !== "message-operation"
+    )
+      throw new AppError("unclassified-source-route", 409);
     if (method === "GET") {
       if (!external) this.client.registerRead(u);
     } else if (

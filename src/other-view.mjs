@@ -353,6 +353,7 @@ export function parseOther(html, options) {
         files: [...files.values()],
         comments,
         reactions,
+        postKey: q.attr("data-id"),
       };
     });
     const more = [];

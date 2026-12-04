@@ -1095,7 +1095,7 @@ async function navigate(
         navigator.onLine &&
         target.type === "section" &&
         target.id === "messages" &&
-        saved?.value?.messengerVersion !== 2 &&
+        saved?.value?.messengerVersion !== 3 &&
         !saved?.value?.conversations?.length;
       if (
         saved?.value &&
@@ -1112,7 +1112,7 @@ async function navigate(
           revalidate = true;
         if (
           saved.value.kind === "messages" &&
-          saved.value.messengerVersion !== 2
+          saved.value.messengerVersion !== 3
         )
           revalidate = true;
         // Upgrade only legacy secondary section snapshots in the background.
@@ -2346,6 +2346,19 @@ const actions = {
       memory.put(target, { ...lastResult, value: model }, offline);
     navigate(target, { direction: 1 }).catch(showError);
   },
+  readWallReaction: async (postKey, actionId) => {
+    const route = current;
+    const scope = session.cacheScope;
+    const result = await readTarget(route, true);
+    if (scope !== session?.cacheScope || route !== current || result.stale)
+      return null;
+    const posts = result.value?.posts || [];
+    return posts.find(
+      (post) =>
+        (postKey && post.postKey === postKey) ||
+        post.reactions?.some((reaction) => reaction.id === actionId),
+    )?.reactions;
+  },
   refreshConversation: async (node, update) => {
     const route = current;
     const scope = session.cacheScope;
@@ -2918,6 +2931,7 @@ async function submitPending(remember) {
     if (result.outcome !== "rejected" && pending.local?.apply) {
       try {
         updated = await pending.local.apply(result);
+        if (updated) outcome = { ...result, applied: true };
       } catch {
         outcome = { ...result, refreshFailed: true };
       }
@@ -2949,7 +2963,12 @@ async function submitPending(remember) {
   } catch (e) {
     outcome = {
       outcome:
-        e.code === "action-result-unknown" || !e.code ? "unknown" : "failed",
+        e.code === "action-result-unknown" ||
+        e.network ||
+        e.status >= 500 ||
+        !e.code
+          ? "unknown"
+          : "failed",
       code: e.code,
     };
     if (scope === session?.cacheScope && !pending.local?.inline) showError(e);

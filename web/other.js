@@ -310,7 +310,7 @@ function animateReaction(node, frames, duration) {
     });
 }
 
-function wallReactions(footer, reactions, actions, onOpen) {
+function wallReactions(footer, reactions, actions, onOpen, postKey) {
   if (!reactions.some(({ id, count }) => id || count)) return null;
   const state = reactions;
   const group = el("div", undefined, "wall-reactions");
@@ -415,17 +415,40 @@ function wallReactions(footer, reactions, actions, onOpen) {
     if (group.getAttribute("aria-busy") === "true") return;
     group.setAttribute("aria-busy", "true");
     try {
-      await actions.preview(
+      const removing = reaction.pressed;
+      const result = await actions.preview(
         reaction.id,
         {},
         [],
         {},
         {
-          apply: (result) =>
-            result.wallReactionChanges &&
-            applyChanges(result.wallReactionChanges),
+          inline: removing,
+          apply: async (result) => {
+            if (
+              result.wallReactionChanges &&
+              applyChanges(result.wallReactionChanges)
+            )
+              return true;
+            if (!removing || !group.isConnected || !actions.readWallReaction)
+              return false;
+            const latest = await actions.readWallReaction(postKey, reaction.id);
+            if (!group.isConnected || !latest?.length) return false;
+            const updates = state.map((item) =>
+              latest.find(
+                (entry) =>
+                  entry.slot === item.slot && entry.emoji === item.emoji,
+              ),
+            );
+            if (updates.some((entry) => !entry)) return false;
+            for (const [i, item] of state.entries())
+              Object.assign(item, updates[i]);
+            renderReactions(true);
+            return true;
+          },
         },
       );
+      if (removing && result?.outcome === "rejected")
+        group.setAttribute("title", "School Today відхилив зняття реакції.");
     } finally {
       group.removeAttribute("aria-busy");
     }
@@ -669,6 +692,7 @@ function wallFeed(root, model, actions) {
         doc.reactions || [],
         actions,
         openReactions,
+        doc.postKey,
       );
       if (menu) controls.append(menu);
       for (const comment of doc.comments || [])

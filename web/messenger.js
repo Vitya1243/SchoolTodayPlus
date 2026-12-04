@@ -1,3 +1,8 @@
+import {
+  messageGestures,
+  voiceWav,
+  compactVoice,
+} from "./chat-interactions.js";
 import { el, button, icon, defaultValues, initials } from "./ui.js";
 import { motion } from "./experience.js";
 import * as attachmentMedia from "./attachments.js";
@@ -43,6 +48,8 @@ function messageText(node) {
   return node?.value || messageText(node?.children || node?.tree || []);
 }
 
+const comparable = (text) => text.replace(/\s+/g, " ").trim();
+
 function chatIcon(name, label, action, className = "") {
   const control = button("", action, "chat-icon " + className);
   control.append(icon(name));
@@ -70,7 +77,10 @@ const dateParts = (value) => {
 
 function play(node, frames, duration = 230) {
   if (!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)
-    node.animate?.(frames, { duration, easing: "cubic-bezier(.2,.72,.23,1)" });
+    return node.animate?.(frames, {
+      duration,
+      easing: "cubic-bezier(.2,.72,.23,1)",
+    });
 }
 
 export function renderMessenger(
@@ -158,9 +168,17 @@ export function renderMessenger(
     search.type = "search";
     search.placeholder = "Ім’я одержувача";
     search.setAttribute("aria-label", "Пошук одержувача");
-    const list = el("div", undefined, "other-conversations"),
-      entries = [],
-      seen = new Set();
+    const list = el("div", undefined, "other-conversations");
+    const entries = [];
+    const seen = new Set();
+    const groups = [
+      ["general", "Загальні"],
+      ["teachers", "Вчителі"],
+      ["classmates", "Однокласники"],
+    ];
+    const tabs = el("div", undefined, "chat-contact-tabs");
+    tabs.setAttribute("aria-label", "Категорії одержувачів");
+    let selected = "general";
     for (const doc of model.contactFilters || [])
       for (const form of formNodes(doc.tree)) {
         const field = form.fields.find((f) => /^recipientid$/i.test(f.name));
@@ -169,16 +187,18 @@ export function renderMessenger(
             option.disabled ||
             !option.value ||
             option.value === "0" ||
-            seen.has(option.value)
+            seen.has((doc.category || "general") + option.value)
           )
             continue;
-          seen.add(option.value);
-          entries.push({ form, field, option });
+          const category = doc.category || "general";
+          seen.add(category + option.value);
+          entries.push({ form, field, option, category });
         }
       }
     const draw = () => {
       list.replaceChildren();
-      for (const { form, field, option } of entries) {
+      for (const { form, field, option, category } of entries) {
+        if (category !== selected) continue;
         if (
           !option.label
             .toLocaleLowerCase("uk-UA")
@@ -214,7 +234,44 @@ export function renderMessenger(
       draw();
       mountAvatars();
     });
-    root.append(filterBox(search), list);
+    selected =
+      groups.find(([name]) =>
+        entries.some((entry) => entry.category === name),
+      )?.[0] || "general";
+    const available = groups.filter(([name]) =>
+      entries.some((entry) => entry.category === name),
+    );
+    const choices = available.map(([name, label]) => {
+      const control = button(label, () => {
+        if (selected === name) return;
+        selected = name;
+        updateTabs();
+        draw();
+        mountAvatars();
+        play(
+          list,
+          [
+            { opacity: 0.4, transform: "translateY(5px)" },
+            { opacity: 1, transform: "none" },
+          ],
+          230,
+        );
+      });
+      control.dataset.category = name;
+      tabs.append(control);
+      return control;
+    });
+    function updateTabs() {
+      for (const control of choices)
+        control.setAttribute(
+          "aria-pressed",
+          String(control.dataset.category === selected),
+        );
+    }
+    updateTabs();
+    root.append(filterBox(search));
+    if (choices.length > 1) root.append(tabs);
+    root.append(list);
     draw();
     root.mount();
   };
@@ -309,8 +366,10 @@ export function renderMessenger(
       fileFormTask,
       thumbnailQueue = Promise.resolve(),
       sending = false,
-      files = [],
-      temporary = null;
+      files = [];
+    const outbox = [];
+    let recording,
+      openingMic = false;
     const rendered = new Map(),
       days = new Map(),
       historyPages = new Map();
@@ -330,7 +389,7 @@ export function renderMessenger(
     replyBar.hidden = true;
     const composer = el("form", undefined, "chat-composer"),
       entry = el("textarea"),
-      send = button("", sendMessage, "chat-send"),
+      send = button("", () => sendMessage(), "chat-send"),
       attach = button("", chooseFiles, "icon-button"),
       picker = el("input");
     picker.type = "file";
@@ -347,25 +406,53 @@ export function renderMessenger(
     attach.setAttribute("aria-label", "Додати вкладення");
     const line = el("div", undefined, "chat-input-line");
     line.append(attach, entry, send);
-    const extra = el("div", undefined, "chat-extra"),
-      fileList = el("div", undefined, "chat-files"),
-      push = el("input");
+    const fileList = el("div", undefined, "chat-files");
+    const push = el("input");
     push.type = "checkbox";
-    push.addEventListener("change", () => {
-      toggleOptions.classList.toggle("chat-notify-enabled", push.checked);
-      sendOptions.open = false;
-    });
-    push.name = "SendPush";
-    const pushLabel = el("label");
-    pushLabel.append(push, el("span", "Сповістити одержувача"));
-    extra.append(pushLabel);
-    const sendOptions = el("details", undefined, "chat-options");
-    const toggleOptions = el("summary");
-    toggleOptions.append(icon("bell"));
-    toggleOptions.setAttribute("aria-label", "Параметри надсилання");
-    sendOptions.append(toggleOptions, extra);
+    const hint = el("span", "", "chat-bell-hint");
+    hint.setAttribute("role", "status");
+    let hintTimer;
+    const bell = chatIcon(
+      "bell",
+      "Сповістити одержувача",
+      () => {
+        push.checked = !push.checked;
+        bell.setAttribute("aria-pressed", String(push.checked));
+        hint.textContent = push.checked
+          ? "Одержувач отримає сповіщення"
+          : "Надсилання без сповіщення";
+        hint.hidden = false;
+        clearTimeout(hintTimer);
+        hintTimer = setTimeout(() => {
+          hint.hidden = true;
+        }, 1900);
+        play(
+          bell.firstElementChild,
+          [
+            { transform: "rotate(-13deg) scale(.9)" },
+            { transform: "rotate(9deg) scale(1.09)", offset: 0.58 },
+            { transform: "none" },
+          ],
+          340,
+        );
+      },
+      "chat-bell",
+    );
+    bell.setAttribute("aria-pressed", "false");
+    hint.hidden = true;
+    const mic = chatIcon(
+      "mic",
+      "Записати голосове повідомлення",
+      startVoice,
+      "chat-mic",
+    );
+    const voiceBar = el("div", undefined, "chat-voice-bar");
+    voiceBar.hidden = true;
+    line.insertBefore(bell, send);
+    line.insertBefore(mic, send);
+    line.append(hint);
     if (model.ignoreActionId)
-      extra.append(
+      composer.append(
         button(
           "Ігнорувати розмову",
           () => actions.preview(model.ignoreActionId, {}, [], {}),
@@ -373,10 +460,12 @@ export function renderMessenger(
         ),
       );
     composer.dataset.operation = "write";
-    composer.hasLocalDraft = () => files.length > 0;
+    composer.hasLocalDraft = () =>
+      files.length > 0 ||
+      outbox.some((item) => item.state !== "sent") ||
+      !!recording;
     composer.addEventListener("submit", (event) => event.preventDefault());
-    line.insertBefore(sendOptions, send);
-    composer.append(replyBar, fileList, line, picker, note);
+    composer.append(replyBar, fileList, voiceBar, line, picker, note);
     root.replaceChildren(history, composer);
     history.append(older, stream);
     const blank = empty(
@@ -385,15 +474,29 @@ export function renderMessenger(
     );
     function stopReply() {
       reply = null;
-      replyBar.hidden = true;
+      if (replyBar.hidden) return;
+      const fade = play(
+        replyBar,
+        [{ opacity: 1 }, { opacity: 0, transform: "translateY(4px)" }],
+        140,
+      );
+      if (!fade) replyBar.hidden = true;
+      else
+        fade.finished.then(
+          () => {
+            if (!reply) replyBar.hidden = true;
+          },
+          () => {},
+        );
     }
     function selectReply(message) {
-      if (sending) return;
+      if (sending || !message.reply) return;
       if (files.length) {
         note.textContent = "Прибери вкладення, щоб вибрати відповідь.";
         return;
       }
       reply = message;
+      replyBar.getAnimations?.().forEach((animation) => animation.cancel());
       const copy = el("span");
       copy.append(
         el("strong", message.sent ? "Ти" : message.author || title),
@@ -409,6 +512,311 @@ export function renderMessenger(
         { opacity: 1, transform: "none" },
       ]);
       entry.focus({ preventScroll: true });
+    }
+    function messageBody(message, filesOnly = false) {
+      const content = message.content;
+      const attachments = (tree) =>
+        (tree || []).flatMap((node) =>
+          ["image", "media"].includes(node.type) ||
+          (node.type === "link" && node.kind === "file")
+            ? [node]
+            : attachments(node.children),
+        );
+      return preview(
+        filesOnly ? { ...content, tree: attachments(content.tree) } : content,
+        {
+          ...actions,
+          voicePlayer: (id) => compactVoice(() => actions.image(id)),
+        },
+      );
+    }
+    async function jumpTo(key) {
+      while (!rendered.has(key) && moreId && !older.disabled) {
+        const cursor = moreId;
+        await loadOlder();
+        if (cursor === moreId || !root.isConnected) break;
+      }
+      const target = rendered.get(key)?.bubble;
+      if (!target) {
+        note.textContent = "Оригінал повідомлення недоступний.";
+        return;
+      }
+      const reduced = window.matchMedia?.(
+        "(prefers-reduced-motion: reduce)",
+      ).matches;
+      history.scrollTo({
+        top:
+          history.scrollTop +
+          target.getBoundingClientRect().top -
+          history.getBoundingClientRect().top -
+          (history.clientHeight - target.offsetHeight) / 2,
+        behavior: reduced ? "instant" : "smooth",
+      });
+      target.classList.add("chat-highlight");
+      setTimeout(() => target.classList.remove("chat-highlight"), 1450);
+    }
+    function quoteButton(quote) {
+      return button(
+        quote.text || "Оригінал повідомлення",
+        () => jumpTo(quote.key),
+        "chat-quote",
+      );
+    }
+    async function mutateMessage(message, edit) {
+      note.textContent = "";
+      try {
+        const document = await actions.readResource(
+          edit ? message.editId : message.deleteId,
+          { fresh: true },
+        );
+        if (!root.isConnected) return;
+        const form = formNodes(document.tree).find(
+          (item) => item.method === "POST",
+        );
+        if (!form) throw Error("Form missing");
+        let text;
+        if (edit) {
+          const field = form.fields.find((item) => item.name === "Text");
+          if (!field) throw Error("Field missing");
+          text = await editMessage(field.value);
+          if (text === null || text === field.value || !text.trim()) return;
+        }
+        const result = await actions.preview(
+          form.id,
+          edit ? { Text: text } : {},
+          [],
+          form.buttons?.[0] || {},
+          {
+            inline: true,
+            apply: async () => {
+              const page = historyPages.get(message.key);
+              if (page) {
+                const previous = await actions.readResource(page, {
+                  fresh: true,
+                });
+                const updated = previous.messages?.find(
+                  (item) => item.key === message.key,
+                );
+                if (!updated && edit) return false;
+                all = all.flatMap((item) =>
+                  item.key !== message.key ? [item] : updated ? [updated] : [],
+                );
+                draw();
+                return true;
+              }
+              return actions.refreshConversation(root, (next) => {
+                if (!syncMessages(next)) return false;
+                draw();
+                const updated = next.messages.find(
+                  (item) => item.key === message.key,
+                );
+                return edit
+                  ? !!updated &&
+                      comparable(messageText(updated.content)) ===
+                        comparable(text)
+                  : !updated;
+              });
+            },
+          },
+        );
+        if (result && result.outcome !== "cancelled" && !result.applied)
+          note.textContent =
+            result.outcome === "rejected" || result.outcome === "failed"
+              ? "School Today відхилив зміну."
+              : "Не вдалося підтвердити зміну. Онови розмову.";
+      } catch {
+        note.textContent =
+          "School Today не надав актуальної форми для цієї дії.";
+      }
+    }
+    function editMessage(value) {
+      return new Promise((resolve) => {
+        const dialog = el("dialog", undefined, "chat-menu chat-edit-dialog");
+        const field = el("textarea");
+        field.value = value;
+        field.setAttribute("aria-label", "Текст повідомлення");
+        const controls = el("div", undefined, "dialog-actions");
+        controls.append(
+          button("Скасувати", () => dialog.close(), "secondary-button"),
+          button("Зберегти", () => dialog.close("save"), "primary-button"),
+        );
+        dialog.append(el("h2", "Редагувати повідомлення"), field, controls);
+        dialog.addEventListener(
+          "close",
+          () => {
+            resolve(dialog.returnValue === "save" ? field.value : null);
+            dialog.remove();
+          },
+          { once: true },
+        );
+        root.append(dialog);
+        dialog.showModal();
+      });
+    }
+    function addMessageMenu(bubble, message) {
+      const text = (message.replyText || messageText(message.content)).trim();
+      if (
+        !text &&
+        !message.reply &&
+        !message.editId &&
+        !message.deleteId &&
+        !message.reactions?.length
+      )
+        return;
+      const open = () => {
+        if (!bubble.isConnected || root.querySelector(".chat-menu[open]"))
+          return;
+        const dialog = el("dialog", undefined, "chat-menu");
+        dialog.setAttribute("aria-label", "Дії з повідомленням");
+        const handle = (name, label, action, danger = false) => {
+          const control = button(
+            "",
+            () => {
+              dialog.close();
+              action();
+            },
+            "chat-menu-item",
+          );
+          control.append(icon(name), el("span", label));
+          if (danger) control.classList.add("chat-danger");
+          dialog.append(control);
+        };
+        if (message.reply)
+          handle("reply", "Відповісти", () => selectReply(message));
+        if (text)
+          handle("copy", "Копіювати", () => {
+            navigator.clipboard?.writeText(text).catch(() => {
+              note.textContent = "Не вдалося скопіювати повідомлення.";
+            });
+          });
+        if (message.editId)
+          handle("edit", "Редагувати", () => mutateMessage(message, true));
+        if (message.deleteId)
+          handle(
+            "trash",
+            "Видалити",
+            () => mutateMessage(message, false),
+            true,
+          );
+
+        dialog.addEventListener("click", (event) => {
+          if (event.target === dialog) dialog.close();
+        });
+        dialog.addEventListener("close", () => dialog.remove(), { once: true });
+        root.append(dialog);
+        dialog.showModal();
+      };
+      const options = chatIcon(
+        "more",
+        "Дії з повідомленням",
+        open,
+        "chat-message-options",
+      );
+      bubble.querySelector(".chat-message-meta")?.append(options);
+      if (message.reply) {
+        const marker = icon("reply");
+        marker.classList.add("chat-swipe-mark");
+        bubble.append(marker);
+      }
+      messageGestures(bubble, {
+        reply: message.reply ? () => selectReply(message) : null,
+        menu: open,
+      });
+    }
+    async function startVoice() {
+      if (
+        openingMic ||
+        recording ||
+        sending ||
+        !root.isConnected ||
+        !live.composeResourceId
+      )
+        return;
+      if (reply || files.length >= 5) {
+        note.textContent = "Заверши відповідь або звільни місце для вкладення.";
+        return;
+      }
+      openingMic = true;
+      note.textContent = "";
+      let audioContext, source;
+      try {
+        audioContext = new AudioContext();
+        source = await navigator.mediaDevices.getUserMedia({ audio: true });
+        if (!root.isConnected) throw Error("Detached");
+        const recorder = new MediaRecorder(source);
+        const chunks = [];
+        let keep = false,
+          timer,
+          timeout;
+        const stop = (save) => {
+          keep = save;
+          if (recorder.state !== "inactive") recorder.stop();
+          source.getTracks().forEach((track) => track.stop());
+        };
+        const observer = new MutationObserver(() => {
+          if (!root.isConnected) stop(false);
+        });
+        recorder.addEventListener("dataavailable", (event) => {
+          if (event.data.size) chunks.push(event.data);
+        });
+        recorder.addEventListener(
+          "stop",
+          async () => {
+            observer.disconnect();
+            clearTimeout(timeout);
+            clearInterval(timer);
+            recording = null;
+            voiceBar.hidden = true;
+            try {
+              if (keep && root.isConnected && chunks.length) {
+                const file = await voiceWav(
+                  new Blob(chunks, { type: recorder.mimeType }),
+                  audioContext,
+                );
+                if (root.isConnected) {
+                  files.push({ file, voice: true });
+                  drawFiles();
+                }
+              }
+            } catch {
+              note.textContent =
+                "Не вдалося підготувати запис. Спробуй записати знову.";
+            } finally {
+              await audioContext.close().catch(() => {});
+              updateSend();
+            }
+          },
+          { once: true },
+        );
+        const duration = el("strong", "0:00");
+        const started = Date.now();
+        voiceBar.replaceChildren(
+          el("span", "", "chat-record-dot"),
+          duration,
+          chatIcon("close", "Скасувати запис", () => stop(false)),
+          chatIcon("check", "Завершити запис", () => stop(true)),
+        );
+        recorder.start();
+        recording = recorder;
+        observer.observe(document.body, { childList: true, subtree: true });
+        voiceBar.hidden = false;
+        timer = setInterval(() => {
+          const seconds = Math.floor((Date.now() - started) / 1000);
+          duration.textContent =
+            Math.floor(seconds / 60) +
+            ":" +
+            String(seconds % 60).padStart(2, "0");
+        }, 250);
+        timeout = setTimeout(() => stop(true), 90000);
+      } catch {
+        source?.getTracks().forEach((track) => track.stop());
+        await audioContext?.close().catch(() => {});
+        note.textContent =
+          "Мікрофон недоступний. Перевір дозвіл у налаштуваннях браузера.";
+      } finally {
+        openingMic = false;
+        updateSend();
+      }
     }
     function syncMessages(next) {
       if (next.threadId && model.threadId && next.threadId !== model.threadId)
@@ -542,44 +950,53 @@ export function renderMessenger(
         const fingerprint = JSON.stringify(message);
         let cached = rendered.get(message.key);
         if (cached?.fingerprint !== fingerprint) {
-          const bubble = el(
-            "article",
-            undefined,
-            "chat-bubble" + (message.sent === true ? " outgoing" : ""),
-          );
+          const reused = cached?.bubble?.dataset.optimistic === "true";
+          const bubble = reused
+            ? cached.bubble
+            : el(
+                "article",
+                undefined,
+                "chat-bubble" + (message.sent === true ? " outgoing" : ""),
+              );
           bubble.dataset.messageKey = message.key;
-          if (message.author && message.sent !== true)
-            bubble.append(el("strong", message.author, "chat-author"));
-          bubble.append(preview(message.content, actions));
           const meta = el("footer", undefined, "chat-message-meta");
           const stamp = el("time", time);
           stamp.title = message.date;
           meta.append(stamp);
-          if (message.reply)
-            meta.append(
-              chatIcon(
-                "reply",
-                "Відповісти",
-                () => selectReply(message),
-                "chat-reply",
-              ),
+          if (message.sent === true) meta.append(icon("check"));
+          if (reused) {
+            delete bubble.dataset.optimistic;
+            bubble.classList.remove("chat-pending");
+            bubble.querySelector(".chat-message-meta")?.replaceWith(meta);
+            if (cached.item.files.length) {
+              bubble
+                .querySelector(".chat-local-files")
+                ?.replaceWith(messageBody(message, true));
+            }
+            play(
+              meta,
+              [
+                { opacity: 0.25, transform: "scale(.8)" },
+                { opacity: 1, transform: "none" },
+              ],
+              235,
             );
-          bubble.append(meta);
+          } else {
+            if (message.author && message.sent !== true)
+              bubble.append(el("strong", message.author, "chat-author"));
+            if (message.quote) bubble.append(quoteButton(message.quote));
+            bubble.append(messageBody(message), meta);
+          }
           if (message.reactions?.length)
             bubble.append(reactionControls(message));
-          if (cached)
-            play(
-              bubble.querySelector(".chat-reactions") || bubble,
-              [{ opacity: 0.65 }, { opacity: 1 }],
-              175,
-            );
+          addMessageMenu(bubble, message);
           cached = { bubble, fingerprint };
           rendered.set(message.key, cached);
         }
         cached.bubble.classList.toggle("chat-grouped", !!grouped);
         nodes.push(cached.bubble);
       }
-      if (temporary) nodes.push(temporary);
+      nodes.push(...outbox.map((item) => item.bubble));
       if (!nodes.length) nodes.push(blank);
       const wanted = new Set(nodes);
       for (const child of [...stream.children])
@@ -594,7 +1011,7 @@ export function renderMessenger(
         if (!liveKeys.has(key)) rendered.delete(key);
       history.classList.toggle(
         "chat-empty",
-        !all.length && !moreId && !temporary,
+        !all.length && !moreId && !outbox.length,
       );
       older.hidden = !moreId;
     }
@@ -627,18 +1044,46 @@ export function renderMessenger(
     }
     function drawFiles() {
       fileList.replaceChildren();
-      for (const [i, item] of files.entries()) {
+      for (const item of files) {
         const b = button(
           "",
           () => {
             if (sending) return;
-            files.splice(i, 1);
-            drawFiles();
+            if (!files.includes(item)) return;
+            files.splice(files.indexOf(item), 1);
+            const chip = b.closest(".chat-voice-player") || b;
+            chip.inert = true;
+            chip.querySelector("audio")?.pause();
+            const leaving = play(
+              chip,
+              [
+                { opacity: 1, transform: "none" },
+                { opacity: 0, transform: "translateY(5px) scale(.89)" },
+              ],
+              180,
+            );
+            if (leaving)
+              leaving.finished.then(
+                () => chip.remove(),
+                () => chip.remove(),
+              );
+            else chip.remove();
             updateSend();
           },
           "chat-file-chip",
         );
         b.setAttribute("aria-label", "Прибрати вкладення: " + item.file.name);
+        if (item.voice) {
+          const preview = compactVoice(async () => {
+            const url = URL.createObjectURL(item.file);
+            setTimeout(() => URL.revokeObjectURL(url), 120000);
+            return url;
+          });
+          preview.append(b);
+          fileList.append(preview);
+          b.append(icon("close"));
+          continue;
+        }
         if (item.thumbnail) {
           const image = el("img");
           image.src = item.thumbnail;
@@ -648,6 +1093,17 @@ export function renderMessenger(
         } else b.append(icon("paperclip"));
         b.append(el("span", item.file.name), icon("close"));
         fileList.append(b);
+        if (!item.drawn) {
+          item.drawn = true;
+          play(
+            b,
+            [
+              { opacity: 0, transform: "translateY(6px) scale(.9)" },
+              { opacity: 1, transform: "none" },
+            ],
+            230,
+          );
+        }
       }
     }
     async function prepareFileForm() {
@@ -681,6 +1137,15 @@ export function renderMessenger(
       }
       // Keep this synchronous: iOS requires the original user activation.
       picker.click();
+      play(
+        attach.firstElementChild,
+        [
+          { transform: "rotate(0)" },
+          { transform: "rotate(-24deg) scale(1.13)", offset: 0.42 },
+          { transform: "none" },
+        ],
+        330,
+      );
     }
     picker.addEventListener("change", () => {
       const selected = [...picker.files].filter(
@@ -737,15 +1202,24 @@ export function renderMessenger(
       prepareFileForm().catch(() => {});
     });
     function updateSend() {
+      mic.hidden =
+        !live.composeResourceId ||
+        !navigator.mediaDevices?.getUserMedia ||
+        typeof MediaRecorder !== "function" ||
+        !!entry.value.trim() ||
+        files.length > 0;
+      mic.disabled = openingMic || !!recording || sending;
+      attach.disabled = !live.composeResourceId || !!recording;
       send.disabled =
         sending ||
+        !!recording ||
         (!entry.value.trim() && !files.length) ||
         actions.canSend?.() === false;
       entry.style.height = "auto";
       entry.style.height =
         Math.min(112, Math.max(40, entry.scrollHeight)) + "px";
     }
-    async function sendMessage() {
+    async function sendMessage(retry) {
       if (sending) return;
       if (actions.canSend?.() === false) {
         note.textContent =
@@ -753,117 +1227,193 @@ export function renderMessenger(
         updateSend();
         return;
       }
-      if (!files.length && !reply?.reply && !live.sendForm) {
-        note.textContent = "School Today не дозволив надсилання у цій розмові.";
-        return;
-      }
-      const text = entry.value;
-      if (!text.trim() && !files.length) return;
+      const item = retry || {
+        text: entry.value,
+        files,
+        reply,
+        push: push.checked,
+      };
+      if (!item.text.trim() && !item.files.length) return;
+      if (!item.files.length && !item.reply?.reply && !live.sendForm) return;
       sending = true;
+      hint.hidden = true;
       note.textContent = "";
-      attach.disabled = true;
-      updateSend();
-      try {
-        const target = files.length
-          ? await prepareFileForm()
-          : reply?.reply || live.sendForm;
-        if (!root.isConnected || actions.canSend?.() === false) return;
-        const uploads = [];
-        for (const item of files) {
-          const field = messageUploadField(target.fields, item.file, uploads);
-          if (!field) {
-            note.textContent =
-              "School Today не дозволив додати файл «" + item.file.name + "».";
-            return;
-          }
-          uploads.push({ field: field.name, file: item.file });
+      if (!retry) {
+        entry.value = "";
+        files = [];
+        stopReply();
+        drawFiles();
+        item.bubble = el(
+          "article",
+          undefined,
+          "chat-bubble outgoing chat-pending",
+        );
+        item.bubble.dataset.optimistic = "true";
+        if (item.reply)
+          item.bubble.append(
+            quoteButton({
+              key: item.reply.key,
+              text: item.reply.replyText || messageText(item.reply.content),
+            }),
+          );
+        if (item.text.trim()) item.bubble.append(el("p", item.text));
+        if (item.files.length) {
+          const labels = el("div", undefined, "chat-local-files");
+          for (const { file, voice } of item.files)
+            labels.append(
+              el("small", voice ? "Голосове повідомлення" : file.name),
+            );
+          item.bubble.append(labels);
         }
-        const values = { Message: text };
-        const known = new Set(all.map((message) => message.key));
-        if (push.checked) values.SendPush = "true";
+        item.status = el("footer", undefined, "chat-message-meta");
+        item.bubble.append(item.status);
+        outbox.push(item);
+      }
+      item.known = new Set(all.map((message) => message.key));
+      setSendStatus(item, "pending", "Надсилаємо…", "clock");
+      draw();
+      updateSend();
+      if (!retry)
+        play(
+          item.bubble,
+          [
+            { opacity: 0.16, transform: "translate(10px,22px) scale(.84,.73)" },
+            {
+              opacity: 1,
+              transform: "translate(0,-2px) scale(1.024,1.045)",
+              offset: 0.58,
+            },
+            {
+              opacity: 1,
+              transform: "translate(0,.5px) scale(.996,.991)",
+              offset: 0.8,
+            },
+            { opacity: 1, transform: "none" },
+          ],
+          450,
+        );
+      history.scrollTop = history.scrollHeight;
+      try {
+        const target = item.files.length
+          ? await prepareFileForm()
+          : item.reply?.reply || live.sendForm;
+        if (!root.isConnected) return;
+        const uploads = [];
+        for (const { file, voice } of item.files) {
+          const field = voice
+            ? target.fields.find(
+                (field) => field.type === "file" && field.name === "audios",
+              )
+            : messageUploadField(target.fields, file, uploads);
+          if (!field) throw Error("Unsupported file");
+          uploads.push({ field: field.name, file });
+        }
+        const values = { Message: item.text };
+        if (item.push) values.SendPush = "true";
         let matched = false;
         const result = await actions.preview(
           target.id,
           values,
           uploads,
-          target.buttons?.[0] || { name: "", value: "" },
+          target.buttons?.[0] || {},
           {
             inline: true,
-            start: () => {
-              temporary = el(
-                "article",
-                undefined,
-                "chat-bubble outgoing chat-pending",
-              );
-              if (text.trim()) temporary.append(el("p", text));
-              for (const { file } of files)
-                temporary.append(el("small", file.name));
-              const status = el("footer", "Надсилаємо…", "chat-message-meta");
-              status.append(icon("clock"));
-              temporary.append(status);
-              draw();
-              play(
-                temporary,
-                [
-                  { opacity: 0.42, transform: "translateY(10px) scale(.97)" },
-                  { opacity: 1, transform: "translateY(-1px) scale(1)" },
-                  { opacity: 1, transform: "none" },
-                ],
-                300,
-              );
-              history.scrollTop = history.scrollHeight;
-            },
             apply: () =>
               actions.refreshConversation(root, (next) => {
                 if (!syncMessages(next)) return false;
-                matched = next.messages.some(
-                  (message) =>
-                    message.sent === true &&
-                    !known.has(message.key) &&
-                    (!text.trim() ||
-                      (message.replyText || messageText(message.content))
-                        .replace(/\s+/g, " ")
-                        .trim()
-                        .includes(text.replace(/\s+/g, " ").trim())),
-                );
-                temporary = null;
+                matched = reconcileSend(item, next);
                 draw();
-                history.scrollTop = history.scrollHeight;
                 return true;
               }),
           },
         );
-        if (!root.isConnected) return;
         if (matched || result?.completed) {
-          if (entry.value === text) entry.value = "";
-          files = [];
-          drawFiles();
-          stopReply();
-          if (!matched)
-            note.textContent =
-              "Надсилання підтверджено. Онови розмову, щоб побачити повідомлення.";
+          if (!matched) setSendStatus(item, "sent", "Надіслано", "check");
         } else if (
-          result?.outcome === "rejected" ||
-          result?.outcome === "failed"
+          ["rejected", "failed", "unavailable", "cancelled"].includes(
+            result?.outcome,
+          )
         ) {
-          note.textContent = "Не вдалося надіслати. Чернетку збережено.";
-        } else if (result?.outcome === "unavailable") {
-          note.textContent = "Інша дія ще виконується або мережа недоступна.";
-        } else if (result?.outcome !== "cancelled") {
-          note.textContent =
-            "Результат невідомий. Онови розмову перед повторним надсиланням.";
-        }
+          setSendStatus(
+            item,
+            "failed",
+            result.outcome === "cancelled" ? "Скасовано" : "Не надіслано",
+            "info",
+          );
+        } else setSendStatus(item, "unknown", "Статус невідомий", "info");
       } catch {
-        note.textContent =
-          "Не вдалося підготувати повідомлення. Чернетку збережено.";
+        setSendStatus(item, "failed", "Не вдалося підготувати", "info");
       } finally {
-        temporary = null;
         sending = false;
-        attach.disabled = !live.composeResourceId;
-        draw();
         updateSend();
       }
     }
+    function reconcileSend(item, next) {
+      const candidates = next.messages.filter(
+        (message) =>
+          message.sent === true &&
+          !item.known.has(message.key) &&
+          comparable(message.replyText || messageText(message.content)) ===
+            comparable(item.text) &&
+          (!item.files.length ||
+            item.text.trim() ||
+            message.content?.metadata?.files > 0) &&
+          (!item.reply || message.quote?.key === item.reply.key),
+      );
+      if (candidates.length !== 1) return false;
+      const message = candidates[0];
+      rendered.set(message.key, { bubble: item.bubble, item });
+      if (!outbox.includes(item)) return false;
+      outbox.splice(outbox.indexOf(item), 1);
+      return true;
+    }
+    function setSendStatus(item, state, label, glyph) {
+      item.state = state;
+      item.bubble.classList.toggle("chat-pending", state === "pending");
+      item.status.replaceChildren(el("span", label), icon(glyph));
+      if (state === "failed")
+        item.status.append(
+          button("Повторити", () => sendMessage(item), "chat-retry"),
+        );
+      if (state === "unknown")
+        item.status.append(
+          button(
+            "Перевірити",
+            async () => {
+              if (sending) return;
+              try {
+                await actions.refreshConversation(root, (next) => {
+                  if (!syncMessages(next)) return false;
+                  if (!reconcileSend(item, next))
+                    note.textContent =
+                      "Надсилання не підтверджено. Перевір розмову в School Today.";
+                  draw();
+                  return true;
+                });
+              } catch {
+                note.textContent = "Не вдалося перевірити розмову.";
+              }
+            },
+            "chat-retry",
+          ),
+        );
+      if (state === "failed" || state === "unknown")
+        item.status.append(
+          chatIcon(
+            "close",
+            "Прибрати локальне повідомлення",
+            () => {
+              outbox.splice(outbox.indexOf(item), 1);
+              draw();
+            },
+            "chat-message-options",
+          ),
+        );
+    }
+    for (const control of [send, bell])
+      control.addEventListener("mousedown", (event) => {
+        if (document.activeElement === entry) event.preventDefault();
+      });
     entry.addEventListener("input", updateSend);
     entry.addEventListener("keydown", (event) => {
       if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
@@ -877,7 +1427,6 @@ export function renderMessenger(
     attach.disabled = !live.composeResourceId;
     if (!live.sendForm) {
       line.hidden = true;
-      extra.hidden = true;
       note.textContent = "Надсилання в цій розмові недоступне.";
     }
     requestAnimationFrame(() => {

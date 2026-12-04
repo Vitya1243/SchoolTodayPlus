@@ -1,8 +1,17 @@
 import { parseDocument, schema } from "./document.mjs";
-import { SECTIONS, SCHOOL_ORIGIN, validateOwnPupil } from "./policy.mjs";
+import {
+  SECTIONS,
+  SCHOOL_ORIGIN,
+  validateOwnPupil,
+  messageModalPath,
+} from "./policy.mjs";
 import { AppError } from "./errors.mjs";
 import * as cheerio from "cheerio";
-import { parseMessages, ownMessageSender } from "./messages.mjs";
+import {
+  parseMessages,
+  ownMessageSender,
+  parseMessageOperation,
+} from "./messages.mjs";
 import { ADAPTER_VERSION } from "./version.mjs";
 import { notificationItems, notificationsHistory } from "./notifications.mjs";
 import { ebookListLink, parseEbooks, readEbookCatalogue } from "./ebooks.mjs";
@@ -39,7 +48,11 @@ function confirmedWallReaction(data, resource) {
     if (
       !match ||
       match[1] !== requested[1] ||
-      ![1, 0, -1, "1", "0", "-1"].includes(kind)
+      !(
+        typeof kind === "number" ||
+        (typeof kind === "string" && /^-?\d+$/.test(kind))
+      ) ||
+      !Number.isSafeInteger(Number(kind))
     )
       return;
     const slot = Number(match[2]);
@@ -61,7 +74,11 @@ export class Features {
   constructor(sessions) {
     this.sessions = sessions;
   }
-  async document(s, url, { force = false, wallReactionToken } = {}) {
+  async document(
+    s,
+    url,
+    { force = false, wallReactionToken, messageOperation } = {},
+  ) {
     const path = new URL(url, SCHOOL_ORIGIN).pathname;
     if (
       (path === "/Messages" || path === "/Messages/SendMessage") &&
@@ -70,6 +87,8 @@ export class Features {
     ) {
       await this.messageIdentity(s);
     }
+    if (messageModalPath.test(path) && !messageOperation)
+      throw new AppError("unclassified-source-route", 409);
     s.client.registerRead(url);
     const r = await s.client.request(url);
     if (!r.contentType.includes("html"))
@@ -91,6 +110,15 @@ export class Features {
           resources: s.resources,
           ownPupil: s.client.ownPupil,
         });
+    }
+    if (messageModalPath.test(path)) {
+      if (new URL(r.url).pathname !== path)
+        throw new AppError("source-document-format-unexpected", 502);
+      return parseMessageOperation(r.text, {
+        url: r.url,
+        resources: s.resources,
+        ownPupil: s.client.ownPupil,
+      });
     }
     const value = (
       new URL(r.url).pathname === "/Messages"
@@ -211,7 +239,7 @@ export class Features {
         id +
         (id === "daybook" ? ":homework-v2" : "") +
         (id === "ebooks" ? ":catalogue-v2" : "") +
-        (id === "messages" ? ":messenger-v2" : "") +
+        (id === "messages" ? ":messenger-v3" : "") +
         (id === "wall"
           ? ":profile-wall-v5"
           : id === "profile"
@@ -518,7 +546,7 @@ export class Features {
         (new URL(r.url).pathname === "/Course/Item" ? ":course-lazy-v1" : "") +
         (new URL(r.url).pathname === "/PupilDaybook" ? ":homework-v2" : "") +
         (["/Messages", "/Messages/LoadMore"].includes(new URL(r.url).pathname)
-          ? ":messenger-v2"
+          ? ":messenger-v3"
           : "") +
         (["/ClassWall", "/ClassWall/LoadMore"].includes(new URL(r.url).pathname)
           ? ":profile-wall-v5"
@@ -542,6 +570,7 @@ export class Features {
                 : this.document(s, r.url, {
                     force,
                     wallReactionToken: r.definition?.wallReactionToken,
+                    messageOperation: r.kind === "message-operation",
                   }),
       { force },
     );
@@ -675,6 +704,7 @@ export class Features {
     )
       return "routine";
     if (
+      messageModalPath.exec(path)?.[1] === "EditMessage" ||
       (path === "/PupilLesson/HomeworkAnswer" &&
         ![values.RemovedFiles].flat().some(Boolean)) ||
       (/^\/Persons\/EditPhoto\/\d+$/.test(path) &&
@@ -875,7 +905,8 @@ export class Features {
             new URL(r.url).pathname,
           ) ||
           /^\/Persons\/EditPhoto\/\d+$/.test(new URL(r.url).pathname) ||
-          new URL(r.url).pathname === wallReactionPath;
+          new URL(r.url).pathname === wallReactionPath ||
+          messageModalPath.test(new URL(r.url).pathname);
         if (refreshSource)
           return {
             completed: false,

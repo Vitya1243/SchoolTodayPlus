@@ -109,9 +109,13 @@ export function profileContactRead(url) {
     [...url.searchParams.keys()].every((key) => key === "type")
   );
 }
+export const messageModalPath =
+  /^\/Messages\/(EditMessage|DeleteMessage)\/([1-9]\d{0,23})$/;
+
 export function knownReadPath(path) {
   return (
     verifiedReads.has(path) ||
+    messageModalPath.test(path) ||
     profileContactPath.test(path) ||
     /^\/Persons\/EditPhoto\/\d+$/.test(path) ||
     (/^\/(?:vendor|js|images|css|uploads|Upload|Files|ObjectFiles)\//.test(
@@ -136,7 +140,9 @@ export function readUrl(value, base = SCHOOL_ORIGIN) {
     url.password
   )
     throw new AppError("external-source-not-proxied");
+  const messageModal = messageModalPath.test(url.pathname) && !url.search;
   if (
+    !messageModal &&
     !reportRead(url) &&
     ((forbidden.test(url.pathname) &&
       url.pathname !== "/Messages/SendMessage") ||
@@ -145,7 +151,10 @@ export function readUrl(value, base = SCHOOL_ORIGIN) {
       ))
   )
     throw new AppError("confirmation-required-for-source-action", 409);
-  if (!knownReadPath(url.pathname))
+  if (
+    !knownReadPath(url.pathname) ||
+    (messageModalPath.test(url.pathname) && !messageModal)
+  )
     throw new AppError("unclassified-source-route", 409);
   if (
     url.pathname === "/ElectronicLibrary/List" &&

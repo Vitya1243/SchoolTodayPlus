@@ -37,12 +37,14 @@ let sentMessages = [],
   messageWrites = 0,
   reacted = false,
   replyContract,
-  sendGate;
+  sendGate,
+  editedMessage,
+  voiceBytes;
 const messageForm = `<form id="main-form" method="post" action="/Messages/SendMessage">
 <input type="hidden" name="SenderID" value="123"><input type="hidden" name="RecipientID" value="456">
 <textarea name="Message"></textarea><input type="checkbox" name="SendPush" value="true"></form>
 <button id="btnSave">Надіслати</button>
-<script>const formData = new FormData(); formData.append("files", file); const path = "/Messages/SendMessage";</script>`;
+<script>const formData = new FormData(); formData.append("files", file); formData.append("audios", blob); const path = "/Messages/SendMessage";</script>`;
 const sourceFiles = new Map();
 test.beforeAll(async () => {
   image = await sharp({
@@ -131,7 +133,7 @@ test.beforeAll(async () => {
         const previous = ownReactions.get(post);
         const changes = [];
         if (previous !== undefined)
-          changes.push({ name: post + "_" + previous, id: 0 });
+          changes.push({ name: post + "_" + previous, id: 2 });
         if (previous === choice) ownReactions.delete(post);
         else {
           ownReactions.set(post, choice);
@@ -155,14 +157,40 @@ test.beforeAll(async () => {
           data.get("RecipientID"),
           data.get("ReplyMessageID"),
         ];
+        if (data.get("Message") === "Невизначене повідомлення")
+          throw new Error("Synthetic interrupted write");
         if (data.get("Message") === "Відхилене повідомлення")
           return Response.json({ status: false });
         await sendGate;
         sentMessages.push(data.get("Message"));
         return Response.json({ status: true });
       }
+      const operation = /^\/Messages\/(EditMessage|DeleteMessage)\/22$/.exec(
+        url.pathname,
+      );
+      if (operation) {
+        const edit = operation[1] === "EditMessage";
+        if (opts.method === "GET")
+          return html(
+            `<form method="post" action="${url.pathname}"><input type="hidden" name="ID" value="22"><input type="hidden" name="IsValid" value="true"><input type="hidden" name="__RequestVerificationToken" value="mock">${edit ? '<textarea name="Text">Гаразд, підготую.</textarea>' : ""}</form>`,
+          );
+        const fields = new URLSearchParams(opts.body);
+        if (
+          fields.get("ID") !== "22" ||
+          fields.get("__RequestVerificationToken") !== "mock"
+        )
+          throw new Error("Wrong message operation");
+        editedMessage = edit ? fields.get("Text") : null;
+        return html("<main><p>Збережено</p></main>");
+      }
       if (url.pathname === "/Messages/SendMessage" && opts.method === "POST") {
         const data = opts.body;
+        const voice = data.get("audios");
+        if (voice) {
+          voiceBytes = Buffer.from(await voice.arrayBuffer());
+          sentMessages.push("voice-fixture");
+          return Response.json({ status: true });
+        }
         if (
           data.get("files")?.name !== "ідеї.txt" ||
           data.get("RecipientID") !== "456"
@@ -194,6 +222,7 @@ test.beforeAll(async () => {
             recipient: url.searchParams.get("recipientID") || "456",
             sent: sentMessages,
             reacted,
+            own: editedMessage,
           }),
         );
       if (opts.method !== "GET") {
@@ -248,6 +277,10 @@ test.beforeAll(async () => {
         return html(nativeWallFixture({ morePage: true, ownReactions }));
       }
       if (url.pathname === "/Persons/EditPhoto/123") return html(photoForm);
+      if (url.pathname === "/sample/voice-message.wav" && voiceBytes)
+        return new Response(voiceBytes, {
+          headers: { "content-type": "audio/wav" },
+        });
       if (
         url.hostname === "schoolappweb.blob.core.windows.net" &&
         url.pathname.startsWith("/sample/")
@@ -1446,6 +1479,7 @@ test("modern messenger reconciles server writes without remounting the conversat
   sentMessages = [];
   messageWrites = 0;
   reacted = false;
+  editedMessage = undefined;
   let release;
   sendGate = new Promise((resolve) => {
     release = resolve;
@@ -1468,6 +1502,17 @@ test("modern messenger reconciles server writes without remounting the conversat
     await expect(roster).toHaveCount(1);
     await search.clear();
     await page.getByRole("button", { name: "Нове повідомлення" }).click();
+    await page.getByRole("button", { name: "Вчителі", exact: true }).click();
+    await expect(
+      page.getByRole("button", { name: "Марта Приклад" }),
+    ).toBeVisible();
+    await page
+      .getByRole("button", { name: "Однокласники", exact: true })
+      .click();
+    await expect(
+      page.getByRole("button", { name: "Богдан Приклад" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Загальні", exact: true }).click();
     await page
       .getByRole("searchbox", { name: "Пошук одержувача" })
       .fill("Назар");
@@ -1493,6 +1538,7 @@ test("modern messenger reconciles server writes without remounting the conversat
     if (info.project.use.hasTouch) {
       const size = page.viewportSize();
       await page.setViewportSize({ width: size.width, height: 470 });
+      await input.fill("Чернетка");
       await input.focus();
       await expect
         .poll(() =>
@@ -1502,23 +1548,47 @@ test("modern messenger reconciles server writes without remounting the conversat
         )
         .toBe(true);
       await capture(page, info, "messenger-compact-viewport");
+      await input.clear();
       await input.blur();
       await page.setViewportSize(size);
     }
     await page.getByRole("button", { name: "Попередні повідомлення" }).click();
     await expect(page.getByText("Раніше в цій розмові.")).toBeVisible();
-    await latest.getByRole("button", { name: "Відповісти" }).click();
+    const start = await latest.boundingBox();
+    await page.mouse.move(start.x + start.width - 24, start.y + 25);
+    await page.mouse.down();
+    await page.mouse.move(start.x + start.width - 92, start.y + 25, {
+      steps: 6,
+    });
+    await page.mouse.up();
     await expect(page.locator(".chat-reply-bar")).toContainText(
       "Марта Приклад",
     );
+    const bell = page.getByRole("button", {
+      name: "Сповістити одержувача",
+      exact: true,
+    });
+    await bell.click();
+    await expect(bell).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      page
+        .getByRole("status")
+        .filter({ hasText: "Одержувач отримає сповіщення" }),
+    ).toBeVisible();
+    await bell.click();
+    await expect(bell).toHaveAttribute("aria-pressed", "false");
     await input.fill("Нова відповідь із прикладу");
     await input.evaluate((node) => {
       window.originalComposer = node;
     });
     await send.click();
     await expect(page.locator(".chat-pending")).toContainText("Надсилаємо");
+    await expect(input).toHaveValue("");
+    await page.locator(".chat-pending").evaluate((node) => {
+      window.pendingBubble = node;
+    });
     await expect(page.locator("#confirmation")).not.toBeVisible();
-    await expect(send).toBeDisabled();
+    await expect(page.locator(".chat-send")).toBeDisabled();
     await expect.poll(() => messageWrites).toBe(1);
     await capture(page, info, "messenger-pending");
     release();
@@ -1532,13 +1602,68 @@ test("modern messenger reconciles server writes without remounting the conversat
       await input.evaluate((node) => window.originalComposer === node),
     ).toBe(true);
     await expect(page.getByText("Раніше в цій розмові.")).toBeVisible();
+    const confirmed = page.locator(".chat-bubble[data-message-key='23']");
+    expect(
+      await confirmed.evaluate((node) => node === window.pendingBubble),
+    ).toBe(true);
+    await confirmed.locator(".chat-quote").click();
+    await expect(latest).toHaveClass(/chat-highlight/);
+    const existing = page.locator(".chat-bubble[data-message-key='22']");
+    const hold = await existing.boundingBox();
+    await page.mouse.move(hold.x + hold.width / 2, hold.y + 12);
+    await page.mouse.down();
+    await expect(
+      page.getByRole("dialog", { name: "Дії з повідомленням" }),
+    ).toBeVisible();
+    await page.mouse.up();
+    await capture(page, info, "messenger-context");
+    await page.getByRole("button", { name: "Редагувати", exact: true }).click();
+    const editor = page.getByRole("textbox", { name: "Текст повідомлення" });
+    await editor.fill("Уточнено у чаті.");
+    await page.getByRole("button", { name: "Зберегти", exact: true }).click();
+    await page.locator("#confirm-action").click();
+    await expect(existing).toContainText("Уточнено у чаті.");
+    await existing.getByRole("button", { name: "Дії з повідомленням" }).click();
+    await page.getByRole("button", { name: "Видалити", exact: true }).click();
+    await page.locator("#confirm-action").click();
+    await expect(existing).toHaveCount(0);
+
     await input.fill("Відхилене повідомлення");
     await send.click();
+    const failed = page
+      .locator(".chat-bubble")
+      .filter({ hasText: "Відхилене повідомлення" });
+    await expect(failed).toContainText("Не надіслано");
+    await expect(input).toHaveValue("");
+    await failed
+      .getByRole("button", { name: "Повторити", exact: true })
+      .click();
+    await expect(failed).toContainText("Не надіслано");
+    expect(messageWrites).toBe(3);
+    await failed
+      .getByRole("button", { name: "Прибрати локальне повідомлення" })
+      .click();
+    await input.fill("Невизначене повідомлення");
+    await send.click();
+    const uncertain = page
+      .locator(".chat-bubble")
+      .filter({ hasText: "Невизначене повідомлення" });
+    await expect(uncertain).toContainText("Статус невідомий");
     await expect(
-      page.getByRole("status").filter({ hasText: "Чернетку збережено" }),
+      uncertain.getByRole("button", { name: "Повторити", exact: true }),
+    ).toHaveCount(0);
+    await uncertain
+      .getByRole("button", { name: "Перевірити", exact: true })
+      .click();
+    await expect(
+      page
+        .getByRole("status")
+        .filter({ hasText: "Надсилання не підтверджено" }),
     ).toBeVisible();
-    await expect(input).toHaveValue("Відхилене повідомлення");
-    expect(messageWrites).toBe(2);
+    expect(messageWrites).toBe(4);
+    await uncertain
+      .getByRole("button", { name: "Прибрати локальне повідомлення" })
+      .click();
     await input.fill("Матеріал із вкладенням");
     const selecting = page.waitForEvent("filechooser");
     await page.getByRole("button", { name: "Додати вкладення" }).click();
@@ -1558,7 +1683,7 @@ test("modern messenger reconciles server writes without remounting the conversat
         .locator(".chat-bubble[data-message-key]")
         .getByText("Матеріал із вкладенням", { exact: true }),
     ).toBeVisible();
-    expect(messageWrites).toBe(3);
+    expect(messageWrites).toBe(5);
     await latest.locator(".chat-reaction-picker > summary").click();
     await latest.getByRole("button", { name: "Додати реакцію 👍" }).click();
     await expect(
@@ -1586,9 +1711,67 @@ test("modern messenger reconciles server writes without remounting the conversat
     await expect(
       page.getByRole("checkbox", { name: "Видалення власних даних" }),
     ).toBeChecked();
-    expect(errors).toEqual([]);
+    expect(errors).toEqual(["502: /api/actions/confirm"]);
   } finally {
     release();
     sendGate = undefined;
   }
+});
+
+test("voice recording produces the native WAV upload and plays it in chat", async ({
+  page,
+  browserName,
+}, info) => {
+  test.skip(browserName !== "chromium", "Chromium synthetic audio source");
+  sentMessages = [];
+  voiceBytes = undefined;
+  editedMessage = undefined;
+  await page.addInitScript(() => {
+    const getUserMedia = async () => {
+      const source = new AudioContext();
+      const oscillator = source.createOscillator();
+      const output = source.createMediaStreamDestination();
+      oscillator.connect(output);
+      oscillator.start();
+      await source.resume();
+      return output.stream;
+    };
+    if (navigator.mediaDevices)
+      Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+        value: getUserMedia,
+      });
+  });
+  const errors = await login(page, false);
+  await page.getByRole("button", { name: "Інше", exact: true }).click();
+  await page.getByRole("button", { name: "Повідомлення", exact: true }).click();
+  await page.locator(".other-conversation").first().click();
+  await page
+    .getByRole("button", { name: "Записати голосове повідомлення" })
+    .click();
+  await expect(page.locator(".chat-record-dot")).toBeVisible();
+  await page.getByRole("button", { name: "Скасувати запис" }).click();
+  await expect(page.locator(".chat-record-dot")).not.toBeVisible();
+  expect(voiceBytes).toBeUndefined();
+  await page
+    .getByRole("button", { name: "Записати голосове повідомлення" })
+    .click();
+  await expect(page.locator(".chat-voice-bar strong")).toHaveText("0:01");
+  await capture(page, info, "chat-recording");
+  await page.getByRole("button", { name: "Завершити запис" }).click();
+  const preview = page.locator(".chat-files .chat-voice-player");
+  await expect(preview).toBeVisible();
+  await page
+    .getByRole("button", { name: "Надіслати повідомлення", exact: true })
+    .click();
+  await expect
+    .poll(() => voiceBytes?.subarray(0, 12).toString("latin1"))
+    .toMatch(/^RIFF....WAVE$/s);
+  const player = page.locator(
+    ".chat-bubble[data-message-key] .chat-voice-player",
+  );
+  await expect(player).toBeVisible();
+  await player.getByRole("button", { name: "Відтворити голосове" }).click();
+  await expect(player.getByRole("button", { name: "Пауза" })).toBeVisible();
+  await capture(page, info, "chat-voice-player");
+  expect(errors).toEqual([]);
 });
