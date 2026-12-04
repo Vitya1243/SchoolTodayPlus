@@ -13,7 +13,10 @@ export const homeworkAttachmentsFixture = `<div class="modal-content"><div class
   <div class="form-group outside-form"><label>Відповідь</label><textarea name="HomeworkAnswer">Особиста відповідь</textarea></div>
   <form method="post" action="/PupilLesson/HomeworkAnswer"><input type="hidden" name="__RequestVerificationToken" value="synthetic-only"><img src="https://schoolappweb.blob.core.windows.net/test/student-only.jpg"></form>
   </div><script>globalThis.untrustedScriptExecuted=true;</script></div>`;
-export function daybookFixture(week = "10.12.2026") {
+export function daybookFixture(week = "10.12.2026", splitHomework = false) {
+  const nextHomework = splitHomework
+    ? '<div><div class="homework-title">Домашнє завдання на майбутнє</div><div class="small text-break">Наступна вправа</div></div>'
+    : "";
   const start = week === "10.19.2026" ? 19 : 12;
   return (
     `<main><form action="/PupilDaybook"><input type="hidden" name="PupilID" value="123"><select name="ClassID"><option value="1" selected>9-А (синтетичний клас)</option></select><select name="SchoolPeriodID"><option value="1" selected>І семестр</option><option value="2">ІІ семестр</option></select></form><form action="/PupilDaybook"><input name="PupilID" type="hidden" value="123"><select name="WeekDay"><option value="10.12.2026" ${week === "10.12.2026" ? "selected" : ""}>12–16 жовтня</option><option value="10.19.2026" ${week === "10.19.2026" ? "selected" : ""}>19–23 жовтня</option></select></form>` +
@@ -24,7 +27,7 @@ export function daybookFixture(week = "10.12.2026") {
           ["Алгебра", "Українська мова", "Біологія"]
             .map(
               (subject, j) =>
-                `<article class="lesson-card"><div class="lesson-time-info"><span class="lesson-number-badge">${j + 1}</span><div><span>${8 + j}:30</span><span>—</span><span>${9 + j}:15</span></div></div><div class="discipline-name">${subject}</div><div class="text-muted"><i class="fa-user-graduate"></i>Викладач із прикладу</div><div class="lesson-topic-box"><div>${j ? "Навчальна тема із прикладу" : "Лінійні рівняння"}</div></div><div><div class="homework-title">Оцінки</div><span class="badge">11</span></div><div class="homework-column"><div class="homework-title">Домашнє завдання</div><p>${i === 1 && j === 0 ? longHomework : "Опрацюй тему та виконай вправи 21–24."}</p><a href="https://schoolappweb.blob.core.windows.net/test/synthetic.txt" download>Файл завдання</a></div><button class="btnAnswer ${j === 1 ? "btn-success" : ""}" data-url="/PupilLesson/HomeworkAnswer?id=${123 + j}">Відповідь</button><button class="btnTest" data-url="/PupilLesson/LessonView?id=${123 + j}">Деталі</button></article>`,
+                `<article class="lesson-card"><div class="lesson-time-info"><span class="lesson-number-badge">${j + 1}</span><div><span>${8 + j}:30</span><span>—</span><span>${9 + j}:15</span></div></div><div class="discipline-name">${subject}</div><div class="text-muted"><i class="fa-user-graduate"></i>Викладач із прикладу</div><div class="lesson-topic-box"><div>${j ? "Навчальна тема із прикладу" : "Лінійні рівняння"}</div></div><div><div class="homework-title">Оцінки</div><span class="badge">11</span></div><div class="homework-column">${splitHomework ? "<div>" : ""}<div class="homework-title">${splitHomework ? "Домашнє завдання на сьогодні" : "Домашнє завдання"}</div><p>${i === 1 && j === 0 ? longHomework : "Опрацюй тему та виконай вправи 21–24."}</p><a href="https://schoolappweb.blob.core.windows.net/test/synthetic.txt" download>Файл завдання</a>${splitHomework ? "</div>" : ""}${nextHomework}</div><button class="btnAnswer ${j === 1 ? "btn-success" : ""}" data-url="/PupilLesson/HomeworkAnswer?id=${123 + j}">Відповідь</button><button class="btnTest" data-url="/PupilLesson/LessonView?id=${123 + j}">Деталі</button></article>`,
             )
             .join("") +
           `</section>`,

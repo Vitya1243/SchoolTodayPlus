@@ -2782,6 +2782,40 @@ textarea {
   background: var(--homework-done-bg);
   box-shadow: inset 0 0 0 1px var(--homework-done-border);
 }
+/* The visible parts share the outer stroke and a single divider. */
+.daybook-view .homework-split {
+  border-width: 0;
+}
+.daybook-view .homework-split > .homework-part {
+  --homework-part-border: var(--homework-border);
+  border: 1px solid var(--homework-part-border);
+  border-radius: inherit;
+}
+.daybook-view .homework-split > .homework-part.homework-completed {
+  --homework-part-border: var(--homework-done-border);
+  box-shadow: none;
+}
+.daybook-view
+  .homework-split
+  > .homework-part:has(~ .homework-part:not([hidden])) {
+  border-bottom-width: 0;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.daybook-view
+  .homework-split
+  > .homework-part:not([hidden])
+  ~ .homework-part:not([hidden]) {
+  border-top-color: var(--homework-part-border);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+.daybook-view
+  .homework-split
+  > .homework-part.homework-completed:not([hidden])
+  ~ .homework-part:not([hidden]) {
+  border-top-color: var(--homework-done-border);
+}
 .homework-direction {
   display: flex;
   align-items: center;
@@ -6672,7 +6706,8 @@ html.chat-screen,
 .homework-part {
   transition:
     background-color 235ms ease,
-    box-shadow 235ms ease;
+    box-shadow 235ms ease,
+    border-color 235ms ease;
 }
 .homework-direction {
   transition: color 180ms ease-out;

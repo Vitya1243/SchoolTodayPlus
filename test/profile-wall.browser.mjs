@@ -25,6 +25,7 @@ const authForm = (fields = loginFields, extra = "") =>
   "</form>";
 let releaseLogin;
 let pausedWeek;
+let splitHomework = false;
 let app, image;
 let rejectedWrites = 0;
 const ownReactions = new Map();
@@ -140,7 +141,7 @@ test.beforeAll(async () => {
       if (url.pathname === "/PupilDaybook") {
         const week = url.searchParams.get("WeekDay") || undefined;
         if (week === "10.19.2026") await pausedWeek;
-        return html(daybookFixture(week));
+        return html(daybookFixture(week, splitHomework));
       }
       if (url.pathname === "/PupilLesson/HomeworkAnswer")
         return html(
@@ -1215,4 +1216,84 @@ test("tab selection retargets immediately and performance keeps marks and histor
   await tabs.getByRole("button", { name: "Щоденник" }).press("Enter");
   await expect(page.locator(".lesson-list")).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test("split homework shares one outline in every completion state", async ({
+  page,
+}, info) => {
+  splitHomework = true;
+  try {
+    await page.clock.setFixedTime(new Date("2026-10-12T12:00:00Z"));
+    const errors = await login(page, false);
+    const block = page.locator(".daybook-view .homework-split").first();
+    const current = block.locator(
+      '[data-homework-direction="current"] .homework-toggle',
+    );
+    const next = block.locator(
+      '[data-homework-direction="next"] .homework-toggle',
+    );
+    const outline = () =>
+      block.evaluate((node) => {
+        const [top, bottom] = [...node.querySelectorAll(".homework-part")].map(
+          (part) => getComputedStyle(part),
+        );
+        return {
+          outer: getComputedStyle(node).borderLeftWidth,
+          widths: [
+            top.borderLeftWidth,
+            top.borderRightWidth,
+            top.borderTopWidth,
+            top.borderBottomWidth,
+            bottom.borderTopWidth,
+            bottom.borderBottomWidth,
+          ],
+          radii: [
+            top.borderTopLeftRadius,
+            top.borderBottomLeftRadius,
+            bottom.borderTopLeftRadius,
+            bottom.borderBottomLeftRadius,
+          ],
+          colors: [
+            top.borderLeftColor,
+            bottom.borderTopColor,
+            bottom.borderLeftColor,
+          ],
+          shadows: [top.boxShadow, bottom.boxShadow],
+        };
+      });
+    await expect(next).toBeVisible();
+    const neutral = (await outline()).colors[0];
+    await current.click();
+    await expect(current).toHaveAttribute("aria-pressed", "true");
+    await expect
+      .poll(async () => (await outline()).colors[0])
+      .not.toBe(neutral);
+    // Screenshot with animations disabled settles the border-color transition.
+    await capture(page, info, "homework-current");
+    const done = (await outline()).colors[0];
+    const geometry = {
+      outer: "0px",
+      widths: ["1px", "1px", "1px", "0px", "1px", "1px"],
+      radii: ["9px", "0px", "0px", "9px"],
+      shadows: ["none", "none"],
+    };
+    expect(await outline()).toEqual({
+      ...geometry,
+      colors: [done, done, neutral],
+    });
+    await next.click();
+    await expect(next).toHaveAttribute("aria-pressed", "true");
+    await expect
+      .poll(outline)
+      .toEqual({ ...geometry, colors: [done, done, done] });
+    await current.click();
+    await expect(current).toHaveAttribute("aria-pressed", "false");
+    await expect
+      .poll(outline)
+      .toEqual({ ...geometry, colors: [neutral, done, done] });
+    await capture(page, info, "homework-next");
+    expect(errors).toEqual([]);
+  } finally {
+    splitHomework = false;
+  }
 });
