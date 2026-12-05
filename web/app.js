@@ -91,7 +91,73 @@ let clientToken = boot.clientToken || sessionStorage.getItem("vtodayClient");
 let csrf = boot.csrf;
 let session;
 let current;
-let history = [];
+const historyId = window.history.state?.appHistory || crypto.randomUUID();
+let historyBranch = window.history.state?.branch || 0;
+let visibleEntry;
+let historyJump;
+let buttonBack = false;
+function ownedEntry(state = window.history.state) {
+  return state?.appHistory === historyId &&
+    Number.isSafeInteger(state.depth) &&
+    state.depth >= 0 &&
+    state.target
+    ? state
+    : null;
+}
+function appEntry(state) {
+  const entry = ownedEntry(state);
+  return entry?.scope === session?.cacheScope ? entry : null;
+}
+function moveHistory(delta) {
+  if (!delta) return Promise.resolve();
+  if (historyJump) return historyJump.promise;
+  let resolve;
+  const promise = new Promise((done) => (resolve = done));
+  historyJump = { promise, resolve };
+  window.history.go(delta);
+  return promise;
+}
+async function resetHistory(version) {
+  if (historyJump) await historyJump.promise;
+  const depth = ownedEntry()?.depth || 0;
+  // Replace the shared root only after leaving this tab's detail entries.
+  if (depth) await moveHistory(-depth);
+  if (version !== navigationVersion) return false;
+  historyBranch++;
+  return true;
+}
+function writeHistory({ push = false, scroll } = {}) {
+  if (!current || historyJump) return;
+  const entry = appEntry();
+  visibleEntry = {
+    appHistory: historyId,
+    branch: historyBranch,
+    depth: (entry?.depth || 0) + (push ? 1 : 0),
+    scope: session.cacheScope,
+    target: { ...current },
+    scroll: scroll ?? window.scrollY,
+  };
+  window.history[push ? "pushState" : "replaceState"](
+    visibleEntry,
+    "",
+    current.id === "laboratory"
+      ? "#profile/laboratory"
+      : "#" + primaryFor(current),
+  );
+  $("back").hidden = !visibleEntry.depth || !!current.lesson;
+}
+function saveHistoryPosition() {
+  const entry = appEntry();
+  const scroll = lessonSheet.open ? panelScroll : window.scrollY;
+  if (
+    lastResult &&
+    entry &&
+    entry.branch === visibleEntry?.branch &&
+    entry.depth === visibleEntry.depth &&
+    Math.abs(entry.scroll - scroll) > 0.5
+  )
+    writeHistory({ scroll });
+}
 let offline = false;
 let pendingConfirmation = null;
 let actionBusy = false;
@@ -277,6 +343,7 @@ function readTarget(target, refresh = false, { background = false } = {}) {
   return task;
 }
 function pendingView(target) {
+  saveHistoryPosition();
   stashView();
   closeLessonPanel();
   lastResult = null;
@@ -808,7 +875,7 @@ async function showSession() {
     $("confirmation-notice").textContent = "";
     navigationVersion++;
     current = null;
-    history = [];
+    visibleEntry = null;
     $("view").replaceChildren();
     if (!session.form)
       session = await api("/api/auth/prepare", { method: "POST", data: {} });
@@ -891,7 +958,7 @@ async function showSession() {
       accountClass = "";
       preferences = { showWeekends: false };
       current = null;
-      history = [];
+      visibleEntry = null;
       authenticatedScope = session.cacheScope;
       clearLaboratoryReads(session);
       memory.clear();
@@ -943,21 +1010,22 @@ async function showSession() {
     backgroundTimer = setTimeout(startBackground, 750);
   }
 }
-function navigateLaunch() {
+async function navigateLaunch() {
   // A URL fragment is an explicit root link, never an IndexedDB route restore.
   // Push resolution below remains authoritative, including its exact date/grade.
   const hash = launchHash;
-  if (["laboratory", "profile/laboratory"].includes(hash))
+  if (["laboratory", "profile/laboratory"].includes(hash)) {
+    const target = appEntry()?.target;
+    await navigate(rootTarget("profile"), { reset: true });
     return navigate(
-      window.history.state?.scope === session?.cacheScope &&
-        window.history.state?.target?.id === "laboratory"
-        ? window.history.state.target
-        : rootTarget("laboratory"),
+      target?.id === "laboratory" ? target : rootTarget("laboratory"),
     );
+  }
   const id = ["daybook", "diary", "other", "profile"].includes(hash)
     ? hash
     : "daybook";
   return navigate(rootTarget(id), {
+    reset: true,
     launchDay:
       id === "daybook"
         ? launchDay(todayISO(), preferences.showWeekends)
@@ -987,6 +1055,8 @@ async function navigate(
   {
     refresh = false,
     back = false,
+    reset = false,
+    returnEntry,
     quiet = false,
     direction = 0,
     gradeLink,
@@ -996,30 +1066,31 @@ async function navigate(
   const laboratoryRoot = $("view").querySelector(".lab-workspace");
   if (
     laboratoryRoot?.beforeLeave &&
-    !quiet &&
+    (!quiet || returnEntry) &&
     !(await laboratoryRoot.beforeLeave())
   ) {
-    if (target.fromPop)
-      window.history.pushState(
-        {
-          target: { ...current },
-          scope: session.cacheScope,
-          depth: history.length,
-        },
-        "",
-        "#profile/laboratory",
-      );
+    if (returnEntry && visibleEntry)
+      await moveHistory(visibleEntry.depth - returnEntry.depth);
     return;
   }
   if (target.id === "laboratory")
     target = session?.authenticated
       ? { ...target, type: "local", primary: "profile" }
-      : { ...rootTarget("profile"), fromPop: target.fromPop };
-  if (target.type === "diary-week")
-    return openDiaryWeek(target, { refresh, back, quiet, direction });
+      : rootTarget("profile");
+  if (
+    target.type === "diary-week" &&
+    !target.lesson &&
+    (!returnEntry ||
+      !(memory.peek(target) || memory.views.has(routeKey(target))))
+  )
+    return openDiaryWeek(target, {
+      refresh,
+      reset,
+      returnEntry,
+      quiet,
+      direction,
+    });
   diaryWeeks.cancelQueued();
-  const fromPop = !!target.fromPop;
-  const hadCurrent = !!current;
   const version = ++navigationVersion;
   if (!quiet) message("");
   $("refresh").disabled = true;
@@ -1051,7 +1122,7 @@ async function navigate(
         memory.clear();
         diaryWeeks.clear();
         current = null;
-        history = [];
+        visibleEntry = null;
         target = rootTarget("daybook");
         key = "section:daybook";
       }
@@ -1060,8 +1131,17 @@ async function navigate(
       authenticatedScope = recovered.cacheScope;
       scope = recovered.cacheScope;
     }
-    let remembered = !refresh && memory.peek(target);
+    const savedView = returnEntry && memory.views.get(routeKey(target));
+    const cachedWeek =
+      target.type === "diary-week" &&
+      diaryWeeks.get(target.context, target.week);
+    let remembered =
+      !refresh &&
+      (memory.peek(target) ||
+        (savedView && { result: savedView.result, offline }) ||
+        (cachedWeek && { result: cachedWeek, offline }));
     revalidate =
+      !returnEntry &&
       !["local", "personal-week"].includes(target.type) &&
       !!remembered &&
       (!memory.get(target) || remembered.offline);
@@ -1208,6 +1288,7 @@ async function navigate(
       diaryWeeks.remember(weekContext(result.value), week, result);
     return openDiaryWeek(diaryWeekTarget(result.value, launchDate), {
       quiet: true,
+      reset,
     });
   }
   const beforePersonal = result;
@@ -1261,49 +1342,41 @@ async function navigate(
     const match = resolveGradeLink(result.value, gradeLink);
     target = { ...target, subject: match.subject, gradeTarget: gradeLink };
   }
+  if (reset && !(await resetHistory(version))) return;
+  if (historyJump) await historyJump.promise;
+  if (version !== navigationVersion) return;
   const hadVisibleContent = !!lastResult;
+  if (!returnEntry && !reset) saveHistoryPosition();
   stashView();
   const oldKey = current && routeKey(current);
   const retainedScroll = lessonSheet.open ? panelScroll : window.scrollY;
   closeLessonPanel();
-  if (current && !back) history.push(current);
+  const push =
+    !!current &&
+    !back &&
+    !reset &&
+    !returnEntry &&
+    (oldKey !== routeKey(target) || current.lesson !== target.lesson);
   current = { ...target };
-  delete current.fromPop;
   display(result, {
     direction,
     animate: !quiet && oldKey !== routeKey(current),
+    preserveFilters: !!returnEntry,
     scroll:
-      refresh || (hadVisibleContent && oldKey === routeKey(current))
+      returnEntry?.scroll ??
+      (refresh || (hadVisibleContent && oldKey === routeKey(current))
         ? retainedScroll
-        : undefined,
+        : undefined),
   });
+  writeHistory({ push });
   if (offline)
     message(
       "Офлайн: показано останні збережені дані. Операції запису недоступні.",
     );
-  $("back").hidden =
-    (!history.length &&
-      !target.subject &&
-      !settingsTitles[target.id] &&
-      target.id !== "laboratory") ||
-    (!target.subject &&
-      !settingsTitles[target.id] &&
-      target.type !== "resource" &&
-      ["daybook", "diary", "profile", "other"].includes(target.id));
-  if (!fromPop)
-    window.history[back || !hadCurrent ? "replaceState" : "pushState"](
-      {
-        target: { ...current },
-        scope: session.cacheScope,
-        depth: history.length,
-      },
-      "",
-      target.id === "laboratory"
-        ? "#profile/laboratory"
-        : "#" + primaryFor(target),
-    );
-  if (result.value.kind === "daybook") updatePersonalInBackground();
+  if (result.value.kind === "daybook" && !returnEntry)
+    updatePersonalInBackground();
   if (
+    !returnEntry &&
     revalidate &&
     session.authenticated &&
     navigator.onLine &&
@@ -1399,7 +1472,8 @@ async function openDiaryWeek(
   target,
   {
     refresh = false,
-    back = false,
+    reset = false,
+    returnEntry,
     quiet = false,
     direction = 0,
     calendarGesture = false,
@@ -1408,8 +1482,9 @@ async function openDiaryWeek(
   const version = ++navigationVersion,
     scope = session.cacheScope;
   const gestureLoadAt = calendarGesture ? performance.now() + 120 : null;
-  const fromPop = !!target.fromPop,
-    hadCurrent = !!current;
+  if (reset && !(await resetHistory(version))) return;
+  if (historyJump) await historyJump.promise;
+  if (version !== navigationVersion) return;
   diaryWeeks.cancelQueued();
   let result = diaryWeeks.get(target.context, target.week);
   const template = result?.value || diaryTemplate || lastResult?.value;
@@ -1434,10 +1509,7 @@ async function openDiaryWeek(
     message(offline ? "Офлайн: показано збережені дані та власні уроки." : "");
   stashView();
   closeLessonPanel();
-  if (current && !back && routeKey(current) !== routeKey(target))
-    history.push(current);
   current = { ...target };
-  delete current.fromPop;
   const route = current;
   if (!result) result = preview;
   display(result, {
@@ -1447,15 +1519,11 @@ async function openDiaryWeek(
     calendarGesture,
     // A data selection during native calendar momentum must not scroll the
     // containing page (Safari can interrupt the inner scroller when it does).
-    scroll: quiet || calendarGesture ? window.scrollY : undefined,
+    scroll:
+      returnEntry?.scroll ??
+      (quiet || calendarGesture ? window.scrollY : undefined),
   });
-  $("back").hidden = true;
-  if (!fromPop)
-    window.history[back || !hadCurrent ? "replaceState" : "pushState"](
-      { target: { ...current }, scope, depth: history.length },
-      "",
-      "#daybook",
-    );
+  writeHistory();
   const active = () =>
     version === navigationVersion &&
     (session.authenticated || offline) &&
@@ -1497,9 +1565,11 @@ async function openDiaryWeek(
   }
   if (
     target.personalOnly ||
-    (!refresh && result.value.homeworkSchema === 2 && diaryWeeks.fresh(result))
+    (!refresh &&
+      result.value.homeworkSchema === 2 &&
+      ((!result.value.weekLoading && returnEntry) || diaryWeeks.fresh(result)))
   ) {
-    updatePersonalInBackground();
+    if (!returnEntry) updatePersonalInBackground();
     return;
   }
   const key = diaryWeekKey(target.context, target.week);
@@ -1857,6 +1927,7 @@ function display(
     scroll,
     calendarGesture = false,
     motionKind,
+    preserveFilters = false,
   } = {},
 ) {
   const previousResult = lastResult;
@@ -1900,6 +1971,12 @@ function display(
     : null;
   if (gradeMatch) current.subject = gradeMatch.subject;
   if (result.value.kind === "daybook") {
+    if (
+      current.type === "diary-week" &&
+      !result.value.weekLoading &&
+      !result.value.weekError
+    )
+      memory.put(current, result, offline);
     accountClass = result.value.classLabel || accountClass;
     const chosen = selectedDay(
       {
@@ -1977,7 +2054,7 @@ function display(
   )
     updateDaybook(node, result.value, actions, current.day);
   const changed = $("view").firstElementChild !== node;
-  if (reuse) resetReadFilters(node);
+  if (reuse && !preserveFilters) resetReadFilters(node);
   if (changed) $("view").replaceChildren(node);
   if (reuse)
     for (const image of node.querySelectorAll("img")) image.refreshImage?.();
@@ -1990,6 +2067,10 @@ function display(
   node.querySelector(".other-report-progress")?.mountReport?.();
   node.querySelector(".messenger")?.mount?.();
   if (node.matches(".messenger")) node.mount?.();
+  const localView = $("view").querySelector(
+    ".messenger,.report-browser,.course-browser",
+  );
+  localView?.restoreLocalView?.(current.localView);
   refreshHomeworkUI(node, actions);
   if (current.id === "laboratory") {
     const scope = session.cacheScope;
@@ -2006,10 +2087,7 @@ function display(
             remember: (view) => {
               if (!node.isConnected || !isCurrent()) return;
               current.laboratory = { ...view };
-              window.history.replaceState(
-                { ...window.history.state, target: { ...current } },
-                "",
-              );
+              writeHistory();
             },
             navigate: (view, { replace = false } = {}) =>
               navigate(
@@ -2018,7 +2096,14 @@ function display(
                   laboratory: view,
                   context: "lab:" + view.type + ":" + (view.id || ""),
                 },
-                { back: replace, direction: 1 },
+                {
+                  back:
+                    replace ||
+                    (!!current.laboratory &&
+                      ["courses", "record"].includes(current.laboratory.type) &&
+                      ["courses", "record"].includes(view.type)),
+                  direction: 1,
+                },
               ).catch(showError),
           });
       })
@@ -2201,8 +2286,13 @@ async function applyFilter(id, values, { edgeDay } = {}) {
       () => {},
     );
     if (version !== navigationVersion) return;
+    saveHistoryPosition();
     stashView();
-    if (current) history.push(current);
+    // Opening a thread replaces the transient picker. Its Back still goes to the inbox.
+    const fromRecipientPicker = current.localView === "contacts";
+    const push =
+      !fromRecipientPicker &&
+      (result.value.kind !== "daybook" || (appEntry()?.depth || 0) > 0);
     current = target;
     memory.put(current, result, false);
     display(result, {
@@ -2217,16 +2307,7 @@ async function applyFilter(id, values, { edgeDay } = {}) {
           : 0,
     });
     if (result.value.kind === "daybook") updatePersonalInBackground();
-    $("back").hidden = false;
-    window.history.pushState(
-      {
-        target: { ...current },
-        scope: session.cacheScope,
-        depth: history.length,
-      },
-      "",
-      "#" + oldPrimary,
-    );
+    writeHistory({ push });
   } catch (e) {
     if (version === navigationVersion) showError(e);
   } finally {
@@ -2244,7 +2325,7 @@ async function openTab(target, options) {
   pendingTabIntent = intent;
   nav(session.sections); // Move the highlight before any data read can await.
   try {
-    const read = navigate(target, options);
+    const read = navigate(target, { ...options, reset: true });
     intent.version = navigationVersion;
     await read;
   } catch (e) {
@@ -2271,21 +2352,15 @@ async function openTab(target, options) {
   }
 }
 const actions = {
-  backSection: (id) => {
-    const target = {
-      type: ["other", "laboratory"].includes(id) ? "local" : "section",
-      id,
-      primary: "other",
-    };
-    if (id === "messages") {
-      const node = memory.views.get(routeKey(target))?.node;
-      (node?.matches(".messenger")
-        ? node
-        : node?.querySelector(".messenger")
-      )?.toConversationList?.();
-    }
-    navigate(target, { back: true, direction: -1 }).catch(showError);
+  localView: (node, view) => {
+    if (!current || !$("view").contains(node) || historyJump) return;
+    saveHistoryPosition();
+    current = { ...current, localView: view };
+    node.restoreLocalView(view, true);
+    window.scrollTo(0, 0);
+    writeHistory({ push: true });
   },
+  goBack: () => goBack(),
   messengerView: (node) => {
     if (!$("view").contains(node) || lastResult?.value.kind !== "messages")
       return;
@@ -2297,7 +2372,6 @@ const actions = {
       heading.replaceChildren(node.titleAvatar, el("span", node.pageTitle));
       node.titleAvatar.loadPhoto?.();
     } else heading.textContent = node.pageTitle;
-    $("back").hidden = false;
     $("back").setAttribute("aria-label", thread ? "До списку розмов" : "Назад");
   },
   readReportYear: async (id, values) => {
@@ -2503,7 +2577,10 @@ const actions = {
         openTab(rootTarget(id));
       return;
     }
-    openTab(memory.tabs.get(id) || rootTarget(id), { direction });
+    openTab(
+      id === "daybook" ? memory.tabs.get(id) || rootTarget(id) : rootTarget(id),
+      { direction },
+    );
   },
   section: (id) =>
     navigate({
@@ -2544,10 +2621,7 @@ const actions = {
       window.scrollY,
     );
     memory.tabs.set(primaryFor(current), { ...current });
-    window.history.replaceState(
-      { ...window.history.state, target: { ...current } },
-      "",
-    );
+    writeHistory();
     motion(document.querySelector(".lesson-list"), {
       direction,
       kind: "day",
@@ -2587,7 +2661,7 @@ const actions = {
           route?.lesson
         ) {
           focusLessonTrigger(route.lesson);
-          window.history.back();
+          goBack();
         }
       })
       .finally(() => {
@@ -2820,46 +2894,13 @@ $("refresh").addEventListener("click", async () => {
   if (current)
     navigate(current, { refresh: true, back: true }).catch(showError);
 });
-$("back").addEventListener("click", () => {
-  if (
-    current?.id === "laboratory" &&
-    (!current.laboratory ||
-      ["courses", "record"].includes(current.laboratory.type)) &&
-    history.at(-1)?.id !== "profile"
-  ) {
-    navigate(rootTarget("profile"), { back: true, direction: -1 }).catch(
-      showError,
-    );
-    return;
-  }
-  if (
-    $("view")
-      .querySelector(".messenger,.report-browser,.course-browser")
-      ?.localBack?.()
-  )
-    return;
-  if (current?.subject && primaryFor(current) === "diary") {
-    const target = { ...current };
-    delete target.subject;
-    delete target.gradeTarget;
-    navigate(target, { back: true, direction: -1 }).catch(showError);
-    return;
-  }
-  if (settingsTitles[current?.id]) {
-    const target =
-      current.id === "settings"
-        ? rootTarget("profile")
-        : { type: "local", id: "settings", primary: "profile" };
-    navigate(target, { back: true, direction: -1 }).catch(showError);
-    return;
-  }
-  if (window.history.state?.scope === session?.cacheScope) {
+function goBack() {
+  if (!historyJump && !buttonBack && visibleEntry?.depth > 0) {
+    buttonBack = true;
     window.history.back();
-    return;
   }
-  const target = history.pop();
-  if (target) navigate(target, { back: true }).catch(showError);
-});
+}
+$("back").addEventListener("click", goBack);
 function cancelPending() {
   pendingConfirmation?.finish?.({ outcome: "cancelled" });
   if (pendingConfirmation && pendingConfirmation.scope === session?.cacheScope)
@@ -3005,9 +3046,10 @@ async function logout() {
   activitySession(api, null);
   navigationVersion++;
   current = null;
-  history = [];
+  visibleEntry = null;
   try {
     await api("/api/auth/logout", { method: "POST", data: {} });
+    await resetHistory(navigationVersion);
     session.authenticated = false;
     $("workspace").classList.add("login-departure");
     reads.clear();
@@ -3076,31 +3118,62 @@ window.addEventListener("offline", () => {
   }
 });
 window.addEventListener("popstate", (event) => {
+  const animate = buttonBack;
+  buttonBack = false;
+  if (historyJump) {
+    const jump = historyJump;
+    historyJump = null;
+    jump.resolve();
+    return;
+  }
+  if (!(session?.authenticated || offline)) return;
+  const entry = appEntry(event.state);
+  if (!entry || entry.branch !== historyBranch) {
+    // Tab changes leave a native Forward entry until the next drill-down.
+    if (entry?.depth) void moveHistory(-entry.depth);
+    else writeHistory();
+    return;
+  }
   const previous = current;
-  const depth = event.state?.depth || 0;
-  const direction = Math.sign(depth - history.length);
-  history = history.slice(0, depth);
-  const target =
-    event.state?.scope === session?.cacheScope
-      ? event.state.target
-      : ["laboratory", "profile/laboratory"].includes(location.hash.slice(1))
-        ? rootTarget("laboratory")
-        : rootTarget("daybook");
-  if (session?.authenticated || offline)
-    navigate({ ...target, fromPop: true }, { back: true, direction })
-      .then(() => {
-        // The diary may replace the trigger after the dialog restores focus.
-        if (
-          previous?.lesson &&
-          current &&
-          !current.lesson &&
-          current.day === previous.day &&
-          routeKey(current) === routeKey(previous) &&
-          !document.querySelector("dialog[open]")
-        )
-          focusLessonTrigger(previous.lesson);
-      })
-      .catch(showError);
+  if (
+    previous &&
+    routeKey(previous) === routeKey(entry.target) &&
+    previous.lesson === entry.target.lesson &&
+    previous.localView !== entry.target.localView
+  ) {
+    const node = $("view").querySelector(
+      ".messenger,.report-browser,.course-browser",
+    );
+    if (node?.restoreLocalView) {
+      current = { ...entry.target };
+      node.restoreLocalView(current.localView, animate);
+      window.scrollTo(0, entry.scroll || 0);
+      writeHistory();
+      return;
+    }
+  }
+  navigate(entry.target, {
+    back: true,
+    returnEntry: entry,
+    quiet: !animate,
+    direction: Math.sign(entry.depth - (visibleEntry?.depth || 0)),
+  })
+    .then(() => {
+      if (
+        previous?.lesson &&
+        current &&
+        !current.lesson &&
+        current.day === previous.day &&
+        routeKey(current) === routeKey(previous) &&
+        !document.querySelector("dialog[open]")
+      )
+        focusLessonTrigger(previous.lesson);
+    })
+    .catch((error) => {
+      if (visibleEntry && appEntry()?.depth === entry.depth)
+        void moveHistory(visibleEntry.depth - entry.depth);
+      showError(error);
+    });
 });
 async function cachedLaunch() {
   const scope = await offlineScope().catch(() => null);

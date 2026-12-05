@@ -93,7 +93,8 @@ export function renderMessenger(
   { preview, empty, formNodes },
 ) {
   const root = el("div", undefined, "other-ui other-messages messenger");
-  let mode = "list";
+  let mode = "list",
+    listNodes;
   const photoLists = new Map();
   const identity = (name) =>
     (
@@ -310,13 +311,21 @@ export function renderMessenger(
   function paintList() {
     mode = "list";
     root.classList.remove("chat-active");
+    if (listNodes) {
+      root.replaceChildren(...listNodes);
+      root.mount();
+      return;
+    }
     const bar = el("div", undefined, "chat-list-heading");
     bar.append(
       el("h2", "Розмови"),
       chatIcon(
         "compose",
         "Нове повідомлення",
-        () => switchView(contacts),
+        () =>
+          actions.localView
+            ? actions.localView(root, "contacts")
+            : switchView(contacts),
         "chat-new-message",
       ),
     );
@@ -326,6 +335,7 @@ export function renderMessenger(
     search.setAttribute("aria-label", "Пошук розмови");
     const list = el("div", undefined, "other-conversations");
     root.replaceChildren(bar, filterBox(search), list);
+    listNodes = [...root.childNodes];
     const draw = () => {
       list.replaceChildren();
       for (const item of model.conversations || []) {
@@ -1657,7 +1667,13 @@ export function renderMessenger(
     root.mountThread?.();
     actions.messengerView?.(root);
   };
-  root.toConversationList = () => switchView(paintList);
+  root.restoreLocalView = (view, animate = false) => {
+    if (mode === "thread" || mode === (view === "contacts" ? view : "list"))
+      return;
+    const paint = view === "contacts" ? contacts : paintList;
+    if (animate) switchView(paint);
+    else paint();
+  };
   if (options.type === "resource") paintThread();
   else paintList();
   requestAnimationFrame(() => root.mount());

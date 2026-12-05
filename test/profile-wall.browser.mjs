@@ -407,6 +407,90 @@ test("touch hides automatic focus rings and keyboard navigation restores them", 
   expect(errors).toEqual([]);
 });
 
+test("native Back and the app button share a branch without stacking tabs or weeks", async ({
+  page,
+}, info) => {
+  await page.clock.setFixedTime(new Date("2026-10-12T12:00:00Z"));
+  const errors = await login(page, false);
+  const tabs = page.getByRole("navigation", { name: "Основні розділи" });
+  const back = page.locator("#back");
+  const title = page.locator("#view-title");
+  let profileReads = 0;
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/sections/profile")
+      profileReads++;
+  });
+  const stack = () =>
+    page.evaluate(() => [history.length, history.state?.depth]);
+  await expect.poll(async () => (await stack())[1]).toBe(0);
+  const [initialLength] = await stack();
+  await page.evaluate(() => {
+    window.navigationTestDocument = document;
+  });
+  await tabs.getByRole("button", { name: "Профіль" }).click();
+  const settings = page.getByRole("button", {
+    name: "Налаштування SchoolToday+",
+  });
+  await expect(settings).toBeVisible();
+  await expect(back).toBeHidden();
+  expect(await stack()).toEqual([initialLength, 0]);
+  const beforeBack = profileReads;
+  await settings.click();
+  await expect(title).toHaveText("Налаштування SchoolToday+");
+  const appearance = page.getByRole("button", {
+    name: "Оформлення",
+    exact: true,
+  });
+  await page.locator("#view > :first-child").evaluate((node) => {
+    node.style.minHeight = "160vh";
+    window.scrollTo(0, 85);
+  });
+  const scroll = () => page.evaluate(() => window.scrollY);
+  await expect.poll(scroll).toBe(85);
+  await appearance.evaluate((node) => node.click());
+  await expect(title).toHaveText("Оформлення");
+  expect(await stack()).toEqual([initialLength + 2, 2]);
+  await page.goBack();
+  await expect(appearance).toBeVisible();
+  await expect.poll(scroll).toBe(85);
+  await expect.poll(async () => (await stack())[1]).toBe(1);
+  await back.click();
+  await expect(settings).toBeVisible();
+  await expect(back).toBeHidden();
+  expect(profileReads).toBe(beforeBack);
+  await page.goForward();
+  await expect(appearance).toBeVisible();
+  await tabs.getByRole("button", { name: "Щоденник" }).click();
+  await expect(page.locator(".daybook-view")).toBeVisible();
+  await expect.poll(async () => (await stack())[1]).toBe(0);
+  await expect(back).toBeHidden();
+  const [rootLength] = await stack();
+  await page.getByRole("button", { name: "Наступний тиждень" }).click();
+  await expect(
+    page.locator('.date-button[data-day="2026-10-19"]'),
+  ).toBeVisible();
+  expect(await stack()).toEqual([rootLength, 0]);
+  await expect(back).toBeHidden();
+  // A stale Forward entry from the previous tab is ignored and the native
+  // position returns to the current root without mounting the settings page.
+  await page.evaluate(() => {
+    window.navigationPopCount = 0;
+    window.addEventListener("popstate", () => window.navigationPopCount++);
+    history.forward();
+  });
+  await expect
+    .poll(() => page.evaluate(() => window.navigationPopCount))
+    .toBe(2);
+  await expect(
+    page.locator('.date-button[data-day="2026-10-19"]'),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(() => document === window.navigationTestDocument),
+  ).toBe(true);
+  await capture(page, info, "native-history-diary-root");
+  expect(errors).toEqual([]);
+});
+
 test("native wall identifies its teacher, reuses original photos and paginates", async ({
   page,
 }, info) => {
@@ -1572,6 +1656,13 @@ test("modern messenger reconciles server writes without remounting the conversat
     const search = page.getByRole("searchbox", { name: "Пошук розмови" });
     await search.fill("матеріали");
     await expect(roster).toHaveCount(1);
+    await page.getByRole("button", { name: "Нове повідомлення" }).click();
+    await expect(
+      page.getByRole("searchbox", { name: "Пошук одержувача" }),
+    ).toBeVisible();
+    await page.goBack();
+    await expect(search).toHaveValue("матеріали");
+    await expect(roster).toHaveCount(1);
     await search.clear();
     await page.getByRole("button", { name: "Нове повідомлення" }).click();
     await page.getByRole("button", { name: "Вчителі", exact: true }).click();
@@ -1591,9 +1682,11 @@ test("modern messenger reconciles server writes without remounting the conversat
       .fill("Назар");
     await expect(page.locator(".chat-person")).toHaveCount(1);
     await capture(page, info, "messenger-contacts");
+    const pickerDepth = await page.evaluate(() => history.state.depth);
     await page.getByRole("button", { name: "Назар Приклад" }).click();
     await expect(page.getByText("Повідомлень поки немає")).toBeVisible();
     await expect(page.locator("#view-title")).toContainText("Назар Приклад");
+    expect(await page.evaluate(() => history.state.depth)).toBe(pickerDepth);
     await back.click();
     await roster.first().click();
     const input = page.getByRole("textbox", {

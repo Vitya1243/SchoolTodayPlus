@@ -4,6 +4,7 @@ import { downloadTable } from "./export.js";
 export function renderReports(model, actions, options, { docText, empty }) {
   const root = el("div", undefined, "other-ui report-browser");
   let phase = "years";
+  let periodKey;
   let yearIndex;
   let indexTask;
   let mounted = false,
@@ -40,7 +41,24 @@ export function renderReports(model, actions, options, { docText, empty }) {
     (actions.backSection || actions.section)("other");
     return true;
   };
+  root.restoreLocalView = (view, animateView = false) => {
+    if (typeof view === "string" && view.startsWith("report:")) {
+      const [, group, column] = view
+        .split(":")
+        .map((part, i) => (i ? Number(part) : part));
+      if (periodKey === view || !model.groups?.[group]?.headers[column]) return;
+      report(group, column);
+    } else if (view === "periods" || options.type === "resource") {
+      if (phase === "periods") return;
+      periods();
+    } else {
+      if (phase === "years") return;
+      years();
+    }
+    if (animateView) animate();
+  };
   function years() {
+    periodKey = undefined;
     if (paused) {
       indexTask = null;
       paused = false;
@@ -63,8 +81,11 @@ export function renderReports(model, actions, options, { docText, empty }) {
           "",
           () => {
             if (year.value === selected?.value) {
-              periods();
-              animate();
+              if (actions.localView) actions.localView(root, "periods");
+              else {
+                periods();
+                animate();
+              }
             } else if (actions.openReport)
               actions.openReport(yearIndex.get(year.value).result);
             else
@@ -144,6 +165,7 @@ export function renderReports(model, actions, options, { docText, empty }) {
   }
   function periods() {
     phase = "periods";
+    periodKey = undefined;
     root.replaceChildren(el("h2", yearLabel, "other-thread-title"));
     const list = el("div", undefined, "menu-list");
     for (const [g, group] of (model.groups || []).entries())
@@ -158,8 +180,11 @@ export function renderReports(model, actions, options, { docText, empty }) {
         const b = button(
           "",
           () => {
-            report(g, i);
-            animate();
+            if (actions.localView) actions.localView(root, `report:${g}:${i}`);
+            else {
+              report(g, i);
+              animate();
+            }
           },
           "menu-row",
         );
@@ -184,13 +209,17 @@ export function renderReports(model, actions, options, { docText, empty }) {
   }
   function report(g, index) {
     phase = "report";
+    periodKey = `report:${g}:${index}`;
     const group = model.groups[g];
     root.replaceChildren(
       button(
         "До переліку табелів",
         () => {
-          periods();
-          animate();
+          if (actions.goBack) actions.goBack();
+          else {
+            periods();
+            animate();
+          }
         },
         "other-link",
       ),

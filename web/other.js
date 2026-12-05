@@ -1010,20 +1010,26 @@ function courses(model, actions) {
     if (!selected)
       warm(all[0]?.identity.links.find((l) => l.kind === "page")?.id, null);
   };
-  const showList = () => {
+  const showList = (animate = true) => {
     selected = null;
     root.replaceChildren(panel);
-    if (root.isConnected) motion(panel, { direction: -1 });
-    root.ownerDocument.defaultView.requestAnimationFrame(() => {
-      if (root.isConnected) window.scrollTo(0, listScroll);
-    });
+    if (animate && root.isConnected) motion(panel, { direction: -1 });
+    if (!actions.localView)
+      root.ownerDocument.defaultView.requestAnimationFrame(() => {
+        if (root.isConnected) window.scrollTo(0, listScroll);
+      });
+  };
+  root.restoreLocalView = (view, animate = false) => {
+    const row = typeof view === "number" ? all[view] : null;
+    if (row && row !== selected) showCourse(row, animate);
+    else if (!row && selected) showList(animate);
   };
   root.localBack = () => {
     if (selected) showList();
     else (actions.backSection || actions.section)("other");
     return true;
   };
-  function showCourse(row) {
+  function showCourse(row, animate = true) {
     listScroll = window.scrollY;
     selected = row;
     const heading = el("header", undefined, "course-summary-heading"),
@@ -1134,7 +1140,7 @@ function courses(model, actions) {
     }
     if (details.children.length) card.append(disclosure("Докладніше", details));
     root.replaceChildren(heading, card);
-    if (root.isConnected) {
+    if (root.isConnected && animate) {
       window.scrollTo(0, 0);
       motion(card, { direction: 1 });
     }
@@ -1146,7 +1152,14 @@ function courses(model, actions) {
     count.textContent = rows.length + " із " + all.length;
     for (const row of rows.slice(0, limit)) {
       if (!prepared.has(row)) {
-        const b = button("", () => showCourse(row), "menu-row course-row"),
+        const b = button(
+            "",
+            () =>
+              actions.localView
+                ? actions.localView(root, all.indexOf(row))
+                : showCourse(row),
+            "menu-row course-row",
+          ),
           copy = el("span");
         copy.append(el("strong", row.displayName));
         if (
