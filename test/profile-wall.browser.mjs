@@ -2,7 +2,12 @@ import { test, expect } from "@playwright/test";
 import sharp from "sharp";
 import { createApplication } from "../src/server.mjs";
 import { PersonalStore } from "../src/personal-store.mjs";
-import { ebookLanding, ebookList, messengerSource } from "./other-fixtures.mjs";
+import {
+  ebookLanding,
+  ebookList,
+  messengerSource,
+  otherSources,
+} from "./other-fixtures.mjs";
 import {
   daybookFixture,
   nativeProfileFixture,
@@ -238,8 +243,22 @@ test.beforeAll(async () => {
       if (url.pathname === "/Diary/PupilDiary")
         return html(
           '<select name="PupilID"><option value="123" selected>Олена Приклад</option></select>' +
+            '<select name="ClassID"><option value="31" selected>Клас із прикладу</option></select>' +
             performanceFixture(["14.10", "15.10", "16.10", "19.10"]),
         );
+      if (url.pathname === "/Course") return html(otherSources.courses);
+      if (url.pathname === "/api/TimetableApi/GetClasses")
+        return Response.json([
+          {
+            id: 31,
+            dateCreated: "2025-09-01T08:00:00",
+            dateModified: "2026-11-20T12:30:00",
+          },
+        ]);
+      if (url.pathname === "/api/TimetableApi/GetPupils") {
+        expect(url.searchParams.get("ClassId")).toBe("31");
+        return Response.json([{ id: 123, fullName: "Олена Приклад" }]);
+      }
       if (url.pathname === "/PupilDaybook") {
         const week = url.searchParams.get("WeekDay") || undefined;
         if (week === "10.19.2026") await pausedWeek;
@@ -272,7 +291,7 @@ test.beforeAll(async () => {
             )
             .replace(
               '<nav class="sidebar">',
-              '<nav class="sidebar"><a href="/ElectronicLibrary">Е-бібліотека</a><a href="/Messages">Повідомлення</a>',
+              '<nav class="sidebar"><a href="/ElectronicLibrary">Е-бібліотека</a><a href="/Messages">Повідомлення</a><a href="/Course">Курси</a>',
             ),
         );
       if (url.pathname === "/ClassWall")
@@ -885,6 +904,31 @@ for (const withPhoto of [true, false])
       expect(errors).toEqual([]);
     },
   );
+
+test("My Data renders class dates with the current selector-only roster", async ({
+  page,
+}, info) => {
+  const errors = await login(page, false);
+  await page.getByRole("button", { name: "Профіль", exact: true }).click();
+  await page.getByRole("button", { name: "Лабораторія", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Мої дані", exact: true })
+    .click({ timeout: 8_000 });
+
+  const pupil = page.locator(".lab-data-group").filter({
+    has: page.getByRole("heading", { name: "Учнівська картка" }),
+  });
+  await expect(pupil.getByText("Не вказано", { exact: true })).toHaveCount(3);
+  const schoolClass = page.locator(".lab-data-group").filter({
+    has: page.getByRole("heading", { name: "Картка класу" }),
+  });
+  await expect(schoolClass.locator("strong")).toHaveText([
+    /1 вересня 2025/,
+    /20 листопада 2026/,
+  ]);
+  await capture(page, info, "own-record-current-roster");
+  expect(errors).toEqual([]);
+});
 
 test("animated login handles loading, rejection, additional step and logout", async ({
   page,

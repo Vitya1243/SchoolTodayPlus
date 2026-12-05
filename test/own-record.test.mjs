@@ -96,6 +96,20 @@ test("own record denies guests before reads and rechecks session access after re
   assert.equal(checks, 2);
 });
 
+test("own record preserves class dates with an id-and-name-only native roster", async () => {
+  const f = fixture();
+  f.state.pupils = [
+    { id: 7, fullName: "OWN NAME" },
+    { id: 8, fullName: "OTHER NAME" },
+  ];
+  const record = await f.lab.ownRecord(f.s);
+  assert.deepEqual(record, {
+    pupil: { startDate: null, dateCreated: null, dateModified: null },
+    class: { dateCreated: "2020-01-02T12:00:00Z", dateModified: null },
+  });
+  assert.equal(f.state.reads.length, 3);
+});
+
 for (const [label, change, maxReads] of [
   ["changed native identity", (s) => (s.pupilId = "8"), 1],
   ["unoffered class", (s) => (s.classes = []), 2],
@@ -103,6 +117,14 @@ for (const [label, change, maxReads] of [
   ["missing own pupil", (s) => (s.pupils[0].id = 8), 3],
   ["duplicate own pupil", (s) => s.pupils.push({ ...s.pupils[0] }), 3],
   ["wrong pupil class", (s) => (s.pupils[0].classID = 4), 3],
+  ["full pupil model without a class", (s) => delete s.pupils[0].classID, 3],
+  [
+    "selector with a conflicting class",
+    (s) => {
+      s.pupils = [{ id: 7, fullName: "OWN", classID: 4 }];
+    },
+    3,
+  ],
   ["deleted pupil", (s) => (s.pupils[0].isDeleted = true), 3],
 ])
   test("own record rejects " + label, async () => {

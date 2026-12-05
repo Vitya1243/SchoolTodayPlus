@@ -26,8 +26,8 @@ const json = (response) => {
   }
 };
 
-// No caller-supplied IDs. Resolve the current class from a fresh, verified diary,
-// then require both the offered class and the returned pupil relationship.
+// Resolve the current class from a fresh, verified diary, then require the
+// offered class and a unique match in that class's roster.
 // Rich upstream models stay on the server; return only these five dates.
 export async function readOwnRecord(client) {
   if (!id(client.ownPupil)) fail();
@@ -60,12 +60,19 @@ export async function readOwnRecord(client) {
   if (
     own.length !== 1 ||
     own[0].isDeleted === true ||
-    String(own[0].classID) !== classId ||
     client.ownPupil !== ownPupil
   )
     fail();
+  const pupil = own[0];
+  // School Today also serves a selector-only roster (id + fullName). Use it
+  // to confirm membership in the verified class, with no pupil dates to return.
+  const selector =
+    Object.keys(pupil).length === 2 &&
+    Object.hasOwn(pupil, "fullName") &&
+    typeof pupil.fullName === "string";
+  if (!selector && String(pupil.classID) !== classId) fail();
   return {
-    pupil: { startDate: date(own[0].startDate), ...timestamps(own[0]) },
+    pupil: { startDate: date(pupil.startDate), ...timestamps(pupil) },
     class: timestamps(matches[0]),
   };
 }
