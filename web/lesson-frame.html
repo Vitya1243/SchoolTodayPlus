@@ -11,6 +11,7 @@
     <style>
       html {
         color-scheme: light;
+        -webkit-tap-highlight-color: transparent;
       }
       body {
         margin: 0;
@@ -80,7 +81,8 @@
         display: block !important;
         margin: 8px 0 !important;
       }
-      [contenteditable="true"]:focus {
+      [contenteditable="true"]:focus,
+      html[data-touch-focus] :focus {
         outline: none;
       }
     </style>

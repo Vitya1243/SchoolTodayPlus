@@ -1,4 +1,7 @@
 import { offerInstall } from "./install.js";
+import { inputMode } from "./input-mode.js";
+
+inputMode(document);
 
 // Cache the shell even while a new iOS visitor is reading installation steps.
 if ("serviceWorker" in navigator)

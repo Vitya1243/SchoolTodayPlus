@@ -1,11 +1,11 @@
-const ENTRY = "/start.a9515aa88510a5b7.js";
+const ENTRY = "/start.08c38c16473f3243.js";
 const STYLES = [
   "/themes.221d1ebbe5f32f4a.css",
-  "/style.3c5aef58984a4b21.css",
-  "/glass.21af42004171c686.css",
+  "/style.2d06911ee0266aca.css",
+  "/glass.4baa6bfc16eac952.css",
   "/admin.9b5b98a82a2651b4.css",
 ];
-const CACHE = "vtoday-shell-v82-chat-layout:" + ENTRY;
+const CACHE = "vtoday-shell-v83-touch-focus:" + ENTRY;
 const ASSETS = [
   "/offline.html",
   "/app.js",
@@ -72,9 +72,13 @@ const PRECACHE = ASSETS.filter(
   (path) =>
     (!path.endsWith(".js") &&
       (!path.endsWith(".css") || STYLES.includes(path))) ||
-    [ENTRY, "/session-bridge.js", "/appearance.js", "/privacy.js"].includes(
-      path,
-    ),
+    [
+      ENTRY,
+      "/session-bridge.js",
+      "/appearance.js",
+      "/privacy.js",
+      "/input-mode.js",
+    ].includes(path),
 );
 self.addEventListener("install", (e) => {
   e.waitUntil(

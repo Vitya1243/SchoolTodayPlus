@@ -419,7 +419,9 @@ export function updateDaybook(root, model, actions, desired) {
     },
     desired,
   );
-  root.dataset.day = day?.date || day?.key || "";
+  const dayKey = day?.date || day?.key || "";
+  const sameDay = root.dataset.day === dayKey;
+  root.dataset.day = dayKey;
   const state = daybookStates.get(root);
   if (state) {
     const before = state.model;
@@ -485,6 +487,11 @@ export function updateDaybook(root, model, actions, desired) {
     ),
   );
   const list = root.querySelector(".lesson-list");
+  const focused = root.ownerDocument.activeElement;
+  const focusedLesson =
+    sameDay && list.contains(focused) && focused.matches(".lesson-tap")
+      ? focused.dataset.lessonKey
+      : null;
   list.setAttribute("aria-busy", String(!!model.weekLoading));
   const attachmentSelector =
     ".homework-attachments[data-attachment-key],[data-inline-attachment-key]";
@@ -511,6 +518,10 @@ export function updateDaybook(root, model, actions, desired) {
       if (retained) node.replaceWith(retained);
     }
   list.replaceChildren(...cards);
+  if (focusedLesson)
+    cards
+      .find((card) => card.dataset.lessonKey === focusedLesson)
+      ?.focus({ preventScroll: true });
   if (legacyHomework(model))
     list.prepend(
       el(

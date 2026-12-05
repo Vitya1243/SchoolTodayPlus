@@ -354,6 +354,59 @@ async function capture(page, info, name) {
   });
 }
 
+test("touch hides automatic focus rings and keyboard navigation restores them", async ({
+  page,
+}, info) => {
+  await page.clock.setFixedTime(new Date("2026-10-12T12:00:00Z"));
+  const errors = await login(page, false);
+  const lesson = page.getByRole("group", { name: "Алгебра. Відкрити урок" });
+  const sheet = page.locator("#lesson-sheet");
+  const close = sheet.getByRole("button", { name: "Закрити урок" });
+
+  if (info.project.use.hasTouch) {
+    // A preceding physical key press must not leak its ring into modal autofocus.
+    await page.keyboard.press("Tab");
+    await lesson.getByText("Алгебра", { exact: true }).tap();
+    await expect(close).toBeFocused();
+    await expect(close).toHaveCSS("outline-style", "none");
+    await capture(page, info, "focus-lesson-touch");
+    await close.tap();
+    await expect(sheet).not.toBeVisible();
+    await lesson.focus();
+    await expect(lesson).toBeFocused();
+    await expect(lesson).toHaveCSS("outline-style", "none");
+
+    const confirmation = page.locator("#confirmation");
+    await confirmation.evaluate((dialog) => dialog.showModal());
+    const cancel = confirmation.getByRole("button", { name: "Скасувати" });
+    await expect(cancel).toBeFocused();
+    await expect(cancel).toHaveCSS("outline-style", "none");
+    await page.keyboard.press("Tab");
+    const confirm = confirmation.getByRole("button", { name: "Підтвердити" });
+    await expect(confirm).toBeFocused();
+    await expect(confirm).toHaveCSS("outline-style", "solid");
+    await confirmation.evaluate((dialog) => dialog.close());
+  }
+
+  await expect(async () => {
+    // An initial background diary refresh can replace the article during Tab.
+    await lesson.focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    await expect(lesson).toBeFocused({ timeout: 350 });
+    await expect(lesson).toHaveCSS("outline-style", "solid", { timeout: 350 });
+    await page.keyboard.press("Enter");
+    await expect(close).toBeFocused({ timeout: 1200 });
+  }).toPass({ timeout: 5000 });
+  await expect(close).toHaveCSS("outline-style", "solid");
+  await capture(page, info, "focus-lesson-keyboard");
+  await page.keyboard.press("Enter");
+  await expect(sheet).not.toBeVisible();
+  await expect(lesson).toBeFocused();
+  await expect(lesson).toHaveCSS("outline-style", "solid");
+  expect(errors).toEqual([]);
+});
+
 test("native wall identifies its teacher, reuses original photos and paginates", async ({
   page,
 }, info) => {

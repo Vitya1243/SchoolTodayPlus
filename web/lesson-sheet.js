@@ -11,26 +11,8 @@ export function createLessonSheet(
     pending = null,
     resolveClose = null,
     version = 0,
-    modality = "keyboard",
-    returnFocus = null,
     dragBase = 0,
     dragOpacity = 1;
-  const pointer = (e) => {
-    modality =
-      e.pointerType === "touch" || e.pointerType === "pen" ? "touch" : "mouse";
-  };
-  const touch = () => {
-    modality = "touch";
-  };
-  const keyboard = () => {
-    modality = "keyboard";
-  };
-  doc.addEventListener("pointerdown", pointer, {
-    capture: true,
-    passive: true,
-  });
-  doc.addEventListener("touchstart", touch, { capture: true, passive: true });
-  doc.addEventListener("keydown", keyboard, true);
   const reduced = () =>
     win.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   function stop() {
@@ -106,22 +88,7 @@ export function createLessonSheet(
     stop();
     resetDrag();
     if (dialog.open) dialog.close();
-    const touchFocus = modality === "touch",
-      trigger = returnFocus;
     onClosed();
-    const clearTouchFocus = () => {
-      if (
-        version !== token ||
-        dialog.open ||
-        !touchFocus ||
-        modality === "keyboard"
-      )
-        return;
-      const node = doc.activeElement;
-      if (node === trigger || node?.closest?.(".lesson-tap")) node?.blur?.();
-    };
-    clearTouchFocus();
-    win.requestAnimationFrame(clearTouchFocus);
     const done = resolveClose;
     pending = null;
     resolveClose = null;
@@ -142,10 +109,7 @@ export function createLessonSheet(
       resolveClose?.();
       resolveClose = null;
       pending = null;
-      if (!dialog.open) {
-        returnFocus = doc.activeElement;
-        dialog.showModal();
-      }
+      if (!dialog.open) dialog.showModal();
       if (reduced() || !dialog.animate) return;
       const token = version;
       dialog.dataset.motion = "opening";
@@ -206,9 +170,6 @@ export function createLessonSheet(
       stop();
       resetDrag();
       resolveClose?.();
-      doc.removeEventListener("pointerdown", pointer, true);
-      doc.removeEventListener("touchstart", touch, true);
-      doc.removeEventListener("keydown", keyboard, true);
     },
   };
 }

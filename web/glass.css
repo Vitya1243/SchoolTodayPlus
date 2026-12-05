@@ -47,7 +47,7 @@
   background: var(--on-accent);
   transform: translateX(18px);
 }
-.glass-setting input:focus-visible {
+:where(html:not([data-touch-focus])) .glass-setting input:focus-visible {
   outline: 2px solid var(--blue);
   outline-offset: 3px;
 }

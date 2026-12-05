@@ -11,6 +11,7 @@
 }
 html {
   overflow-x: clip;
+  -webkit-tap-highlight-color: transparent;
 }
 body {
   margin: 0;
@@ -25,13 +26,6 @@ input,
 select,
 textarea {
   font: inherit;
-}
-button,
-a,
-input,
-select,
-textarea {
-  -webkit-tap-highlight-color: transparent;
 }
 button {
   cursor: pointer;
@@ -49,14 +43,14 @@ button:disabled {
   opacity: 0.45;
   cursor: default;
 }
-button:focus-visible,
-.lesson-tap:focus-visible,
-a:focus-visible,
-input:focus-visible,
-select:focus-visible,
-summary:focus-visible {
+:where(html:not([data-touch-focus]))
+  :is(button, .lesson-tap, a, input, select, summary):focus-visible {
   outline: 2px solid var(--blue);
   outline-offset: 3px;
+}
+/* Native focus on editable controls and dialogs can look keyboard-driven after a tap. */
+html[data-touch-focus] :focus {
+  outline: none;
 }
 button:hover:not(:disabled) {
   border-color: var(--border-hover);
@@ -1286,7 +1280,10 @@ body:has(.login-shell:not([hidden])) {
   background: var(--login-field);
   transform: translateX(15px);
 }
-.remember-label input:focus-visible + .login-switch {
+:where(html:not([data-touch-focus]))
+  .remember-label
+  input:focus-visible
+  + .login-switch {
   outline: 2px solid var(--login-accent);
   outline-offset: 3px;
 }
@@ -4613,12 +4610,6 @@ html.install-screen body > dialog {
   transition-duration: var(--dismiss-duration, 280ms);
 }
 
-/* The fullscreen dialog is a noninteractive focus destination on touch.
-   Buttons keep their standard :focus-visible keyboard outline. */
-.attachment-gallery {
-  outline: none;
-}
-
 /* Messenger, report selector and library feedback stay inside Other. */
 .chat-active {
   flex: 1;
@@ -6207,7 +6198,7 @@ html.chat-screen,
   font-size: 13px;
   flex-shrink: 0;
 }
-.lab-format-button:focus-visible,
+:where(html:not([data-touch-focus])) .lab-format-button:focus-visible,
 .lab-format-button:active {
   color: var(--primary-bg);
   background: color-mix(in srgb, var(--primary-bg) 9%, var(--surface));
@@ -6588,8 +6579,11 @@ html.chat-screen,
 .lab-picker-option[aria-current="true"] {
   font-weight: 650;
 }
-.lab-workspace :is(button, input, textarea, [contenteditable]):focus-visible,
-.lab-overlay :is(button, input):focus-visible {
+:where(html:not([data-touch-focus]))
+  :is(
+    .lab-workspace :is(button, input, textarea, [contenteditable]),
+    .lab-overlay :is(button, input)
+  ):focus-visible {
   outline: 2px solid var(--primary-bg);
   outline-offset: 2px;
 }
@@ -7167,7 +7161,10 @@ html.chat-screen,
   background: transparent;
   transition: background-color 170ms ease-out;
 }
-.performance-view .subject-row:is(:focus-visible, :active) {
+.performance-view .subject-row:active,
+:where(html:not([data-touch-focus]))
+  .performance-view
+  .subject-row:focus-visible {
   background: var(--row-hover);
 }
 @media (hover: hover) {
@@ -7698,7 +7695,7 @@ body {
   padding: 0;
   cursor: pointer;
 }
-.chat-wave-track:focus-within {
+:where(html:not([data-touch-focus])) .chat-wave-track:has(input:focus-visible) {
   outline: 2px solid var(--blue);
   border-radius: 4px;
 }

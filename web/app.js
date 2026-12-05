@@ -522,6 +522,11 @@ const lessonMotion = createLessonSheet(
 function closeLessonPanel(options) {
   return lessonMotion.close(options);
 }
+function focusLessonTrigger(key) {
+  $("view")
+    .querySelector(`.lesson-tap[data-lesson-key="${CSS.escape(key)}"]`)
+    ?.focus({ preventScroll: true });
+}
 function openLessonPanel(lesson) {
   if (panelKey === lesson.key && lessonSheet.open) return;
   $("lesson-title").textContent = lesson.subject;
@@ -2580,8 +2585,10 @@ const actions = {
           current === route &&
           navigationVersion === dismissalVersion &&
           route?.lesson
-        )
+        ) {
+          focusLessonTrigger(route.lesson);
           window.history.back();
+        }
       })
       .finally(() => {
         lessonDismissal = null;
@@ -3069,6 +3076,7 @@ window.addEventListener("offline", () => {
   }
 });
 window.addEventListener("popstate", (event) => {
+  const previous = current;
   const depth = event.state?.depth || 0;
   const direction = Math.sign(depth - history.length);
   history = history.slice(0, depth);
@@ -3079,9 +3087,20 @@ window.addEventListener("popstate", (event) => {
         ? rootTarget("laboratory")
         : rootTarget("daybook");
   if (session?.authenticated || offline)
-    navigate({ ...target, fromPop: true }, { back: true, direction }).catch(
-      showError,
-    );
+    navigate({ ...target, fromPop: true }, { back: true, direction })
+      .then(() => {
+        // The diary may replace the trigger after the dialog restores focus.
+        if (
+          previous?.lesson &&
+          current &&
+          !current.lesson &&
+          current.day === previous.day &&
+          routeKey(current) === routeKey(previous) &&
+          !document.querySelector("dialog[open]")
+        )
+          focusLessonTrigger(previous.lesson);
+      })
+      .catch(showError);
 });
 async function cachedLaunch() {
   const scope = await offlineScope().catch(() => null);

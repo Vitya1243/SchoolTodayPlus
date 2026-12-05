@@ -38,6 +38,17 @@ test("input modality survives DOM replacement and compatibility mouse events wit
       }),
     );
     assert.equal(input.touch(), true);
+    assert.equal(doc.documentElement.hasAttribute("data-touch-focus"), true);
+    const field = doc.createElement("textarea");
+    doc.body.append(field);
+    field.dispatchEvent(
+      new w.KeyboardEvent("keydown", { key: "a", bubbles: true }),
+    );
+    assert.equal(input.touch(), true);
+    field.dispatchEvent(
+      new w.KeyboardEvent("keydown", { key: "Tab", bubbles: true }),
+    );
+    assert.equal(doc.documentElement.hasAttribute("data-touch-focus"), false);
     doc.dispatchEvent(
       new w.KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
     );

@@ -1,3 +1,7 @@
+import { inputMode } from "./input-mode.js";
+
+inputMode(document);
+
 window.addEventListener("pagehide", () => {
   try {
     sessionStorage.setItem("vtoday-privacy-return", "1");

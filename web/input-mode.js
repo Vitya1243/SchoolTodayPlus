@@ -7,30 +7,66 @@ export function inputMode(doc) {
       ? "touch"
       : "keyboard",
     touchAt = -Infinity;
+  const roots = new Set();
+  const paint = (root) =>
+    root.toggleAttribute("data-touch-focus", kind === "touch");
+  const setKind = (next) => {
+    if (next === kind) return;
+    kind = next;
+    roots.forEach(paint);
+  };
   const now = () => doc.defaultView.performance.now();
   const touch = () => {
-    kind = "touch";
+    setKind("touch");
     touchAt = now();
   };
-  doc.addEventListener("touchstart", touch, { capture: true, passive: true });
-  doc.addEventListener("touchend", touch, { capture: true, passive: true });
-  doc.addEventListener(
-    "pointerdown",
-    (e) => {
-      if (e.pointerType === "touch" || e.pointerType === "pen") touch();
-      else if (now() - touchAt > 800) kind = "mouse";
-    },
-    { capture: true, passive: true },
-  );
-  doc.addEventListener(
-    "keydown",
-    (e) => {
-      if (!["Shift", "Control", "Alt", "Meta"].includes(e.key))
-        kind = "keyboard";
-    },
-    true,
-  );
-  const state = { touch: () => kind === "touch" };
+  const pointer = (e) => {
+    if (e.pointerType === "touch" || e.pointerType === "pen") touch();
+    else if (now() - touchAt > 800) setKind("mouse");
+  };
+  const key = (e) => {
+    if (e.isComposing) return;
+    const target = e.target;
+    // The iOS on-screen keyboard also dispatches key events while editing.
+    const editing =
+      target?.isContentEditable ||
+      target?.matches?.(
+        'textarea,input:is(:not([type]),[type="text"],[type="search"],[type="email"],[type="url"],[type="tel"],[type="password"],[type="number"])',
+      );
+    if (
+      e.key === "Tab" ||
+      e.key === "Escape" ||
+      (!editing &&
+        ![
+          "Shift",
+          "Control",
+          "Alt",
+          "Meta",
+          "Unidentified",
+          "Process",
+        ].includes(e.key))
+    )
+      setKind("keyboard");
+  };
+  function track(target) {
+    const root = target.documentElement;
+    roots.add(root);
+    paint(root);
+    const options = { capture: true, passive: true };
+    target.addEventListener("touchstart", touch, options);
+    target.addEventListener("touchend", touch, options);
+    target.addEventListener("pointerdown", pointer, options);
+    target.addEventListener("keydown", key, true);
+    return () => {
+      roots.delete(root);
+      target.removeEventListener("touchstart", touch, true);
+      target.removeEventListener("touchend", touch, true);
+      target.removeEventListener("pointerdown", pointer, true);
+      target.removeEventListener("keydown", key, true);
+    };
+  }
+  track(doc);
+  const state = { touch: () => kind === "touch", track };
   documents.set(doc, state);
   return state;
 }

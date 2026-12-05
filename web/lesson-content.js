@@ -1,3 +1,5 @@
+import { inputMode } from "./input-mode.js";
+
 // User HTML is projected into a scriptless, network-denying document. The original
 // inert nodes remain separate: editing never serializes the sanitized preview.
 const allowed = new Set(
@@ -604,7 +606,8 @@ export function isolatedContent(
   root.append(loading);
   let projection,
     disconnected = false,
-    resize;
+    resize,
+    stopTrackingInput;
   let deadline;
   const failed = () => {
     if (disconnected || projection) return;
@@ -643,6 +646,7 @@ export function isolatedContent(
       return;
     }
     window.clearTimeout(deadline);
+    stopTrackingInput = inputMode(document).track(doc);
     projection = createProjection(html, doc, {
       editable,
       onChange,
@@ -704,6 +708,7 @@ export function isolatedContent(
     disconnected = true;
     window.clearTimeout(deadline);
     resize?.disconnect();
+    stopTrackingInput?.();
     projection?.dispose();
     observer.disconnect();
     frame.remove();
