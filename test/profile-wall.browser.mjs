@@ -410,6 +410,14 @@ test("touch hides automatic focus rings and keyboard navigation restores them", 
 test("native Back and the app button share a branch without stacking tabs or weeks", async ({
   page,
 }, info) => {
+  if (info.project.use.browserName === "webkit" && info.project.use.hasTouch)
+    await page.addInitScript(() => {
+      // Desktop WebKit lacks the iOS-only CSS capability. Exercise the same
+      // scroll handoff with its actual History and layout engines.
+      const supports = CSS.supports.bind(CSS);
+      CSS.supports = (...args) =>
+        args[0] === "-webkit-touch-callout" || supports(...args);
+    });
   await page.clock.setFixedTime(new Date("2026-10-12T12:00:00Z"));
   const errors = await login(page, false);
   const tabs = page.getByRole("navigation", { name: "Основні розділи" });
@@ -450,9 +458,43 @@ test("native Back and the app button share a branch without stacking tabs or wee
   await appearance.evaluate((node) => node.click());
   await expect(title).toHaveText("Оформлення");
   expect(await stack()).toEqual([initialLength + 2, 2]);
+  await page.evaluate(() => {
+    const replaceState = history.replaceState.bind(history);
+    let replacements = 0;
+    history.replaceState = (...args) => {
+      replacements++;
+      return replaceState(...args);
+    };
+    window.addEventListener(
+      "popstate",
+      () => {
+        window.nativeBackCommit = {
+          title: document.querySelector("#view-title").textContent,
+          scroll: window.scrollY,
+          replacements,
+        };
+        history.replaceState = replaceState;
+      },
+      { once: true },
+    );
+  });
   await page.goBack();
   await expect(appearance).toBeVisible();
   await expect.poll(scroll).toBe(85);
+  expect(await page.evaluate(() => window.nativeBackCommit)).toEqual({
+    title: "Налаштування SchoolToday+",
+    scroll: 85,
+    replacements: 0,
+  });
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          history.scrollRestoration ===
+          (CSS.supports("-webkit-touch-callout", "none") ? "auto" : "manual"),
+      ),
+    )
+    .toBe(true);
   await expect.poll(async () => (await stack())[1]).toBe(1);
   await back.click();
   await expect(settings).toBeVisible();
@@ -489,6 +531,67 @@ test("native Back and the app button share a branch without stacking tabs or wee
   ).toBe(true);
   await capture(page, info, "native-history-diary-root");
   expect(errors).toEqual([]);
+});
+
+test("restoring an authenticated cached document verifies the session without a reload", async ({
+  page,
+}, info) => {
+  const errors = await login(page, false);
+  await page
+    .getByRole("navigation", { name: "Основні розділи" })
+    .getByRole("button", { name: "Профіль" })
+    .click();
+  await page.getByRole("button", { name: "Налаштування SchoolToday+" }).click();
+  const appearance = page.getByRole("button", {
+    name: "Оформлення",
+    exact: true,
+  });
+  await expect(appearance).toBeVisible();
+  try {
+    await page.evaluate(() => {
+      const fetchOriginal = window.fetch;
+      const verify = new Promise((resolve) => {
+        window.releaseSessionCheck = resolve;
+      });
+      window.sessionCheckCount = 0;
+      window.fetch = async (...args) => {
+        if (args[0] === "/api/session") {
+          window.sessionCheckCount++;
+          await verify;
+          window.fetch = fetchOriginal;
+        }
+        return fetchOriginal(...args);
+      };
+      window.savedDocument = document;
+      window.savedSettings = document.querySelector("#view > :first-child");
+      window.dispatchEvent(
+        new PageTransitionEvent("pagehide", { persisted: true }),
+      );
+      window.dispatchEvent(
+        new PageTransitionEvent("pageshow", { persisted: true }),
+      );
+    });
+    await expect(page.getByText("Перевіряємо сеанс…")).toBeVisible();
+    await expect(page.locator(".app-shell")).toHaveAttribute("inert", "");
+    await expect
+      .poll(() => page.evaluate(() => window.sessionCheckCount))
+      .toBe(1);
+    await page.evaluate(() => window.releaseSessionCheck());
+    await expect(page.locator(".session-resume")).toHaveCount(0);
+    await expect(appearance).toBeVisible();
+    expect(
+      await page.evaluate(
+        () =>
+          document === window.savedDocument &&
+          document.querySelector("#view > :first-child") ===
+            window.savedSettings,
+      ),
+    ).toBe(true);
+    await capture(page, info, "cached-session-restored");
+    expect(errors).toEqual([]);
+  } finally {
+    await page.evaluate(() => window.releaseSessionCheck?.());
+  }
 });
 
 test("native wall identifies its teacher, reuses original photos and paginates", async ({
@@ -1687,7 +1790,19 @@ test("modern messenger reconciles server writes without remounting the conversat
     await expect(page.getByText("Повідомлень поки немає")).toBeVisible();
     await expect(page.locator("#view-title")).toContainText("Назар Приклад");
     expect(await page.evaluate(() => history.state.depth)).toBe(pickerDepth);
-    await back.click();
+    await page.evaluate(() => {
+      window.addEventListener(
+        "popstate",
+        () => {
+          window.inboxReadyOnPop =
+            !!document.querySelector(".other-conversation") &&
+            !document.documentElement.classList.contains("chat-screen");
+        },
+        { once: true },
+      );
+    });
+    await page.goBack();
+    expect(await page.evaluate(() => window.inboxReadyOnPop)).toBe(true);
     await roster.first().click();
     const input = page.getByRole("textbox", {
       name: "Повідомлення",

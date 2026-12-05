@@ -1,8 +1,4 @@
 import { clearLaboratoryReads } from "./laboratory-cache.js";
-// The SPA already restores each view; native popstate restoration would use
-// the zero window offset observed while a modal has fixed the body.
-if ("scrollRestoration" in window.history)
-  window.history.scrollRestoration = "manual";
 import { createLessonSheet } from "./lesson-sheet.js";
 import { otherSectionState } from "./other-availability.js";
 import {
@@ -92,10 +88,19 @@ let csrf = boot.csrf;
 let session;
 let current;
 const historyId = window.history.state?.appHistory || crypto.randomUUID();
+// iOS WebKit uses this capability and has the touch snapshot scroll check.
+const swipeSnapshots = CSS.supports("-webkit-touch-callout", "none");
+if ("scrollRestoration" in window.history)
+  window.history.scrollRestoration = swipeSnapshots ? "auto" : "manual";
 let historyBranch = window.history.state?.branch || 0;
 let visibleEntry;
 let historyJump;
 let buttonBack = false;
+let shellReloadAfter = 0;
+let suspendedPage;
+function deferShellReload() {
+  shellReloadAfter = performance.now() + 1000;
+}
 function ownedEntry(state = window.history.state) {
   return state?.appHistory === historyId &&
     Number.isSafeInteger(state.depth) &&
@@ -128,23 +133,27 @@ async function resetHistory(version) {
 }
 function writeHistory({ push = false, scroll } = {}) {
   if (!current || historyJump) return;
-  const entry = appEntry();
-  visibleEntry = {
+  const previous = appEntry();
+  const entry = {
     appHistory: historyId,
     branch: historyBranch,
-    depth: (entry?.depth || 0) + (push ? 1 : 0),
+    depth: (previous?.depth || 0) + (push ? 1 : 0),
     scope: session.cacheScope,
     target: { ...current },
     scroll: scroll ?? window.scrollY,
   };
   window.history[push ? "pushState" : "replaceState"](
-    visibleEntry,
+    entry,
     "",
     current.id === "laboratory"
       ? "#profile/laboratory"
       : "#" + primaryFor(current),
   );
-  $("back").hidden = !visibleEntry.depth || !!current.lesson;
+  adoptHistoryEntry(entry);
+}
+function adoptHistoryEntry(entry) {
+  visibleEntry = entry;
+  $("back").hidden = !entry.depth || !!current.lesson;
 }
 function saveHistoryPosition() {
   const entry = appEntry();
@@ -700,6 +709,10 @@ let writesInFlight = 0;
 export function canReloadShell() {
   if (
     writesInFlight ||
+    historyJump ||
+    buttonBack ||
+    suspendedPage ||
+    performance.now() < shellReloadAfter ||
     hasDraft(document) ||
     document.querySelector("dialog[open]")
   )
@@ -822,6 +835,14 @@ function showError(e) {
     errors[e.code] || "Не вдалося виконати запит: " + (e.code || "unknown"),
   );
 }
+function restorePrivacyTransition() {
+  try {
+    if (sessionStorage.getItem("vtoday-privacy-return")) {
+      sessionStorage.removeItem("vtoday-privacy-return");
+      $("login").classList.add("login-from-privacy");
+    }
+  } catch {}
+}
 async function showSession() {
   if (!session.authenticated) clearLaboratoryReads(session);
   document.documentElement.classList.remove("chat-screen");
@@ -835,14 +856,7 @@ async function showSession() {
   login.hidden = session.authenticated;
   window.vTodayAppearance?.syncChrome?.();
   if (session.authenticated) login.classList.remove("login-from-privacy");
-  else {
-    try {
-      if (sessionStorage.getItem("vtoday-privacy-return")) {
-        sessionStorage.removeItem("vtoday-privacy-return");
-        login.classList.add("login-from-privacy");
-      }
-    } catch {}
-  }
+  else restorePrivacyTransition();
   document.querySelector(".skip-link").href = session.authenticated
     ? "#view"
     : "#login-title";
@@ -1362,13 +1376,15 @@ async function navigate(
     direction,
     animate: !quiet && oldKey !== routeKey(current),
     preserveFilters: !!returnEntry,
+    deferMaintenance: !!returnEntry && quiet,
     scroll:
       returnEntry?.scroll ??
       (refresh || (hadVisibleContent && oldKey === routeKey(current))
         ? retainedScroll
         : undefined),
   });
-  writeHistory({ push });
+  if (returnEntry) adoptHistoryEntry(returnEntry);
+  else writeHistory({ push });
   if (offline)
     message(
       "Офлайн: показано останні збережені дані. Операції запису недоступні.",
@@ -1523,7 +1539,8 @@ async function openDiaryWeek(
       returnEntry?.scroll ??
       (quiet || calendarGesture ? window.scrollY : undefined),
   });
-  writeHistory();
+  if (returnEntry) adoptHistoryEntry(returnEntry);
+  else writeHistory();
   const active = () =>
     version === navigationVersion &&
     (session.authenticated || offline) &&
@@ -1928,8 +1945,12 @@ function display(
     calendarGesture = false,
     motionKind,
     preserveFilters = false,
+    deferMaintenance = false,
   } = {},
 ) {
+  const maintenance = [];
+  const maintain = (work) =>
+    deferMaintenance ? maintenance.push(work) : work();
   const previousResult = lastResult;
   document.documentElement.classList.remove("chat-screen");
   $("back").setAttribute("aria-label", "Назад");
@@ -1952,7 +1973,7 @@ function display(
     delete route.gradeTarget;
     delete route.lesson;
     delete route.subject;
-    saveRoute(session.cacheScope, route).catch(() => {});
+    maintain(() => saveRoute(session.cacheScope, route).catch(() => {}));
   }
   if (
     result.value.kind === "daybook" &&
@@ -1964,7 +1985,8 @@ function display(
     const week = modelWeek(result.value),
       context = weekContext(result.value);
     if (week) diaryWeeks.remember(context, week, result);
-    if (week && session.authenticated) warmNeighborSnapshots(result);
+    if (week && session.authenticated)
+      maintain(() => warmNeighborSnapshots(result));
   }
   const gradeMatch = current.gradeTarget
     ? resolveGradeLink(result.value, current.gradeTarget)
@@ -2050,15 +2072,18 @@ function display(
     hydrateSaved ||
     (reuse &&
       result.value.kind === "daybook" &&
-      (cached.day !== current.day || previousResult !== result))
+      (cached.day !== current.day ||
+        (!deferMaintenance && previousResult !== result)))
   )
     updateDaybook(node, result.value, actions, current.day);
   const changed = $("view").firstElementChild !== node;
   if (reuse && !preserveFilters) resetReadFilters(node);
   if (changed) $("view").replaceChildren(node);
   if (reuse)
-    for (const image of node.querySelectorAll("img")) image.refreshImage?.();
-  node.mountOther?.();
+    maintain(() => {
+      for (const image of node.querySelectorAll("img")) image.refreshImage?.();
+    });
+  maintain(() => node.mountOther?.());
   node.mountCalendar?.({ remounted: changed });
   node
     .querySelector(".other-calendar")
@@ -2184,7 +2209,7 @@ function display(
     node.querySelector(".diary-tools").append(refreshButton);
     node.querySelector(".diary-updated").append(syncStatus);
   }
-  scheduleAttachments();
+  maintain(scheduleAttachments);
   nav(session.sections);
   $("refresh").hidden = current.type === "local";
   offlineControls($("view"), offline);
@@ -2250,6 +2275,21 @@ function display(
       .flatMap((d) => d.lessons)
       .find((l) => l.key === current.lesson);
     if (lesson) openLessonPanel(lesson);
+  }
+  if (maintenance.length) {
+    const route = current,
+      scope = session.cacheScope;
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        if (
+          current !== route ||
+          session.cacheScope !== scope ||
+          !node.isConnected
+        )
+          return;
+        for (const work of maintenance) work();
+      }),
+    );
   }
 }
 async function applyFilter(id, values, { edgeDay } = {}) {
@@ -2896,6 +2936,7 @@ $("refresh").addEventListener("click", async () => {
 });
 function goBack() {
   if (!historyJump && !buttonBack && visibleEntry?.depth > 0) {
+    deferShellReload();
     buttonBack = true;
     window.history.back();
   }
@@ -3090,6 +3131,7 @@ function announceAccountChange() {
 window.addEventListener("storage", (event) => {
   if (event.key !== "vtoday-auth-change") return;
   navigationVersion++;
+  suspendedPage = null;
   clearLaboratoryReads(session);
   memory.clear();
   diaryWeeks.clear();
@@ -3099,8 +3141,94 @@ window.addEventListener("storage", (event) => {
   sessionStorage.removeItem("vtodayClient");
   location.reload();
 });
+function concealCachedPage() {
+  if (suspendedPage) return suspendedPage;
+  const status = el("p", "Перевіряємо сеанс…");
+  status.setAttribute("role", "status");
+  const retry = button("Спробувати ще раз", resumeCachedPage);
+  retry.hidden = true;
+  const overlay = el("div", undefined, "session-resume");
+  overlay.append(status, retry);
+  const concealed = [...document.body.children].filter(
+    (node) => !node.inert && !node.matches("script"),
+  );
+  const page = {
+    overlay,
+    status,
+    retry,
+    concealed,
+    scope: session?.cacheScope,
+    admin: session?.admin,
+  };
+  suspendedPage = page;
+  for (const node of concealed) node.inert = true;
+  document.documentElement.classList.add("session-resuming");
+  document.body.append(overlay);
+  return page;
+}
+async function resumeCachedPage() {
+  const page = concealCachedPage();
+  if (page.checking) return;
+  page.checking = true;
+  page.retry.hidden = true;
+  page.status.textContent = "Перевіряємо сеанс…";
+  deferShellReload();
+  try {
+    const renewed = await api("/api/session", {
+      signal: AbortSignal.timeout(7000),
+    });
+    if (suspendedPage !== page) return;
+    if (
+      !renewed.authenticated ||
+      renewed.cacheScope !== page.scope ||
+      renewed.admin?.available !== page.admin?.available ||
+      renewed.admin?.role !== page.admin?.role ||
+      renewed.admin?.canBlock !== page.admin?.canBlock ||
+      renewed.admin?.canManage !== page.admin?.canManage
+    ) {
+      location.reload();
+      return;
+    }
+    session = renewed;
+    csrf = renewed.csrf;
+    if (offline) {
+      offline = false;
+      offlineControls($("view"), false);
+      if (lessonSheet.open) offlineControls($("lesson-content"), false);
+      syncStatus.textContent = syncStatus.textContent.replace(/^Офлайн · /, "");
+    }
+    deferShellReload();
+    document.documentElement.classList.remove("session-resuming");
+    for (const node of page.concealed) node.inert = false;
+    page.overlay.remove();
+    suspendedPage = null;
+    if (page.traversal) restoreHistoryTraversal(page.traversal);
+  } catch (error) {
+    if (suspendedPage !== page) return;
+    if (error.status === 401 || error.status === 403) {
+      location.reload();
+      return;
+    }
+    page.status.textContent = "Не вдалося перевірити сеанс. Перевір з’єднання.";
+    page.retry.hidden = false;
+  } finally {
+    page.checking = false;
+  }
+}
+window.addEventListener("pagehide", (event) => {
+  if (event.persisted && (session?.authenticated || offline))
+    concealCachedPage();
+});
 window.addEventListener("pageshow", (event) => {
-  if (event.persisted) location.reload();
+  if (!event.persisted) return;
+  if (session?.authenticated || offline) void resumeCachedPage();
+  else restorePrivacyTransition();
+});
+window.navigation?.addEventListener("navigate", (event) => {
+  // This is an early signal on Safari 26.2+. There is no need to intercept a
+  // same-document traversal or replace the gesture's native animation.
+  if (event.navigationType === "traverse" && event.destination.sameDocument)
+    deferShellReload();
 });
 lessonSheet.addEventListener("click", (e) => {
   if (e.target === lessonSheet) actions.closeLesson();
@@ -3117,9 +3245,19 @@ window.addEventListener("offline", () => {
     if (lessonSheet.open) offlineControls($("lesson-content"), true);
   }
 });
-window.addEventListener("popstate", (event) => {
-  const animate = buttonBack;
+function restoreHistoryTraversal(event) {
+  deferShellReload();
+  const animate = buttonBack && !event.hasUAVisualTransition;
   buttonBack = false;
+  if (swipeSnapshots && ownedEntry(event.state)) {
+    // WebKit may discard a swipe snapshot at a different offset in manual
+    // mode. Leave entries eligible for snapshots, but let the app restore
+    // its saved offset after the browser commits a same-document traversal.
+    window.history.scrollRestoration = "manual";
+    requestAnimationFrame(() => {
+      window.history.scrollRestoration = "auto";
+    });
+  }
   if (historyJump) {
     const jump = historyJump;
     historyJump = null;
@@ -3127,6 +3265,10 @@ window.addEventListener("popstate", (event) => {
     return;
   }
   if (!(session?.authenticated || offline)) return;
+  if (suspendedPage) {
+    suspendedPage.traversal = event;
+    return;
+  }
   const entry = appEntry(event.state);
   if (!entry || entry.branch !== historyBranch) {
     // Tab changes leave a native Forward entry until the next drill-down.
@@ -3134,6 +3276,7 @@ window.addEventListener("popstate", (event) => {
     else writeHistory();
     return;
   }
+  if (animate) message("");
   const previous = current;
   if (
     previous &&
@@ -3148,9 +3291,38 @@ window.addEventListener("popstate", (event) => {
       current = { ...entry.target };
       node.restoreLocalView(current.localView, animate);
       window.scrollTo(0, entry.scroll || 0);
-      writeHistory();
+      adoptHistoryEntry(entry);
       return;
     }
+  }
+  const cached = memory.views.get(routeKey(entry.target));
+  const latest = memory.peek(entry.target);
+  if (
+    cached &&
+    !suspendedPage &&
+    (session.authenticated || offline) &&
+    (!latest || latest.result === cached.result || hasDraft(cached.node)) &&
+    !["laboratory", "admin"].includes(previous?.id) &&
+    !["laboratory", "admin"].includes(entry.target.id)
+  ) {
+    // Present the already rendered screen while WebKit is handing off its
+    // snapshot. No session, storage, router, or replaceState round trip.
+    navigationVersion++;
+    diaryWeeks.cancelQueued();
+    stashView();
+    closeLessonPanel();
+    current = { ...entry.target };
+    $("refresh").disabled = false;
+    display(cached.result, {
+      direction: Math.sign(entry.depth - (visibleEntry?.depth || 0)),
+      animate,
+      scroll: entry.scroll,
+      preserveFilters: true,
+      deferMaintenance: !animate,
+    });
+    adoptHistoryEntry(entry);
+    restoreLessonFocus(previous);
+    return;
   }
   navigate(entry.target, {
     back: true,
@@ -3158,23 +3330,25 @@ window.addEventListener("popstate", (event) => {
     quiet: !animate,
     direction: Math.sign(entry.depth - (visibleEntry?.depth || 0)),
   })
-    .then(() => {
-      if (
-        previous?.lesson &&
-        current &&
-        !current.lesson &&
-        current.day === previous.day &&
-        routeKey(current) === routeKey(previous) &&
-        !document.querySelector("dialog[open]")
-      )
-        focusLessonTrigger(previous.lesson);
-    })
+    .then(() => restoreLessonFocus(previous))
     .catch((error) => {
       if (visibleEntry && appEntry()?.depth === entry.depth)
         void moveHistory(visibleEntry.depth - entry.depth);
       showError(error);
     });
-});
+}
+window.addEventListener("popstate", restoreHistoryTraversal);
+function restoreLessonFocus(previous) {
+  if (
+    previous?.lesson &&
+    current &&
+    !current.lesson &&
+    current.day === previous.day &&
+    routeKey(current) === routeKey(previous) &&
+    !document.querySelector("dialog[open]")
+  )
+    focusLessonTrigger(previous.lesson);
+}
 async function cachedLaunch() {
   const scope = await offlineScope().catch(() => null);
   if (!scope) return false;
@@ -3345,7 +3519,7 @@ function markToday() {
   }
 }
 document.addEventListener("visibilitychange", async () => {
-  if (document.hidden) return;
+  if (document.hidden || suspendedPage) return;
   if (session?.authenticated)
     flushHomework(api, session.cacheScope).catch(showError);
   markToday();
@@ -3384,6 +3558,10 @@ window.addEventListener("vtoday-homework-change", (event) => {
     refreshHomeworkUI(document, actions);
 });
 window.addEventListener("online", () => {
+  if (suspendedPage) {
+    void resumeCachedPage();
+    return;
+  }
   (async () => {
     const scope = session?.cacheScope;
     if (!scope) return;

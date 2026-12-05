@@ -7720,3 +7720,23 @@ body {
     transition: none;
   }
 }
+
+/* A cross-document cache restore must revalidate before showing account data. */
+html.session-resuming body > :not(.session-resume) {
+  opacity: 0;
+}
+html.session-resuming dialog::backdrop {
+  visibility: hidden;
+}
+.session-resume {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  padding: 20px;
+  background: var(--bg);
+  color: var(--ink);
+  text-align: center;
+}
