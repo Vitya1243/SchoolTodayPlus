@@ -263,6 +263,7 @@ export function messengerSource({
       <td><div class="message-container ${outgoing ? "outgoing" : "incoming"}">
         <div class="message-content">${text === "Нова відповідь із прикладу" ? '<div class="reply-block" data-scroll-id="21">Надішли мені, будь ласка, ідеї.</div>' : ""}
           <div class="badge-message">${text === "voice-fixture" ? '<audio src="https://schoolappweb.blob.core.windows.net/sample/voice-message.wav"></audio>' : text}</div>
+          ${text === "Фото із чату" ? '<a href="https://schoolappweb.blob.core.windows.net/sample/chat-picture.jpg" download>чат.jpg</a>' : ""}
           ${text === "Матеріал із вкладенням" ? '<a href="https://schoolappweb.blob.core.windows.net/sample/chat-attachment.txt" download>ідеї.txt</a>' : ""}
           <div class="divbutton"><button class="reply-btn" data-message-id="${id}" data-reply-text="${text === "voice-fixture" ? "" : text}">Reply</button></div>
         </div>

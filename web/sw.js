@@ -1,11 +1,11 @@
-const ENTRY = "/start.8c1dacffbfaa1f22.js";
+const ENTRY = "/start.a9515aa88510a5b7.js";
 const STYLES = [
   "/themes.221d1ebbe5f32f4a.css",
-  "/style.75d829484dee357e.css",
+  "/style.3c5aef58984a4b21.css",
   "/glass.21af42004171c686.css",
   "/admin.9b5b98a82a2651b4.css",
 ];
-const CACHE = "vtoday-shell-v81-chat-polish:" + ENTRY;
+const CACHE = "vtoday-shell-v82-chat-layout:" + ENTRY;
 const ASSETS = [
   "/offline.html",
   "/app.js",

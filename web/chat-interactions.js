@@ -1,60 +1,143 @@
 import { icon } from "./ui.js";
 
 export function messageGestures(bubble, { reply, menu }) {
-  let drag, timer;
-  const cancelHold = () => clearTimeout(timer);
-  const reset = () => {
-    cancelHold();
-    drag = null;
+  let gesture, timer;
+  const cancel = () => {
+    clearTimeout(timer);
+    const offset = gesture?.offset || 0;
+    gesture = null;
     bubble.classList.remove("chat-dragging");
     bubble.style.removeProperty("--reply-offset");
     bubble.style.removeProperty("--reply-progress");
+    return Math.abs(offset) >= 42;
   };
   const actionable = (target) =>
     target.closest("button,a,input,textarea,audio,video,summary");
-
   bubble.addEventListener("pointerdown", (event) => {
     if (event.button !== 0 || !event.isPrimary || actionable(event.target))
       return;
-    drag = {
+    gesture = {
       x: event.clientX,
       y: event.clientY,
       id: event.pointerId,
+      direction: 0,
       offset: 0,
     };
+    if (event.pointerType === "mouse")
+      bubble.setPointerCapture?.(event.pointerId);
     timer = setTimeout(() => {
-      reset();
+      cancel();
       menu();
-    }, 480);
+    }, 470);
   });
   bubble.addEventListener("pointermove", (event) => {
-    if (drag?.id !== event.pointerId) return;
-    const x = drag.x - event.clientX;
-    const y = Math.abs(event.clientY - drag.y);
-    if (Math.abs(x) > 7 || y > 7) cancelHold();
-    if (drag.offset === 0 && y > Math.abs(x) + 6) return reset();
-    if (!reply || (x < 8 && !drag.offset)) return;
-    if (!bubble.hasPointerCapture(event.pointerId))
-      bubble.setPointerCapture(event.pointerId);
-    drag.offset = Math.max(0, Math.min(76, x > 62 ? 62 + (x - 62) * 0.2 : x));
-    bubble.classList.add("chat-dragging");
-    bubble.style.setProperty("--reply-offset", -drag.offset + "px");
-    bubble.style.setProperty("--reply-progress", Math.min(1, drag.offset / 52));
+    if (gesture?.id !== event.pointerId) return;
+    const x = event.clientX - gesture.x;
+    const dy = Math.abs(event.clientY - gesture.y);
+    if (Math.max(Math.abs(x), dy) > 7) clearTimeout(timer);
+    if (!gesture.direction) {
+      if (dy > 9 && dy >= Math.abs(x)) return cancel();
+      if (!reply || Math.abs(x) < 10 || Math.abs(x) < dy * 1.3) return;
+      gesture.direction = Math.sign(x);
+      bubble.dataset.swipe = x > 0 ? "right" : "left";
+      bubble.classList.add("chat-dragging");
+    }
+    const progress = Math.max(0, x * gesture.direction);
+    const distance = Math.min(
+      66,
+      progress <= 46 ? progress : 46 + (progress - 46) * 0.23,
+    );
+    gesture.offset = gesture.direction * distance;
+    bubble.style.setProperty("--reply-offset", gesture.offset + "px");
+    bubble.style.setProperty(
+      "--reply-progress",
+      Math.min(1, Math.max(0, (distance - 14) / 28)),
+    );
   });
   bubble.addEventListener("pointerup", (event) => {
-    if (drag?.id !== event.pointerId) return;
-    const triggered = drag.offset >= 52;
-    reset();
-    if (triggered) reply();
+    if (gesture?.id === event.pointerId && cancel()) reply?.();
   });
-  bubble.addEventListener("pointercancel", reset);
-  bubble.addEventListener("lostpointercapture", reset);
+  bubble.addEventListener("pointercancel", cancel);
+  bubble.addEventListener("lostpointercapture", cancel);
   bubble.addEventListener("contextmenu", (event) => {
     if (actionable(event.target)) return;
     event.preventDefault();
-    reset();
+    cancel();
     menu();
   });
+  bubble.addEventListener("keydown", (event) => {
+    if (
+      event.target !== bubble ||
+      !(
+        event.key === "ContextMenu" ||
+        (event.shiftKey && event.key === "F10") ||
+        event.key === "Enter"
+      )
+    )
+      return;
+    event.preventDefault();
+    menu();
+  });
+}
+
+export function anchorChatMenu(dialog, bubble) {
+  const viewport = window.visualViewport;
+  const left = viewport?.offsetLeft || 0;
+  const top = viewport?.offsetTop || 0;
+  const right = left + (viewport?.width || innerWidth);
+  const bottom = top + (viewport?.height || innerHeight);
+  const target = bubble.getBoundingClientRect();
+  const { width, height } = dialog.getBoundingClientRect();
+  const historyBottom = bubble
+    .closest(".chat-history")
+    ?.getBoundingClientRect().bottom;
+  const below =
+    target.bottom + height + 10 < Math.min(bottom, historyBottom ?? bottom) ||
+    target.top - height - 8 < top;
+  const x = bubble.classList.contains("outgoing")
+    ? target.right - width
+    : target.left;
+  const y = below ? target.bottom + 5 : target.top - height - 5;
+  dialog.style.left = Math.max(left + 8, Math.min(right - width - 8, x)) + "px";
+  dialog.style.top = Math.max(top + 8, Math.min(bottom - height - 8, y)) + "px";
+  dialog.style.transformOrigin =
+    (bubble.classList.contains("outgoing") ? "right " : "left ") +
+    (below ? "top" : "bottom");
+}
+
+const movement = new WeakMap();
+export function animateChatSend(positions, bubble, inputBounds) {
+  if (
+    !bubble.animate ||
+    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+  )
+    return;
+  for (const [node, previous] of positions) {
+    if (!node.isConnected) continue;
+    movement.get(node)?.cancel();
+    const shift = previous - node.getBoundingClientRect().top;
+    if (Math.abs(shift) < 1) continue;
+    const animation = node.animate(
+      [{ translate: "0 " + shift + "px" }, { translate: "0 0" }],
+      { duration: 390, easing: "cubic-bezier(.24,.76,.24,1)" },
+    );
+    movement.set(node, animation);
+  }
+  const box = bubble.getBoundingClientRect();
+  const dx = Math.max(-54, Math.min(54, inputBounds.right - box.right));
+  const dy = Math.max(16, inputBounds.top - box.top);
+  bubble.animate(
+    [
+      { transform: `translate(${dx}px,${dy}px) scale(.93,.84)`, opacity: 0.3 },
+      {
+        transform: "translate(0,-2px) scale(1,1.018)",
+        opacity: 1,
+        offset: 0.79,
+      },
+      { transform: "none", opacity: 1 },
+    ],
+    { duration: 415, easing: "cubic-bezier(.23,.74,.25,1)" },
+  );
 }
 
 export async function voiceWav(recording, audioContext) {
@@ -91,22 +174,73 @@ export async function voiceWav(recording, audioContext) {
   return new File([wav.buffer], "voice-message.wav", { type: "audio/wav" });
 }
 
-export function compactVoice(load, source) {
+const barsCount = 27;
+
+export function soundWave() {
+  const element = document.createElement("span");
+  element.className = "chat-wave";
+  element.setAttribute("aria-hidden", "true");
+  const bars = Array.from({ length: barsCount }, () =>
+    document.createElement("i"),
+  );
+  element.append(...bars);
+  return {
+    element,
+    levels(values) {
+      bars.forEach((bar, index) =>
+        bar.style.setProperty(
+          "--level",
+          String(Math.max(0.1, Math.min(1, values[index] || 0))),
+        ),
+      );
+    },
+    progress(fraction) {
+      bars.forEach((bar, index) =>
+        bar.toggleAttribute("data-played", fraction > index / bars.length),
+      );
+    },
+  };
+}
+
+function decodedLevels(buffer) {
+  const data = buffer.getChannelData(0);
+  const size = Math.max(1, Math.ceil(data.length / barsCount));
+  const levels = Array.from({ length: barsCount }, (_, index) => {
+    let peak = 0;
+    const end = Math.min(data.length, (index + 1) * size);
+    for (let sample = index * size; sample < end; sample += 3)
+      peak = Math.max(peak, Math.abs(data[sample]));
+    return peak;
+  });
+  const peak = Math.max(0.05, ...levels);
+  return levels.map((value) => Math.sqrt(value / peak));
+}
+
+const clock = (value) => {
+  const whole = Math.floor(value);
+  return Math.floor(whole / 60) + ":" + String(whole % 60).padStart(2, "0");
+};
+
+export function compactVoice(load) {
   const panel = document.createElement("div");
   panel.className = "chat-voice-player";
   const audio = document.createElement("audio");
   audio.preload = "none";
   const toggle = document.createElement("button");
   toggle.type = "button";
+  const wave = soundWave();
+  const track = document.createElement("span");
+  track.className = "chat-wave-track";
   const seek = document.createElement("input");
   seek.type = "range";
   seek.min = "0";
   seek.max = "1";
-  seek.step = ".1";
+  seek.step = ".05";
   seek.value = "0";
   seek.disabled = true;
   seek.setAttribute("aria-label", "Позиція у голосовому");
   const time = document.createElement("small");
+  let url, observer, frame;
   const label = (playing) => {
     toggle.replaceChildren(icon(playing ? "pause" : "play"));
     toggle.setAttribute(
@@ -116,11 +250,51 @@ export function compactVoice(load, source) {
   };
   label(false);
   time.textContent = "0:00";
+  const refresh = () => {
+    if (!Number.isFinite(audio.duration) || !audio.duration) return;
+    seek.value = String(audio.currentTime);
+    wave.progress(audio.currentTime / audio.duration);
+    time.textContent = clock(audio.currentTime || audio.duration);
+  };
+  const playhead = () => {
+    refresh();
+    if (!audio.paused && panel.isConnected)
+      frame = requestAnimationFrame(playhead);
+  };
   toggle.addEventListener("click", async () => {
     if (!audio.paused) return audio.pause();
     toggle.disabled = true;
     try {
-      if (!audio.src) audio.src = source || (await load());
+      if (!url) {
+        const blob = await load();
+        if (!panel.isConnected || !blob?.size) return;
+        url = URL.createObjectURL(blob);
+        audio.src = url;
+        observer = new MutationObserver(() => {
+          if (panel.isConnected) return;
+          audio.pause();
+          audio.removeAttribute("src");
+          audio.load();
+          URL.revokeObjectURL(url);
+          url = undefined;
+          observer.disconnect();
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+        void (async () => {
+          if (typeof AudioContext !== "function") return;
+          const decoder = new AudioContext();
+          try {
+            wave.levels(
+              decodedLevels(
+                await decoder.decodeAudioData(await blob.arrayBuffer()),
+              ),
+            );
+          } catch {
+          } finally {
+            await decoder.close().catch(() => {});
+          }
+        })();
+      }
       await audio.play();
     } catch {
       time.textContent = "Недоступно";
@@ -128,22 +302,27 @@ export function compactVoice(load, source) {
       toggle.disabled = false;
     }
   });
-  audio.addEventListener("play", () => label(true));
-  audio.addEventListener("pause", () => label(false));
+  audio.addEventListener("play", () => {
+    label(true);
+    playhead();
+  });
+  audio.addEventListener("pause", () => {
+    cancelAnimationFrame(frame);
+    label(false);
+    refresh();
+  });
   audio.addEventListener("loadedmetadata", () => {
     if (!Number.isFinite(audio.duration)) return;
     seek.max = String(audio.duration);
     seek.disabled = false;
+    refresh();
   });
-  audio.addEventListener("timeupdate", () => {
-    seek.value = String(audio.currentTime);
-    const seconds = Math.floor(audio.currentTime);
-    time.textContent =
-      Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
-  });
+  audio.addEventListener("seeked", refresh);
   seek.addEventListener("input", () => {
     audio.currentTime = Number(seek.value);
+    refresh();
   });
-  panel.append(toggle, seek, time, audio);
+  track.append(wave.element, seek);
+  panel.append(toggle, track, time, audio);
   return panel;
 }

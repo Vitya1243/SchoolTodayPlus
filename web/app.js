@@ -2626,7 +2626,15 @@ const actions = {
     setTimeout(() => URL.revokeObjectURL(url), 300_000);
     return url;
   },
-  wallTeachers: async () => {
+  voiceFile: (id) =>
+    api("/api/files/" + encodeURIComponent(id) + "?inline=1", {
+      binary: true,
+      background: true,
+    }),
+  wallTeachers: () => actions.profilePortraits("Вчителі", "teacherPhotos"),
+  chatClassmates: () =>
+    actions.profilePortraits("Однокласники", "classmatePhotos"),
+  profilePortraits: async (label, field) => {
     if (offline || !session?.authenticated) return [];
     const scope = session.cacheScope;
     const target = rootTarget("profile");
@@ -2635,7 +2643,7 @@ const actions = {
       (await readTarget(target, false, { background: true }));
     if (session.cacheScope !== scope) return [];
     const teacherList = profile.value?.information?.find(
-      (item) => item.label === "Вчителі",
+      (item) => item.label === label,
     );
     if (!teacherList) return [];
     const result = await actions.readResource(teacherList.id, {
@@ -2643,7 +2651,7 @@ const actions = {
       fresh: true,
     });
     return session.cacheScope === scope && result.kind === "profile-contacts"
-      ? result.teacherPhotos || []
+      ? result[field] || []
       : [];
   },
   warmWallPhotos: (files, isVisible) =>

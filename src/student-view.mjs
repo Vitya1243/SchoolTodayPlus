@@ -524,7 +524,9 @@ export function parseProfileContacts(html, options) {
   if (!$(".list-group").length)
     throw new AppError("profile-contacts-format-unexpected", 502);
   const isTeacherList = url.pathname.includes("PupilTeachersPartial");
-  const teacherPhotos = [];
+  const isClassmateList = url.pathname.includes("PupilClassPupilsPartial");
+  const teacherPhotos = [],
+    classmatePhotos = [];
   const people = $(".list-group > .list-group-item")
     .toArray()
     .flatMap((e) => {
@@ -533,8 +535,9 @@ export function parseProfileContacts(html, options) {
       const name = text(body.children("p").first());
       // The wall's lesson cards omit portraits. The same authenticated teacher
       // list can expose names and portraits in either native contact layout.
-      const teacher = name || text(item.find(".flex-fill > p strong").first());
-      if (isTeacherList && teacher) {
+      const personName =
+        name || text(item.find(".flex-fill > p strong").first());
+      if ((isTeacherList || isClassmateList) && personName) {
         const src = item
           .find(".align-self-start img.circle[src],img.thumb64[src]")
           .first()
@@ -547,11 +550,14 @@ export function parseProfileContacts(html, options) {
               ...attachmentInfo(image, true),
               id: options.resources.add(image, {
                 kind: "file",
-                title: "Фото вчителя",
+                title: isTeacherList ? "Фото вчителя" : "Фото однокласника",
               }),
             };
           } catch {}
-        teacherPhotos.push({ name: teacher, avatar });
+        (isTeacherList ? teacherPhotos : classmatePhotos).push({
+          name: personName,
+          avatar,
+        });
       }
       if (!name || /^(?:не вказано|немає даних|[—–-])$/i.test(name)) return [];
       const description = body.children("small").clone();
@@ -579,5 +585,6 @@ export function parseProfileContacts(html, options) {
     title,
     people,
     ...(isTeacherList ? { teacherPhotos } : {}),
+    ...(isClassmateList ? { classmatePhotos } : {}),
   };
 }

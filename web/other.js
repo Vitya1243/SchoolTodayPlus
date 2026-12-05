@@ -126,7 +126,7 @@ const schoolTime = (value) => {
       })
     : "";
 };
-const preview = (doc, actions) => {
+const preview = (doc, actions, options) => {
   const view = render(
     doc
       ? { ...doc, metadata: { ...doc.metadata, unsupportedControls: 0 } }
@@ -134,6 +134,7 @@ const preview = (doc, actions) => {
     actions,
     {
       tableExport: false,
+      ...options,
     },
   );
   for (const notice of view.querySelectorAll(".unavailable"))
@@ -1626,7 +1627,6 @@ function messages(model, actions, options) {
     preview,
     empty,
     formNodes,
-    teacherPhoto,
     disclosure,
   });
 }

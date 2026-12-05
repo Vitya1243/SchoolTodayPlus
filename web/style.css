@@ -7496,3 +7496,230 @@ html.chat-screen,
   width: 16px;
   height: 16px;
 }
+
+/* Preserve native editing and selection for learning content, including in cards. */
+body {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+:is(
+  input,
+  textarea,
+  [contenteditable],
+  .source-document,
+  .lab-material-body,
+  .lesson-topic
+):not(.chat-bubble *) {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+:is(
+  button,
+  summary,
+  nav,
+  [role="button"],
+  .chat-bubble,
+  .chat-bubble .source-document
+),
+:is(h1, h2, h3, h4, h5, h6):not(.source-document *) {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.chat-active {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.chat-history {
+  min-width: 0;
+  overflow-x: hidden;
+  overscroll-behavior-x: none;
+  touch-action: pan-y pinch-zoom;
+  padding-inline: 2px;
+}
+.chat-stream {
+  min-width: 0;
+}
+.chat-bubble {
+  min-width: 0;
+  max-width: min(88%, 510px);
+  padding: 5px 9px 3px;
+}
+.chat-bubble .source-document {
+  min-width: 0;
+  margin: 0;
+}
+.chat-bubble .chat-swipe-mark {
+  left: auto;
+  right: 1px;
+  translate: calc(-1 * var(--reply-offset, 0px)) 0;
+}
+.chat-bubble[data-swipe="right"] .chat-swipe-mark {
+  right: auto;
+  left: 1px;
+}
+.chat-message-meta {
+  min-height: 13px;
+  line-height: 1.2;
+  gap: 3px;
+  margin: 2px 0 0;
+  white-space: nowrap;
+}
+.chat-message-meta > .icon {
+  width: 12px;
+  height: 12px;
+}
+.chat-bubble.chat-inline-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  padding-block: 5px;
+}
+.chat-inline-status .chat-message-meta {
+  margin: 0 0 0 auto;
+}
+.chat-context-menu {
+  width: min(208px, calc(100% - 16px));
+  margin: 0;
+  inset: auto;
+  padding: 4px;
+  border-radius: 14px;
+  overflow: auto;
+  max-height: calc(100dvh - 16px);
+}
+.chat-context-menu[open] {
+  animation: none;
+}
+.chat-context-menu::backdrop {
+  background: #080d1515;
+}
+.other-ui .chat-context-menu .chat-menu-item {
+  min-height: 38px;
+  padding: 5px 9px;
+  border-radius: 9px;
+  font-size: 14px;
+}
+.chat-context-menu .chat-menu-item .icon {
+  width: 17px;
+  height: 17px;
+}
+.chat-composer {
+  background: transparent;
+  border-radius: 0;
+  border-top: 0;
+  padding-top: 6px;
+}
+.chat-composer textarea {
+  border-radius: 19px;
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  border-color: var(--line);
+}
+.other-ui .chat-bell {
+  width: 38px;
+  min-height: 38px;
+  border-radius: 50%;
+  margin-bottom: 1px;
+}
+.chat-draft-photo,
+.chat-local-files .chat-draft-photo {
+  display: block;
+  width: 62px;
+  height: 54px;
+  object-fit: cover;
+  border-radius: 8px;
+}
+.chat-local-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.chat-bubble .source-document img {
+  max-width: min(100%, 256px);
+  max-height: 250px;
+  border-radius: 9px;
+  object-fit: contain;
+}
+
+.chat-voice-player {
+  gap: 6px;
+  padding: 2px 5px 2px 3px;
+  background: transparent;
+}
+.chat-voice-player > button {
+  width: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  border: none;
+  border-radius: 50%;
+  background: var(--surface);
+}
+.chat-wave-track {
+  position: relative;
+  display: grid;
+  align-items: center;
+  width: clamp(90px, 30vw, 132px);
+  height: 29px;
+}
+.chat-wave {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  height: 24px;
+  overflow: hidden;
+}
+.chat-wave > i {
+  flex: 1 1 0;
+  min-width: 1px;
+  max-width: 3px;
+  height: 20px;
+  border-radius: 99px;
+  background: var(--blue);
+  opacity: 0.65;
+  transform: scaleY(var(--level, 0.1));
+  transition:
+    transform 0.14s ease-out,
+    opacity 0.12s;
+}
+.chat-wave > i[data-played] {
+  opacity: 1;
+  background: var(--mint);
+}
+.chat-wave-track input[type="range"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.chat-wave-track:focus-within {
+  outline: 2px solid var(--blue);
+  border-radius: 4px;
+}
+.chat-voice-bar .chat-wave {
+  flex: 1 1 0;
+  min-width: 60px;
+}
+.chat-voice-bar strong {
+  flex: 0 0 auto;
+  font-size: 12px;
+}
+.messenger .chat-bubble .homework-photo img {
+  width: 100%;
+  height: auto;
+  max-height: 240px;
+}
+.messenger .chat-bubble .homework-photo .homework-file-label {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-wave > i {
+    transition: none;
+  }
+}

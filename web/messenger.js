@@ -2,6 +2,9 @@ import {
   messageGestures,
   voiceWav,
   compactVoice,
+  anchorChatMenu,
+  animateChatSend,
+  soundWave,
 } from "./chat-interactions.js";
 import { el, button, icon, defaultValues, initials } from "./ui.js";
 import { motion } from "./experience.js";
@@ -87,17 +90,49 @@ export function renderMessenger(
   model,
   actions,
   options,
-  { preview, empty, formNodes, teacherPhoto },
+  { preview, empty, formNodes },
 ) {
   const root = el("div", undefined, "other-ui other-messages messenger");
-  let mode = "list",
-    teacherPhotos;
+  let mode = "list";
+  const photoLists = new Map();
+  const identity = (name) =>
+    (
+      name
+        .toLocaleLowerCase("uk-UA")
+        .normalize("NFC")
+        .match(/[\p{L}]+(?:[’'ʼ-][\p{L}]+)*/gu) || []
+    )
+      .map((part) => part.replace(/[’ʼ]/g, "'"))
+      .sort()
+      .join(" ");
+  async function contactPhoto(name, category) {
+    const key = identity(name);
+    if (!key.includes(" ") || category === "general") return;
+    const sources = [
+      ["teachers", actions.wallTeachers],
+      ["classmates", actions.chatClassmates],
+    ].filter(([group, read]) => read && (!category || group === category));
+    const groups = await Promise.all(
+      sources.map(([group, read]) => {
+        if (!photoLists.has(group))
+          photoLists.set(
+            group,
+            read().catch(() => []),
+          );
+        return photoLists.get(group);
+      }),
+    );
+    const matches = groups
+      .flat()
+      .filter((person) => identity(person.name) === key);
+    return matches.length === 1 ? matches[0].avatar : undefined;
+  }
   const title =
     model.conversations?.find((c) => c.active)?.name ||
     model.threadTitle ||
     "Розмова";
   const activeConversation = model.conversations?.find((item) => item.active);
-  const avatar = (name, file) => {
+  const avatar = (name, file, category) => {
     const badge = el("span", initials(name), "chat-avatar");
     badge.setAttribute("aria-hidden", "true");
     badge.dataset.tone =
@@ -105,10 +140,7 @@ export function renderMessenger(
     if (actions.image)
       badge.loadPhoto = async () => {
         try {
-          if (!file && teacherPhoto && actions.wallTeachers) {
-            teacherPhotos ??= actions.wallTeachers().catch(() => []);
-            file = teacherPhoto(await teacherPhotos, name);
-          }
+          file ||= await contactPhoto(name, category);
           if (!file || !badge.isConnected) return;
           const src = await actions.image(file.id, file, { thumbnail: true });
           if (!src || !badge.isConnected) return;
@@ -215,7 +247,7 @@ export function renderMessenger(
           "chat-person",
         );
         b.append(
-          avatar(option.label),
+          avatar(option.label, null, category),
           el("strong", option.label),
           icon("next"),
         );
@@ -368,6 +400,24 @@ export function renderMessenger(
       sending = false,
       files = [];
     const outbox = [];
+    const draftUrls = new Set();
+    const watchDrafts = new window.MutationObserver(() => {
+      if (root.isConnected) return;
+      watchDrafts.disconnect();
+      for (const url of draftUrls) URL.revokeObjectURL(url);
+      draftUrls.clear();
+    });
+    function draftUrl(blob) {
+      if (!draftUrls.size)
+        watchDrafts.observe(document.body, { childList: true, subtree: true });
+      const url = URL.createObjectURL(blob);
+      draftUrls.add(url);
+      return url;
+    }
+    function releaseDraftUrl(url) {
+      if (draftUrls.delete(url)) URL.revokeObjectURL(url);
+      if (!draftUrls.size) watchDrafts.disconnect();
+    }
     let recording,
       openingMic = false;
     const rendered = new Map(),
@@ -472,9 +522,13 @@ export function renderMessenger(
       "Повідомлень поки немає",
       "Напиши перше повідомлення внизу.",
     );
-    function stopReply() {
+    function stopReply({ immediately = false } = {}) {
       reply = null;
       if (replyBar.hidden) return;
+      if (immediately) {
+        replyBar.hidden = true;
+        return;
+      }
       const fade = play(
         replyBar,
         [{ opacity: 1 }, { opacity: 0, transform: "translateY(4px)" }],
@@ -513,22 +567,60 @@ export function renderMessenger(
       ]);
       entry.focus({ preventScroll: true });
     }
+    const photoObserver =
+      typeof IntersectionObserver === "function"
+        ? new IntersectionObserver(
+            (entries) => {
+              for (const { target, isIntersecting } of entries) {
+                if (!isIntersecting && target.isConnected) continue;
+                photoObserver.unobserve(target);
+                if (isIntersecting) target.prepareThumbnail?.(60, "image");
+              }
+            },
+            { root: history, rootMargin: "140px" },
+          )
+        : null;
+    const mediaNodes = (tree) =>
+      (tree || []).flatMap((node) =>
+        ["image", "media"].includes(node.type) ||
+        (node.type === "link" && node.kind === "file")
+          ? [node]
+          : mediaNodes(node.children),
+      );
     function messageBody(message, filesOnly = false) {
       const content = message.content;
-      const attachments = (tree) =>
-        (tree || []).flatMap((node) =>
-          ["image", "media"].includes(node.type) ||
-          (node.type === "link" && node.kind === "file")
-            ? [node]
-            : attachments(node.children),
-        );
-      return preview(
-        filesOnly ? { ...content, tree: attachments(content.tree) } : content,
+      const attachments = mediaNodes(content.tree);
+      const view = preview(
+        filesOnly ? { ...content, tree: attachments } : content,
         {
           ...actions,
-          voicePlayer: (id) => compactVoice(() => actions.image(id)),
+          voicePlayer: (id) => compactVoice(() => actions.voiceFile(id)),
+          attachment:
+            actions.attachment &&
+            ((file) => {
+              const photos = attachments
+                .filter(
+                  (item) => item.mediaType === "image" || item.type === "image",
+                )
+                .map((item) => ({
+                  ...item,
+                  mediaType: "image",
+                  label: item.label || item.alt || "Фото",
+                }));
+              const tile = actions.attachment(
+                file,
+                file.mediaType === "image" ? photos : undefined,
+              );
+              if (file.mediaType === "image") {
+                if (photoObserver) photoObserver.observe(tile);
+                else tile.prepareThumbnail?.(60, "image");
+              }
+              return tile;
+            }),
         },
+        { attachments: true },
       );
+      return view;
     }
     async function jumpTo(key) {
       while (!rendered.has(key) && moreId && !older.disabled) {
@@ -666,14 +758,33 @@ export function renderMessenger(
       const open = () => {
         if (!bubble.isConnected || root.querySelector(".chat-menu[open]"))
           return;
-        const dialog = el("dialog", undefined, "chat-menu");
+        const dialog = el("dialog", undefined, "chat-menu chat-context-menu");
+        let closing = false;
+        const dismiss = (action) => {
+          if (closing) return;
+          closing = true;
+          const finish = () => {
+            dialog.close();
+            action?.();
+          };
+          if (action) return finish();
+          const animation = play(
+            dialog,
+            [
+              { opacity: 1, transform: "none" },
+              { opacity: 0, transform: "translateY(2px) scale(.95)" },
+            ],
+            155,
+          );
+          if (animation) animation.finished.then(finish, finish);
+          else finish();
+        };
         dialog.setAttribute("aria-label", "Дії з повідомленням");
         const handle = (name, label, action, danger = false) => {
           const control = button(
             "",
             () => {
-              dialog.close();
-              action();
+              dismiss(action);
             },
             "chat-menu-item",
           );
@@ -700,19 +811,40 @@ export function renderMessenger(
           );
 
         dialog.addEventListener("click", (event) => {
-          if (event.target === dialog) dialog.close();
+          if (event.target === dialog) dismiss();
         });
-        dialog.addEventListener("close", () => dialog.remove(), { once: true });
+        dialog.addEventListener("cancel", (event) => {
+          event.preventDefault();
+          dismiss();
+        });
+        const position = () => anchorChatMenu(dialog, bubble);
+        const viewport = window.visualViewport;
+        dialog.addEventListener(
+          "close",
+          () => {
+            viewport?.removeEventListener("resize", position);
+            viewport?.removeEventListener("scroll", position);
+            dialog.remove();
+          },
+          { once: true },
+        );
         root.append(dialog);
         dialog.showModal();
+        position();
+        viewport?.addEventListener("resize", position);
+        viewport?.addEventListener("scroll", position);
+        play(
+          dialog,
+          [
+            { opacity: 0, transform: "translateY(4px) scale(.92)" },
+            { opacity: 1, transform: "none" },
+          ],
+          230,
+        );
       };
-      const options = chatIcon(
-        "more",
-        "Дії з повідомленням",
-        open,
-        "chat-message-options",
-      );
-      bubble.querySelector(".chat-message-meta")?.append(options);
+      bubble.tabIndex = 0;
+      bubble.setAttribute("aria-haspopup", "dialog");
+      bubble.setAttribute("aria-keyshortcuts", "Enter Shift+F10 ContextMenu");
       if (message.reply) {
         const marker = icon("reply");
         marker.classList.add("chat-swipe-mark");
@@ -790,8 +922,18 @@ export function renderMessenger(
         );
         const duration = el("strong", "0:00");
         const started = Date.now();
+        const wave = soundWave();
+        const analyser = audioContext.createAnalyser();
+        analyser.fftSize = 512;
+        const input = audioContext.createMediaStreamSource(source);
+        input.connect(analyser);
+        await audioContext.resume();
+        if (!root.isConnected) throw Error("Detached");
+        const samples = new Float32Array(analyser.fftSize);
+        const levels = Array(27).fill(0);
         voiceBar.replaceChildren(
           el("span", "", "chat-record-dot"),
+          wave.element,
           duration,
           chatIcon("close", "Скасувати запис", () => stop(false)),
           chatIcon("check", "Завершити запис", () => stop(true)),
@@ -801,12 +943,18 @@ export function renderMessenger(
         observer.observe(document.body, { childList: true, subtree: true });
         voiceBar.hidden = false;
         timer = setInterval(() => {
+          analyser.getFloatTimeDomainData(samples);
+          let energy = 0;
+          for (const sample of samples) energy += sample * sample;
+          levels.shift();
+          levels.push(Math.min(1, Math.sqrt(energy / samples.length) * 4.8));
+          wave.levels(levels);
           const seconds = Math.floor((Date.now() - started) / 1000);
           duration.textContent =
             Math.floor(seconds / 60) +
             ":" +
             String(seconds % 60).padStart(2, "0");
-        }, 250);
+        }, 72);
         timeout = setTimeout(() => stop(true), 90000);
       } catch {
         source?.getTracks().forEach((track) => track.stop());
@@ -959,6 +1107,17 @@ export function renderMessenger(
                 "chat-bubble" + (message.sent === true ? " outgoing" : ""),
               );
           bubble.dataset.messageKey = message.key;
+          const plain = messageText(message.content).trim();
+          bubble.classList.toggle(
+            "chat-inline-status",
+            plain.length > 0 &&
+              plain.length <= 40 &&
+              !plain.includes("\n") &&
+              !message.quote &&
+              !message.reactions?.length &&
+              !mediaNodes(message.content.tree).length,
+          );
+
           const meta = el("footer", undefined, "chat-message-meta");
           const stamp = el("time", time);
           stamp.title = message.date;
@@ -972,6 +1131,8 @@ export function renderMessenger(
               bubble
                 .querySelector(".chat-local-files")
                 ?.replaceWith(messageBody(message, true));
+              for (const file of cached.item.files)
+                releaseDraftUrl(file.thumbnail);
             }
             play(
               meta,
@@ -1062,23 +1223,19 @@ export function renderMessenger(
               ],
               180,
             );
-            if (leaving)
-              leaving.finished.then(
-                () => chip.remove(),
-                () => chip.remove(),
-              );
-            else chip.remove();
+            const remove = () => {
+              chip.remove();
+              releaseDraftUrl(item.thumbnail);
+            };
+            if (leaving) leaving.finished.then(remove, remove);
+            else remove();
             updateSend();
           },
           "chat-file-chip",
         );
         b.setAttribute("aria-label", "Прибрати вкладення: " + item.file.name);
         if (item.voice) {
-          const preview = compactVoice(async () => {
-            const url = URL.createObjectURL(item.file);
-            setTimeout(() => URL.revokeObjectURL(url), 120000);
-            return url;
-          });
+          const preview = compactVoice(async () => item.file);
           preview.append(b);
           fileList.append(preview);
           b.append(icon("close"));
@@ -1088,10 +1245,11 @@ export function renderMessenger(
           const image = el("img");
           image.src = item.thumbnail;
           image.alt = "";
-          image.width = image.height = 36;
+          image.className = "chat-draft-photo";
           b.append(image);
         } else b.append(icon("paperclip"));
-        b.append(el("span", item.file.name), icon("close"));
+        if (!item.thumbnail) b.append(el("span", item.file.name));
+        b.append(icon("close"));
         fileList.append(b);
         if (!item.drawn) {
           item.drawn = true;
@@ -1174,6 +1332,8 @@ export function renderMessenger(
       }
       for (const file of selected) {
         const item = { file, field: null };
+        if (/^image\/(?:jpeg|png|webp|gif|avif)$/i.test(file.type))
+          item.thumbnail = draftUrl(file);
         files.push(item);
         if (/^image\//i.test(file.type))
           thumbnailQueue = thumbnailQueue
@@ -1183,15 +1343,11 @@ export function renderMessenger(
               const blob = await attachmentMedia.makeThumbnail(file, {
                 nativeImages: true,
               });
-              const data = await new Promise((resolve, reject) => {
-                const reader = new FileReader();
-                reader.onload = () => resolve(reader.result);
-                reader.onerror = () => reject(reader.error);
-                reader.readAsDataURL(blob);
-              });
-              if (files.includes(item)) {
-                item.thumbnail = data;
+              if (root.isConnected && files.includes(item)) {
+                const previous = item.thumbnail;
+                item.thumbnail = draftUrl(blob);
                 drawFiles();
+                releaseDraftUrl(previous);
               }
             })
             .catch(() => {});
@@ -1235,13 +1391,19 @@ export function renderMessenger(
       };
       if (!item.text.trim() && !item.files.length) return;
       if (!item.files.length && !item.reply?.reply && !live.sendForm) return;
+      const before = !retry
+        ? Array.from(stream.children)
+            .slice(-30)
+            .map((node) => [node, node.getBoundingClientRect().top])
+        : [];
+      const inputBounds = !retry ? entry.getBoundingClientRect() : null;
       sending = true;
       hint.hidden = true;
       note.textContent = "";
       if (!retry) {
         entry.value = "";
         files = [];
-        stopReply();
+        stopReply({ immediately: true });
         drawFiles();
         item.bubble = el(
           "article",
@@ -1257,12 +1419,27 @@ export function renderMessenger(
             }),
           );
         if (item.text.trim()) item.bubble.append(el("p", item.text));
+        item.bubble.classList.toggle(
+          "chat-inline-status",
+          !item.reply &&
+            !item.files.length &&
+            item.text.length <= 40 &&
+            !item.text.includes("\n"),
+        );
         if (item.files.length) {
           const labels = el("div", undefined, "chat-local-files");
-          for (const { file, voice } of item.files)
-            labels.append(
-              el("small", voice ? "Голосове повідомлення" : file.name),
-            );
+          for (const { file, voice, thumbnail } of item.files) {
+            if (thumbnail) {
+              const photo = el("img");
+              photo.src = thumbnail;
+              photo.alt = "Фото";
+              photo.className = "chat-draft-photo";
+              labels.append(photo);
+            } else
+              labels.append(
+                el("small", voice ? "Голосове повідомлення" : file.name),
+              );
+          }
           item.bubble.append(labels);
         }
         item.status = el("footer", undefined, "chat-message-meta");
@@ -1273,26 +1450,8 @@ export function renderMessenger(
       setSendStatus(item, "pending", "Надсилаємо…", "clock");
       draw();
       updateSend();
-      if (!retry)
-        play(
-          item.bubble,
-          [
-            { opacity: 0.16, transform: "translate(10px,22px) scale(.84,.73)" },
-            {
-              opacity: 1,
-              transform: "translate(0,-2px) scale(1.024,1.045)",
-              offset: 0.58,
-            },
-            {
-              opacity: 1,
-              transform: "translate(0,.5px) scale(.996,.991)",
-              offset: 0.8,
-            },
-            { opacity: 1, transform: "none" },
-          ],
-          450,
-        );
       history.scrollTop = history.scrollHeight;
+      if (!retry) animateChatSend(before, item.bubble, inputBounds);
       try {
         const target = item.files.length
           ? await prepareFileForm()
@@ -1405,6 +1564,7 @@ export function renderMessenger(
             () => {
               outbox.splice(outbox.indexOf(item), 1);
               draw();
+              for (const file of item.files) releaseDraftUrl(file.thumbnail);
             },
             "chat-message-options",
           ),
