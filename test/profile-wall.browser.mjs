@@ -205,7 +205,7 @@ test.beforeAll(async () => {
         }
         if (data.get("images")?.name === "чат.jpg") {
           messageWrites++;
-          sentMessages.push("Фото із чату");
+          sentMessages.push(data.get("Message") || "photo-fixture");
           return Response.json({ status: true });
         }
         if (
@@ -2165,8 +2165,48 @@ test("modern messenger reconciles server writes without remounting the conversat
     expect(batchDeletes).toEqual([]);
     await deleteSelected.click();
     await expect(page.locator("#confirmation-notice")).toContainText("2");
-    await page.locator("#confirm-action").click();
-    await expect(existing).toHaveCount(0);
+    await page.evaluate(() => {
+      const originalFetch = window.fetch;
+      const gate = new Promise((resolve) => {
+        window.releaseDelete = resolve;
+      });
+      window.fetch = async (...args) => {
+        if (String(args[0]) === "/api/actions/preview") {
+          window.fetch = originalFetch;
+          await gate;
+        }
+        return originalFetch(...args);
+      };
+      const native = Element.prototype.animate;
+      window.deleteVisual = { faded: 0, reflowed: 0 };
+      Element.prototype.animate = function (frames, options) {
+        if (this.matches(".chat-deletion-layer"))
+          window.deleteVisual.faded = this.children.length;
+        if (this.matches(".chat-row") && options.duration === 300)
+          window.deleteVisual.reflowed++;
+        return native.call(this, frames, options);
+      };
+    });
+    try {
+      await page.locator("#confirm-action").click();
+      await expect(existing).toHaveCount(0);
+      await expect(confirmed).toHaveCount(0);
+      await expect(page.locator(".chat-status")).toContainText("Видаляємо");
+      expect(batchDeletes).toEqual([]);
+      const motion = await page.evaluate(() => window.deleteVisual);
+      expect(motion.faded).toBe(2);
+      expect(motion.reflowed).toBeGreaterThan(0);
+      expect(
+        await page
+          .locator(".messenger.chat-active")
+          .evaluate((thread) => thread.refreshThread({ background: true })),
+      ).toBe(true);
+      await expect(existing).toHaveCount(0);
+      await expect(confirmed).toHaveCount(0);
+      await expect(latest).toBeVisible();
+    } finally {
+      await page.evaluate(() => window.releaseDelete());
+    }
     await expect(page.locator(".chat-status")).toContainText(
       "Підтверджено видалення: 1 з 2",
     );
@@ -2244,6 +2284,7 @@ test("modern messenger reconciles server writes without remounting the conversat
     expect(
       await input.evaluate((node) => window.originalComposer === node),
     ).toBe(true);
+    await input.fill("Фото із чату");
     const photoPicker = page.waitForEvent("filechooser");
     await page.getByRole("button", { name: "Додати вкладення" }).click();
     await (
@@ -2280,9 +2321,81 @@ test("modern messenger reconciles server writes without remounting the conversat
     );
     expect(renderedPhoto.border).toBe("0px");
     expect(renderedPhoto.padding).toBe("0px");
-    await capture(page, info, "messenger-photo");
+    const photoBubble = photo.locator(
+      "xpath=ancestor::article[contains(@class,'chat-bubble')]",
+    );
+    await expect(photoBubble).toHaveCSS("border-width", "0px");
+    await expect(photoBubble).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(photoBubble).toContainText("Фото із чату");
+    const photoMeta = photoBubble.locator(
+      ".chat-photo-frame > .chat-message-meta",
+    );
+    await expect(photoMeta.locator("time")).toBeVisible();
+    await expect(
+      photoMeta.getByRole("img", { name: "Надіслано" }),
+    ).toBeVisible();
+    const fitsPhoto = await photo.evaluate((img) => {
+      const media = img.getBoundingClientRect();
+      const meta = img
+        .closest(".chat-photo-frame")
+        .querySelector("footer")
+        .getBoundingClientRect();
+      return (
+        meta.right <= media.right + 1 &&
+        meta.bottom <= media.bottom + 1 &&
+        meta.left >= media.left - 1 &&
+        meta.top >= media.top - 1
+      );
+    });
+    expect(fitsPhoto).toBe(true);
+    await page.evaluate(() => {
+      const appearance = window.vTodayAppearance;
+      window.galleryChromeSyncs = 0;
+      window.vTodayAppearance = {
+        ...appearance,
+        syncChrome() {
+          window.galleryChromeSyncs++;
+          return appearance.syncChrome();
+        },
+      };
+    });
+    const themeColor = page.locator('meta[name="theme-color"]');
+    const themeBefore = await themeColor.getAttribute("content");
+    await photo.click();
+    const gallery = page.getByRole("dialog", { name: "Перегляд фотографій" });
+    await expect(gallery).toBeVisible();
+    await gallery.getByRole("button", { name: "Закрити фото" }).click();
+    await expect(gallery).toBeHidden();
+    await expect
+      .poll(() => page.evaluate(() => window.galleryChromeSyncs))
+      .toBeGreaterThan(0);
+    await expect(themeColor).toHaveAttribute("content", themeBefore);
+    await capture(page, info, "messenger-photo-caption");
+    const secondPicker = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "Додати вкладення" }).click();
+    await (
+      await secondPicker
+    ).setFiles({ name: "чат.jpg", mimeType: "image/jpeg", buffer: image });
+    await expect(draftPhoto).toBeVisible();
+    await send.click();
+    const photoOnly = page
+      .locator(".chat-bubble[data-message-key].chat-photo-message")
+      .last();
+    await expect(
+      page.locator(".chat-bubble[data-message-key].chat-photo-message"),
+    ).toHaveCount(2);
+    await expect(
+      photoOnly.locator(".chat-photo-frame > footer time"),
+    ).toBeVisible();
+    await expect(
+      photoOnly.locator(".chat-photo-frame > footer .chat-receipt"),
+    ).toBeVisible();
+    await expect(photoOnly).not.toContainText("photo-fixture");
+    await expect(photoOnly).toHaveCSS("padding", "0px");
+    await expect(page.locator(".chat-pending")).toHaveCount(0);
+    await capture(page, info, "messenger-photo-only");
     await back.click();
-    await expect(roster.first()).toContainText("Фото із чату");
+    await expect(roster.first()).toContainText("Фото");
     await page.getByRole("button", { name: "Профіль", exact: true }).click();
     await page
       .getByRole("button", { name: "Налаштування SchoolToday+", exact: true })

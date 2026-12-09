@@ -2806,7 +2806,9 @@ const actions = {
         finish,
       };
       $("confirmation-notice").textContent =
-        "Вибраних повідомлень для видалення: " + count + ".";
+        count === 1
+          ? "Видалити повідомлення?"
+          : "Вибраних повідомлень для видалення: " + count + ".";
       $("confirmation").showModal();
     });
     return outcome.outcome === "accepted";

@@ -409,6 +409,11 @@ export function openAttachmentGallery({
       window.removeEventListener("resize", resize);
       dialog.remove();
       onClose?.();
+      if (document.documentElement.classList.contains("chat-screen"))
+        requestAnimationFrame(() => {
+          if (!document.querySelector(".attachment-gallery[open]"))
+            window.vTodayAppearance?.syncChrome();
+        });
     },
     { once: true },
   );

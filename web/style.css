@@ -4605,6 +4605,22 @@ html.chat-screen,
   height: 100%;
   overscroll-behavior: none;
 }
+/* Keep WebKit's status area backed by the theme outside the visual viewport. */
+html.chat-screen::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  height: env(safe-area-inset-top);
+  background-color: var(--bg);
+  pointer-events: none;
+  z-index: 8;
+}
+.chat-screen .attachment-gallery::backdrop {
+  background: linear-gradient(
+    var(--bg) 0 env(safe-area-inset-top),
+    var(--backdrop) env(safe-area-inset-top)
+  );
+}
 .chat-screen .app-shell {
   position: fixed;
   top: var(--visible-top, 0px);
@@ -7715,10 +7731,59 @@ body {
   height: auto;
   max-width: 100%;
   max-height: 320px;
-  border-radius: 10px;
+  margin: 0;
+  border-radius: 12px;
 }
 .messenger .chat-bubble .homework-photo .homework-file-label {
   display: none;
+}
+.chat-bubble.chat-photo-message {
+  border: 0;
+  background: none;
+  padding: 0;
+  border-radius: 12px;
+}
+.chat-photo-message > :is(.chat-author, .chat-quote, p),
+.chat-photo-message
+  .source-document
+  > :not(:has(.homework-photo)):not(.homework-photo) {
+  padding-inline: 6px;
+}
+.chat-photo-message .chat-photo-frame {
+  position: relative;
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+}
+.chat-photo-message .chat-photo-frame button {
+  display: block;
+  margin: 0;
+}
+.chat-photo-message .chat-photo-frame img:not([hidden]) {
+  display: block;
+  border-radius: 12px;
+}
+.chat-photo-frame > .chat-message-meta {
+  justify-content: flex-end;
+}
+.chat-photo-frame:has(img:not([hidden]))
+  > .chat-message-meta:not(:has(button)) {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  padding: 3px 5px;
+  border-radius: 8px;
+  background: rgb(16 22 27 / 80%);
+  color: #fff;
+  pointer-events: none;
+}
+.chat-photo-frame > .chat-message-meta .chat-receipt[data-read-receipt="true"] {
+  color: #a1efdf;
+}
+.chat-photo-message.chat-selected .chat-photo-frame:first-of-type img,
+.chat-photo-message.chat-highlight .chat-photo-frame:first-of-type img {
+  outline: 1px solid var(--mint);
+  outline-offset: -1px;
 }
 .chat-local-files .chat-draft-photo {
   width: auto;
@@ -7791,7 +7856,7 @@ html.session-resuming dialog::backdrop {
 .chat-row-selected {
   background: color-mix(in srgb, var(--mint) 10%, transparent);
 }
-.chat-bubble.chat-selected {
+.chat-bubble.chat-selected:not(.chat-photo-message) {
   box-shadow: inset 0 0 0 1px var(--mint);
   border-color: var(--mint);
 }
@@ -7869,4 +7934,11 @@ html.session-resuming dialog::backdrop {
   .chat-history-spinner {
     animation: none;
   }
+}
+
+.chat-deletion-layer {
+  position: fixed;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 20;
 }

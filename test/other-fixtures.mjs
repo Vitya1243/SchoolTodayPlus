@@ -264,10 +264,10 @@ export function messengerSource({
     <tr data-message-id="${id}" data-user="${outgoing ? "Олена Приклад" : "Марта Приклад"}">
       <td><div class="message-container ${outgoing ? "outgoing" : "incoming"}">
         <div class="message-content">${text === "Нова відповідь із прикладу" ? '<div class="reply-block" data-scroll-id="21">Надішли мені, будь ласка, ідеї.</div>' : ""}
-          <div class="badge-message">${text === "voice-fixture" ? '<audio src="https://schoolappweb.blob.core.windows.net/sample/voice-message.wav"></audio>' : text}</div>
-          ${text === "Фото із чату" ? '<a href="https://schoolappweb.blob.core.windows.net/sample/chat-picture.jpg" download>чат.jpg</a>' : ""}
+          <div class="badge-message">${text === "voice-fixture" ? '<audio src="https://schoolappweb.blob.core.windows.net/sample/voice-message.wav"></audio>' : text === "photo-fixture" ? "" : text}</div>
+          ${["Фото із чату", "photo-fixture"].includes(text) ? '<a href="https://schoolappweb.blob.core.windows.net/sample/chat-picture.jpg" download>чат.jpg</a>' : ""}
           ${text === "Матеріал із вкладенням" ? '<a href="https://schoolappweb.blob.core.windows.net/sample/chat-attachment.txt" download>ідеї.txt</a>' : ""}
-          <div class="divbutton"><button class="reply-btn" data-message-id="${id}" data-reply-text="${text === "voice-fixture" ? "" : text}">Reply</button></div>
+          <div class="divbutton"><button class="reply-btn" data-message-id="${id}" data-reply-text="${["voice-fixture", "photo-fixture"].includes(text) ? "" : text}">Reply</button></div>
         </div>
         <small class="text-muted">12.10.2026, 10:10${read.includes(id) ? '<i class="fas fa-check-double ms-1"></i>' : ""}</small>${controls}
         ${id === 22 ? '<button data-url="/Messages/EditMessage/22">Edit</button><button data-url="/Messages/DeleteMessage/22">Delete</button>' : id === 23 && deletableSent ? '<button data-url="/Messages/DeleteMessage/23">Delete</button>' : ""}
@@ -283,7 +283,9 @@ export function messengerSource({
         ${conversation(
           "456",
           "Марта Приклад",
-          sent.at(-1) || "Надішли мені, будь ласка, ідеї.",
+          sent.at(-1) === "photo-fixture"
+            ? "Фото"
+            : sent.at(-1) || "Надішли мені, будь ласка, ідеї.",
           '<img src="https://schoolappweb.blob.core.windows.net/sample/teacher.jpg">',
         )}
         ${conversation("457", "Богдан Приклад", "Дякую за матеріали.")}

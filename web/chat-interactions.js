@@ -111,23 +111,28 @@ export function anchorChatMenu(dialog, bubble) {
 }
 
 const movement = new WeakMap();
+export function animateChatReflow(positions, duration = 300) {
+  if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+  for (const [node, previous] of positions) {
+    if (!node.isConnected || !node.animate) continue;
+    movement.get(node)?.cancel();
+    const shift = previous - node.getBoundingClientRect().top;
+    if (Math.abs(shift) < 1) continue;
+    const animation = node.animate(
+      [{ translate: "0 " + shift + "px" }, { translate: "0 0" }],
+      { duration, easing: "cubic-bezier(.24,.76,.24,1)" },
+    );
+    movement.set(node, animation);
+  }
+}
+
 export function animateChatSend(positions, bubble, inputBounds) {
   if (
     !bubble.animate ||
     window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
   )
     return;
-  for (const [node, previous] of positions) {
-    if (!node.isConnected) continue;
-    movement.get(node)?.cancel();
-    const shift = previous - node.getBoundingClientRect().top;
-    if (Math.abs(shift) < 1) continue;
-    const animation = node.animate(
-      [{ translate: "0 " + shift + "px" }, { translate: "0 0" }],
-      { duration: 475, easing: "cubic-bezier(.24,.76,.24,1)" },
-    );
-    movement.set(node, animation);
-  }
+  animateChatReflow(positions, 475);
   const box = bubble.getBoundingClientRect();
   const dx = Math.max(-54, Math.min(54, inputBounds.right - box.right));
   const dy = Math.min(120, Math.max(32, inputBounds.top - box.top));

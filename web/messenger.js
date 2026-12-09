@@ -4,6 +4,7 @@ import {
   compactVoice,
   anchorChatMenu,
   animateChatSend,
+  animateChatReflow,
   soundWave,
 } from "./chat-interactions.js";
 import { el, button, icon, defaultValues, initials } from "./ui.js";
@@ -439,7 +440,10 @@ export function renderMessenger(
       openingMic = false;
     const rendered = new Map(),
       days = new Map(),
-      historyPages = new Map();
+      historyPages = new Map(),
+      // Refreshes may still contain a row while its deletion is being verified.
+      pendingDeletion = new Set(),
+      deleted = new Set();
     let threadLifetime, refreshTimer, refreshing;
     const note = el("p", "", "chat-status");
     note.setAttribute("role", "status");
@@ -559,34 +563,140 @@ export function renderMessenger(
     const remove = chatIcon(
       "trash",
       "Видалити вибрані власні повідомлення",
-      async () => {
-        if (deleting) return;
-        deleting = true;
-        updateSelection();
-        let removed = 0;
-        const batch = removable();
-        try {
-          if (!(await actions.confirmMessageDeletion(batch.length))) return;
-          for (const item of batch) {
-            if (!root.isConnected) break;
-            const result = await mutateMessage(item, false, {
-              batchConfirmed: true,
-            });
-            if (result?.outcome === "cancelled") break;
-            if (result?.applied && !all.some((m) => m.key === item.key)) {
-              selected.delete(item.key);
-              removed++;
-            }
-          }
-          note.textContent =
-            "Підтверджено видалення: " + removed + " з " + batch.length + ".";
-          if (!selected.size) exitSelection();
-        } finally {
-          deleting = false;
-          updateSelection();
-        }
-      },
+      () => deleteMessages(removable()),
     );
+    async function deleteMessages(batch) {
+      if (deleting || !batch.length) return;
+      deleting = true;
+      updateSelection();
+      try {
+        if (
+          !(await actions.confirmMessageDeletion(batch.length)) ||
+          !root.isConnected
+        )
+          return;
+
+        const before = visibleRows();
+        const rows = batch
+          .map(({ key }) => rendered.get(key)?.row)
+          .filter(Boolean);
+        fadeDeletedRows(rows, before);
+        for (const { key } of batch) pendingDeletion.add(key);
+        note.textContent = "Видаляємо повідомлення…";
+        reflowHistory(before);
+
+        for (const item of batch) {
+          if (!root.isConnected) break;
+          const result = await mutateMessage(item, false, {
+            batchConfirmed: true,
+          });
+          if (result?.outcome === "cancelled") break;
+          if (result?.applied) deleted.add(item.key);
+        }
+
+        const after = visibleRows();
+        const restored = [];
+        for (const item of batch) {
+          pendingDeletion.delete(item.key);
+          if (deleted.has(item.key)) selected.delete(item.key);
+          else {
+            restored.push(item);
+            if (!all.some(({ key }) => key === item.key)) all.push(item);
+          }
+        }
+        if (!selected.size) exitSelection();
+        reflowHistory(after);
+        for (const { key } of restored) {
+          const row = rendered.get(key)?.row;
+          if (row) play(row, [{ opacity: 0 }, { opacity: 1 }], 210);
+        }
+
+        note.textContent =
+          "Підтверджено видалення: " +
+          (batch.length - restored.length) +
+          " з " +
+          batch.length +
+          "." +
+          (restored.length ? " Решту повідомлень повернуто до чату." : "");
+      } finally {
+        deleting = false;
+        updateSelection();
+      }
+    }
+    function visibleRows() {
+      const bounds = history.getBoundingClientRect();
+      return [...stream.children].flatMap((row) => {
+        const box = row.getBoundingClientRect();
+        return box.bottom > bounds.top && box.top < bounds.bottom
+          ? [[row, box]]
+          : [];
+      });
+    }
+    function reflowHistory(before) {
+      const atBottom =
+        history.scrollHeight - history.scrollTop - history.clientHeight < 40;
+      draw();
+      if (atBottom) history.scrollTop = history.scrollHeight;
+      else {
+        const anchor = before.find(([row]) => row.isConnected);
+        if (anchor)
+          history.scrollTop +=
+            anchor[0].getBoundingClientRect().top - anchor[1].top;
+      }
+      animateChatReflow(before.map(([row, box]) => [row, box.top]));
+    }
+    function fadeDeletedRows(rows, before) {
+      if (
+        matchMedia("(prefers-reduced-motion: reduce)").matches ||
+        !stream.animate
+      )
+        return;
+      const bounds = history.getBoundingClientRect();
+      const layer = el(
+        "div",
+        undefined,
+        "other-ui messenger chat-deletion-layer",
+      );
+      layer.inert = true;
+      layer.classList.toggle("chat-selecting", selecting);
+      layer.setAttribute("aria-hidden", "true");
+      Object.assign(layer.style, {
+        top: bounds.top + "px",
+        left: bounds.left + "px",
+        width: bounds.width + "px",
+        height: bounds.height + "px",
+      });
+      for (const [row, box] of before) {
+        if (!rows.includes(row)) continue;
+        const ghost = row.cloneNode(true);
+        delete ghost.dataset.key;
+        delete ghost.querySelector(".chat-bubble").dataset.messageKey;
+        ghost.querySelectorAll("audio, video, [id]").forEach((node) => {
+          if (node.matches("audio, video")) node.removeAttribute("src");
+          node.removeAttribute("id");
+        });
+        Object.assign(ghost.style, {
+          position: "absolute",
+          top: box.top - bounds.top + "px",
+          left: box.left - bounds.left + "px",
+          width: box.width + "px",
+          height: box.height + "px",
+          margin: 0,
+          paddingInlineStart: getComputedStyle(row).paddingInlineStart,
+        });
+        layer.append(ghost);
+      }
+      if (!layer.children.length) return;
+      root.append(layer);
+      play(
+        layer,
+        [{ opacity: 1 }, { opacity: 0, transform: "scale(.99)" }],
+        185,
+      )?.finished.then(
+        () => layer.remove(),
+        () => layer.remove(),
+      );
+    }
     const exit = chatIcon("close", "Скасувати вибір", exitSelection);
     selectionBar.append(count, copy, remove, exit);
     selectionBar.hidden = true;
@@ -786,6 +896,20 @@ export function renderMessenger(
       );
       return view;
     }
+    function placePhotoMeta(bubble, meta) {
+      const photos = bubble.querySelectorAll(
+        ".homework-photo, .chat-local-files .chat-photo-frame",
+      );
+      const lastPhoto = photos[photos.length - 1];
+      bubble.classList.toggle("chat-photo-message", !!lastPhoto);
+      if (!lastPhoto) return;
+      const control = lastPhoto.querySelector(".homework-file-control");
+      if (control) {
+        const frame = el("span", undefined, "chat-photo-frame");
+        control.replaceWith(frame);
+        frame.append(control, meta);
+      } else lastPhoto.append(meta);
+    }
     async function jumpTo(key) {
       while (!rendered.has(key) && moreId && !loadingHistory) {
         const cursor = moreId;
@@ -793,7 +917,7 @@ export function renderMessenger(
         if (cursor === moreId || !root.isConnected) break;
       }
       const target = rendered.get(key)?.bubble;
-      if (!target) {
+      if (!target?.isConnected) {
         note.textContent = "Оригінал повідомлення недоступний.";
         return;
       }
@@ -823,7 +947,7 @@ export function renderMessenger(
       edit,
       { batchConfirmed = false } = {},
     ) {
-      note.textContent = "";
+      if (edit) note.textContent = "";
       try {
         const document = await actions.readResource(
           edit ? message.editId : message.deleteId,
@@ -841,6 +965,39 @@ export function renderMessenger(
           text = await editMessage(field.value);
           if (text === null || text === field.value || !text.trim()) return;
         }
+        const apply = async () => {
+          const page = historyPages.get(message.key);
+          if (page) {
+            const previous = await actions.readResource(page, {
+              fresh: true,
+            });
+            if (
+              previous.threadId !== model.threadId ||
+              !Array.isArray(previous.messages)
+            )
+              return false;
+            const updated = previous.messages.find(
+              (item) => item.key === message.key,
+            );
+            if (!updated && edit) return false;
+            all = all.flatMap((item) =>
+              item.key !== message.key ? [item] : updated ? [updated] : [],
+            );
+            draw();
+            return edit ? !!updated : !updated;
+          }
+          return actions.refreshConversation(root, (next) => {
+            if (!syncMessages(next)) return false;
+            draw();
+            const updated = next.messages.find(
+              (item) => item.key === message.key,
+            );
+            return edit
+              ? !!updated &&
+                  comparable(messageText(updated.content)) === comparable(text)
+              : !updated;
+          });
+        };
         const result = await actions.preview(
           form.id,
           edit ? { Text: text } : {},
@@ -849,46 +1006,24 @@ export function renderMessenger(
           {
             inline: true,
             batchConfirmed,
-            apply: async () => {
-              const page = historyPages.get(message.key);
-              if (page) {
-                const previous = await actions.readResource(page, {
-                  fresh: true,
-                });
-                const updated = previous.messages?.find(
-                  (item) => item.key === message.key,
-                );
-                if (!updated && edit) return false;
-                all = all.flatMap((item) =>
-                  item.key !== message.key ? [item] : updated ? [updated] : [],
-                );
-                draw();
-                return edit ? !!updated : !updated;
-              }
-              return actions.refreshConversation(root, (next) => {
-                if (!syncMessages(next)) return false;
-                draw();
-                const updated = next.messages.find(
-                  (item) => item.key === message.key,
-                );
-                return edit
-                  ? !!updated &&
-                      comparable(messageText(updated.content)) ===
-                        comparable(text)
-                  : !updated;
-              });
-            },
+            apply,
           },
         );
-        if (result && result.outcome !== "cancelled" && !result.applied)
+        if (!edit && result?.outcome === "unknown" && root.isConnected) {
+          const verified = await apply().catch(() => false);
+          if (verified) return { ...result, applied: true };
+        }
+
+        if (edit && result && result.outcome !== "cancelled" && !result.applied)
           note.textContent =
             result.outcome === "rejected" || result.outcome === "failed"
               ? "School Today відхилив зміну."
               : "Не вдалося підтвердити зміну. Онови розмову.";
         return result;
       } catch {
-        note.textContent =
-          "School Today не надав актуальної форми для цієї дії.";
+        if (edit)
+          note.textContent =
+            "School Today не надав актуальної форми для цієї дії.";
       }
     }
     function editMessage(value) {
@@ -968,12 +1103,7 @@ export function renderMessenger(
         if (message.editId)
           handle("edit", "Редагувати", () => mutateMessage(message, true));
         if (message.deleteId)
-          handle(
-            "trash",
-            "Видалити",
-            () => mutateMessage(message, false),
-            true,
-          );
+          handle("trash", "Видалити", () => deleteMessages([message]), true);
 
         dialog.addEventListener("click", (event) => {
           if (event.target === dialog) dismiss();
@@ -1143,7 +1273,9 @@ export function renderMessenger(
         !Array.isArray(next.messages)
       )
         return false;
-      const fresh = new Map(next.messages.map((m) => [m.key, m]));
+      const fresh = new Map(
+        next.messages.filter((m) => !deleted.has(m.key)).map((m) => [m.key, m]),
+      );
       const latestPreviouslyLoaded = new Set(
         live.messages.map((item) => item.key),
       );
@@ -1336,6 +1468,8 @@ export function renderMessenger(
       let currentDay = "";
       let previous = null;
       for (const message of ordered()) {
+        if (pendingDeletion.has(message.key) || deleted.has(message.key))
+          continue;
         const { group, label, time } = dateParts(message.date);
         if (group && group !== currentDay) {
           currentDay = group;
@@ -1381,7 +1515,8 @@ export function renderMessenger(
           if (reused) {
             delete bubble.dataset.optimistic;
             bubble.classList.remove("chat-pending");
-            bubble.querySelector(".chat-message-meta")?.replaceWith(meta);
+            bubble.querySelector(".chat-message-meta")?.remove();
+            bubble.append(meta);
             if (cached.item.files.length) {
               bubble
                 .querySelector(".chat-local-files")
@@ -1403,6 +1538,7 @@ export function renderMessenger(
             if (message.quote) bubble.append(quoteButton(message.quote));
             bubble.append(messageBody(message), meta);
           }
+          placePhotoMeta(bubble, meta);
           if (message.reactions?.length)
             bubble.append(reactionControls(message));
           addMessageMenu(bubble, message);
@@ -1444,14 +1580,15 @@ export function renderMessenger(
         if (node === cursor) cursor = cursor.nextSibling;
         else stream.insertBefore(node, cursor);
       }
-      const liveKeys = new Set(all.map((item) => item.key));
+      const liveKeys = new Set(
+        all.filter((item) => !deleted.has(item.key)).map((item) => item.key),
+      );
       for (const key of rendered.keys())
         if (!liveKeys.has(key)) rendered.delete(key);
-      history.classList.toggle(
-        "chat-empty",
-        !all.length && !moreId && !outbox.length,
-      );
-      for (const key of selected) if (!liveKeys.has(key)) selected.delete(key);
+      history.classList.toggle("chat-empty", nodes[0] === blank && !moreId);
+      for (const key of selected)
+        if (!liveKeys.has(key) && !pendingDeletion.has(key))
+          selected.delete(key);
       updateSelection();
     }
     async function loadOlder() {
@@ -1466,7 +1603,7 @@ export function renderMessenger(
           throw Error("Невідповідна розмова");
         const ids = new Set(all.map((m) => m.key));
         const previous = (next.messages || []).filter(
-          (message) => !ids.has(message.key),
+          (message) => !ids.has(message.key) && !deleted.has(message.key),
         );
         for (const message of previous)
           historyPages.set(message.key, sourcePage);
@@ -1722,7 +1859,9 @@ export function renderMessenger(
               photo.src = thumbnail;
               photo.alt = "Фото";
               photo.className = "chat-draft-photo";
-              labels.append(photo);
+              const frame = el("div", undefined, "chat-photo-frame");
+              frame.append(photo);
+              labels.append(frame);
             } else
               labels.append(
                 el("small", voice ? "Голосове повідомлення" : file.name),
@@ -1732,6 +1871,7 @@ export function renderMessenger(
         }
         item.status = el("footer", undefined, "chat-message-meta");
         item.bubble.append(item.status);
+        placePhotoMeta(item.bubble, item.status);
         outbox.push(item);
       }
       item.known = new Set(all.map((message) => message.key));
