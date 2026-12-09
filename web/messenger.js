@@ -540,7 +540,7 @@ export function renderMessenger(
     composer.append(replyBar, fileList, voiceBar, line, picker, note);
     const selected = new Set();
     let selecting = false,
-      deleting = false;
+      deletion;
     const selectionBar = el("div", undefined, "chat-selection");
     const count = el("strong");
     count.setAttribute("aria-live", "polite");
@@ -565,66 +565,65 @@ export function renderMessenger(
       "Видалити вибрані власні повідомлення",
       () => deleteMessages(removable()),
     );
-    async function deleteMessages(batch) {
-      if (deleting || !batch.length) return;
+    function deleteMessages(batch) {
+      if (deletion || !batch.length) return;
       if (actions.canSend?.() === false) {
         note.textContent =
           "Видалення недоступне без з’єднання або після завершення сеансу.";
         return;
       }
-      deleting = true;
-      updateSelection();
-      try {
-        if (
-          !(await actions.confirmMessageDeletion(batch.length)) ||
-          !root.isConnected
-        )
-          return;
-
-        const before = visibleRows();
-        const rows = batch
-          .map(({ key }) => rendered.get(key)?.row)
-          .filter(Boolean);
-        fadeDeletedRows(rows, before);
-        for (const { key } of batch) pendingDeletion.add(key);
-        note.textContent = "";
-        reflowHistory(before);
-
-        for (const item of batch) {
-          if (!root.isConnected) break;
-          const result = await mutateMessage(item, false, {
-            batchConfirmed: true,
-          });
-          if (result?.outcome === "cancelled") break;
-          if (result?.applied) deleted.add(item.key);
-        }
-
-        const after = visibleRows();
-        const restored = [];
-        for (const item of batch) {
-          pendingDeletion.delete(item.key);
-          if (deleted.has(item.key)) selected.delete(item.key);
-          else {
-            restored.push(item);
-            if (!all.some(({ key }) => key === item.key)) all.push(item);
-          }
-        }
-        if (!selected.size) exitSelection();
-        reflowHistory(after);
-        for (const { key } of restored) {
-          const row = rendered.get(key)?.row;
-          if (row) play(row, [{ opacity: 0 }, { opacity: 1 }], 210);
-        }
-
-        if (restored.length)
-          note.textContent =
-            "Не вдалося підтвердити видалення. Повідомлень повернуто до чату: " +
-            restored.length +
-            ".";
-      } finally {
-        deleting = false;
+      deletion = runDeletion(batch).finally(() => {
+        deletion = null;
         updateSelection();
+      });
+      updateSelection();
+    }
+    async function runDeletion(batch) {
+      if (
+        !(await actions.confirmMessageDeletion(batch.length)) ||
+        !root.isConnected
+      )
+        return;
+
+      const before = visibleRows();
+      const rows = batch
+        .map(({ key }) => rendered.get(key)?.row)
+        .filter(Boolean);
+      fadeDeletedRows(rows, before);
+      for (const { key } of batch) pendingDeletion.add(key);
+      note.textContent = "";
+      if (selecting) exitSelection();
+      reflowHistory(before);
+
+      for (const item of batch) {
+        if (!root.isConnected) break;
+        const result = await mutateMessage(item, false, {
+          batchConfirmed: true,
+        });
+        if (result?.outcome === "cancelled") break;
+        if (result?.applied) deleted.add(item.key);
       }
+
+      const after = visibleRows();
+      const restored = [];
+      for (const item of batch) {
+        pendingDeletion.delete(item.key);
+        if (!deleted.has(item.key)) {
+          restored.push(item);
+          if (!all.some(({ key }) => key === item.key)) all.push(item);
+        }
+      }
+      reflowHistory(after);
+      for (const { key } of restored) {
+        const row = rendered.get(key)?.row;
+        if (row) play(row, [{ opacity: 0 }, { opacity: 1 }], 210);
+      }
+
+      if (restored.length)
+        note.textContent =
+          "Не вдалося підтвердити видалення. Повідомлень повернуто до чату: " +
+          restored.length +
+          ".";
     }
     function visibleRows() {
       const bounds = history.getBoundingClientRect();
@@ -740,10 +739,10 @@ export function renderMessenger(
         );
       }
       count.textContent = "Вибрано: " + selected.size;
-      copy.disabled =
-        deleting || !chosen().some((item) => messageText(item.content).trim());
-      remove.disabled = deleting || !removable().length;
-      exit.disabled = deleting;
+      copy.disabled = !chosen().some((item) =>
+        messageText(item.content).trim(),
+      );
+      remove.disabled = !!deletion || !removable().length;
       for (const [key, { bubble, row, check }] of rendered) {
         if (!check) continue;
         const checked = selected.has(key);
@@ -751,7 +750,6 @@ export function renderMessenger(
         bubble.classList.toggle("chat-selected", checked);
         check.setAttribute("aria-checked", String(checked));
         check.tabIndex = selecting ? 0 : -1;
-        check.disabled = deleting;
       }
     }
     function exitSelection() {
@@ -760,7 +758,6 @@ export function renderMessenger(
       updateSelection();
     }
     function select(key) {
-      if (deleting) return;
       selecting = true;
       if (selected.has(key)) selected.delete(key);
       else selected.add(key);
@@ -786,7 +783,7 @@ export function renderMessenger(
           event.stopPropagation();
           select(bubble.dataset.messageKey);
         }
-        if (event.key === "Escape" && selecting && !deleting) exitSelection();
+        if (event.key === "Escape" && selecting) exitSelection();
       },
       true,
     );
@@ -1916,6 +1913,9 @@ export function renderMessenger(
       history.scrollTop = history.scrollHeight;
       if (!retry) animateChatSend(before, item.bubble, inputBounds);
       try {
+        // The action dialog and server confirmation are shared by sends and deletes.
+        await deletion;
+        if (!root.isConnected) return;
         const target = item.files.length
           ? await prepareFileForm()
           : item.reply?.reply || live.sendForm;

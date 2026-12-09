@@ -8,7 +8,7 @@ export function messageGestures(bubble, { reply, menu, enabled = () => true }) {
     clearTimeout(timer);
     const offset = gesture?.offset || 0;
     gesture = null;
-    bubble.classList.remove("chat-dragging");
+    bubble.classList.remove("chat-dragging", "chat-holding");
     bubble.style.removeProperty("--reply-offset");
     bubble.style.removeProperty("--reply-progress");
     return Math.abs(offset) >= 42;
@@ -30,6 +30,7 @@ export function messageGestures(bubble, { reply, menu, enabled = () => true }) {
       offset: 0,
       photo: !!photo,
     };
+    if (!photo) bubble.classList.add("chat-holding");
     if (!photo && event.pointerType === "mouse")
       bubble.setPointerCapture?.(event.pointerId);
     timer = setTimeout(() => {
@@ -45,6 +46,7 @@ export function messageGestures(bubble, { reply, menu, enabled = () => true }) {
     if (Math.max(Math.abs(x), dy) > 7) {
       if (gesture.photo) return cancel();
       clearTimeout(timer);
+      bubble.classList.remove("chat-holding");
     }
     if (gesture.photo) return;
     if (!gesture.direction) {

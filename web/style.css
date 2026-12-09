@@ -7281,8 +7281,14 @@ html.chat-screen::before {
   transform: translateX(var(--reply-offset, 0px));
   transition:
     transform 0.29s cubic-bezier(0.2, 0.78, 0.25, 1),
-    box-shadow 0.36s;
+    box-shadow 0.36s,
+    scale 110ms ease;
   transform-origin: right bottom;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .chat-bubble.chat-holding {
+    scale: 0.97;
+  }
 }
 .chat-bubble.chat-dragging {
   transition: none;

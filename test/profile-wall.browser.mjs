@@ -2146,6 +2146,7 @@ test("modern messenger reconciles server writes without remounting the conversat
     const hold = await existing.boundingBox();
     await page.mouse.move(hold.x + hold.width / 2, hold.y + 12);
     await page.mouse.down();
+    await expect(existing).toHaveClass(/chat-holding/);
     await expect(
       page.getByRole("dialog", { name: "Дії з повідомленням" }),
     ).toBeVisible();
@@ -2205,6 +2206,8 @@ test("modern messenger reconciles server writes without remounting the conversat
       await expect(existing).toHaveCount(0);
       await expect(confirmed).toHaveCount(0);
       await expect(page.locator(".chat-status")).toBeEmpty();
+      await expect(page.locator(".chat-selection")).toBeHidden();
+      await expect(input).toBeEditable();
       expect(batchDeletes).toEqual([]);
       const motion = await page.evaluate(() => window.deleteVisual);
       expect(motion.faded).toBe(2);
@@ -2217,6 +2220,12 @@ test("modern messenger reconciles server writes without remounting the conversat
       await expect(existing).toHaveCount(0);
       await expect(confirmed).toHaveCount(0);
       await expect(latest).toBeVisible();
+      await input.fill("Відхилене повідомлення");
+      await send.click();
+      await expect(page.locator(".chat-pending")).toContainText(
+        "Відхилене повідомлення",
+      );
+      expect(messageWrites).toBe(1);
     } finally {
       await page.evaluate(() => window.releaseDelete());
     }
@@ -2225,12 +2234,10 @@ test("modern messenger reconciles server writes without remounting the conversat
     );
     expect(batchDeletes).toEqual(["22", "23"]);
     await expect(page.locator("#confirmation")).not.toBeVisible();
-    await expect(latest).toHaveClass(/chat-selected/);
-    await expect(confirmed).toHaveClass(/chat-selected/);
-    await page.getByRole("button", { name: "Скасувати вибір" }).click();
+    await expect(latest).not.toHaveClass(/chat-selected/);
+    await expect(confirmed).toBeVisible();
+    await expect(confirmed).not.toHaveClass(/chat-selected/);
 
-    await input.fill("Відхилене повідомлення");
-    await send.click();
     const failed = page
       .locator(".chat-bubble")
       .filter({ hasText: "Відхилене повідомлення" });
@@ -2457,7 +2464,7 @@ test("modern messenger reconciles server writes without remounting the conversat
     await deleteSelected.click();
     await page.locator("#confirm-action").click();
     await expect(input).toBeVisible();
-    expect(batchDeletes).toEqual(["22", "23", "26"]);
+    await expect.poll(() => batchDeletes).toEqual(["22", "23", "26"]);
     await expect(page.locator(".chat-status")).toBeEmpty();
     await expect(photo).toHaveCount(1);
     await expect(page.locator("[data-message-key='26']")).toHaveCount(0);
