@@ -567,6 +567,11 @@ export function renderMessenger(
     );
     async function deleteMessages(batch) {
       if (deleting || !batch.length) return;
+      if (actions.canSend?.() === false) {
+        note.textContent =
+          "Видалення недоступне без з’єднання або після завершення сеансу.";
+        return;
+      }
       deleting = true;
       updateSelection();
       try {
@@ -582,7 +587,7 @@ export function renderMessenger(
           .filter(Boolean);
         fadeDeletedRows(rows, before);
         for (const { key } of batch) pendingDeletion.add(key);
-        note.textContent = "Видаляємо повідомлення…";
+        note.textContent = "";
         reflowHistory(before);
 
         for (const item of batch) {
@@ -611,13 +616,11 @@ export function renderMessenger(
           if (row) play(row, [{ opacity: 0 }, { opacity: 1 }], 210);
         }
 
-        note.textContent =
-          "Підтверджено видалення: " +
-          (batch.length - restored.length) +
-          " з " +
-          batch.length +
-          "." +
-          (restored.length ? " Решту повідомлень повернуто до чату." : "");
+        if (restored.length)
+          note.textContent =
+            "Не вдалося підтвердити видалення. Повідомлень повернуто до чату: " +
+            restored.length +
+            ".";
       } finally {
         deleting = false;
         updateSelection();
@@ -643,7 +646,10 @@ export function renderMessenger(
           history.scrollTop +=
             anchor[0].getBoundingClientRect().top - anchor[1].top;
       }
-      animateChatReflow(before.map(([row, box]) => [row, box.top]));
+      animateChatReflow(
+        before.map(([row, box]) => [row, box.top]),
+        360,
+      );
     }
     function fadeDeletedRows(rows, before) {
       if (
@@ -688,14 +694,33 @@ export function renderMessenger(
       }
       if (!layer.children.length) return;
       root.append(layer);
-      play(
-        layer,
-        [{ opacity: 1 }, { opacity: 0, transform: "scale(.99)" }],
-        185,
-      )?.finished.then(
-        () => layer.remove(),
-        () => layer.remove(),
-      );
+      const animations = [...layer.children]
+        .map((row) => {
+          const bubble = row.querySelector(".chat-bubble");
+          bubble.style.transformOrigin = bubble.classList.contains("outgoing")
+            ? "right center"
+            : "left center";
+          return [
+            play(
+              row,
+              [{ opacity: 1 }, { opacity: 0, offset: 0.9 }, { opacity: 0 }],
+              265,
+            ),
+            play(
+              bubble,
+              [
+                { transform: "scale(1)" },
+                { transform: "translateY(-2px) scale(.975)", offset: 0.46 },
+                { transform: "translateY(-5px) scale(.93)" },
+              ],
+              265,
+            ),
+          ];
+        })
+        .flat();
+      Promise.allSettled(
+        animations.map((animation) => animation?.finished),
+      ).then(() => layer.remove());
     }
     const exit = chatIcon("close", "Скасувати вибір", exitSelection);
     selectionBar.append(count, copy, remove, exit);
@@ -884,6 +909,7 @@ export function renderMessenger(
               const tile = actions.attachment(
                 file,
                 file.mediaType === "image" ? photos : undefined,
+                { chatPhoto: file.mediaType === "image" },
               );
               if (file.mediaType === "image") {
                 if (photoObserver) photoObserver.observe(tile);
@@ -1053,7 +1079,7 @@ export function renderMessenger(
     function addMessageMenu(bubble, message) {
       const text = (message.replyText || messageText(message.content)).trim();
 
-      const open = () => {
+      const open = ({ ignoreRelease = false } = {}) => {
         if (selecting) return;
         if (!bubble.isConnected || root.querySelector(".chat-menu[open]"))
           return;
@@ -1105,8 +1131,17 @@ export function renderMessenger(
         if (message.deleteId)
           handle("trash", "Видалити", () => deleteMessages([message]), true);
 
+        if (ignoreRelease)
+          dialog.addEventListener(
+            "pointerdown",
+            () => {
+              ignoreRelease = false;
+            },
+            { once: true },
+          );
         dialog.addEventListener("click", (event) => {
-          if (event.target === dialog) dismiss();
+          // A touch released after the menu appeared can click its backdrop.
+          if (event.target === dialog && !ignoreRelease) dismiss();
         });
         dialog.addEventListener("cancel", (event) => {
           event.preventDefault();

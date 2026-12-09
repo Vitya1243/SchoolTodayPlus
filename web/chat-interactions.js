@@ -1,7 +1,9 @@
 import { icon } from "./ui.js";
 
 export function messageGestures(bubble, { reply, menu, enabled = () => true }) {
-  let gesture, timer;
+  let gesture,
+    timer,
+    suppressPhotoClick = false;
   const cancel = () => {
     clearTimeout(timer);
     const offset = gesture?.offset || 0;
@@ -13,33 +15,38 @@ export function messageGestures(bubble, { reply, menu, enabled = () => true }) {
   };
   const actionable = (target) =>
     target.closest("button,a,input,textarea,audio,video,summary");
+  const photoButton = (target) =>
+    target.closest(".homework-photo .homework-file-control");
   bubble.addEventListener("pointerdown", (event) => {
-    if (
-      !enabled() ||
-      event.button !== 0 ||
-      !event.isPrimary ||
-      actionable(event.target)
-    )
-      return;
+    if (event.button !== 0 || !event.isPrimary) return;
+    const photo = photoButton(event.target);
+    if (photo) suppressPhotoClick = false;
+    if (!enabled() || (!photo && actionable(event.target))) return;
     gesture = {
       x: event.clientX,
       y: event.clientY,
       id: event.pointerId,
       direction: 0,
       offset: 0,
+      photo: !!photo,
     };
-    if (event.pointerType === "mouse")
+    if (!photo && event.pointerType === "mouse")
       bubble.setPointerCapture?.(event.pointerId);
     timer = setTimeout(() => {
       cancel();
-      menu();
+      if (photo) suppressPhotoClick = true;
+      menu({ ignoreRelease: !!photo });
     }, 470);
   });
   bubble.addEventListener("pointermove", (event) => {
     if (gesture?.id !== event.pointerId) return;
     const x = event.clientX - gesture.x;
     const dy = Math.abs(event.clientY - gesture.y);
-    if (Math.max(Math.abs(x), dy) > 7) clearTimeout(timer);
+    if (Math.max(Math.abs(x), dy) > 7) {
+      if (gesture.photo) return cancel();
+      clearTimeout(timer);
+    }
+    if (gesture.photo) return;
     if (!gesture.direction) {
       if (dy > 9 && dy >= Math.abs(x)) return cancel();
       if (!reply || Math.abs(x) < 10 || Math.abs(x) < dy * 1.3) return;
@@ -64,12 +71,44 @@ export function messageGestures(bubble, { reply, menu, enabled = () => true }) {
   });
   bubble.addEventListener("pointercancel", cancel);
   bubble.addEventListener("lostpointercapture", cancel);
+  bubble.addEventListener("pointerleave", () => {
+    if (gesture?.photo) cancel();
+  });
+  bubble.addEventListener(
+    "click",
+    (event) => {
+      if (!suppressPhotoClick || !event.detail || !photoButton(event.target))
+        return;
+      suppressPhotoClick = false;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    },
+    true,
+  );
   bubble.addEventListener("contextmenu", (event) => {
-    if (actionable(event.target)) return;
+    const photo = photoButton(event.target);
+    if (!photo && actionable(event.target)) return;
     event.preventDefault();
     cancel();
-    menu();
+    if (!enabled()) return;
+    if (photo) suppressPhotoClick = true;
+    menu({ ignoreRelease: !!photo });
   });
+  bubble.addEventListener(
+    "keydown",
+    (event) => {
+      if (
+        enabled() &&
+        photoButton(event.target) &&
+        (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        menu();
+      }
+    },
+    true,
+  );
   bubble.addEventListener("keydown", (event) => {
     if (
       event.target !== bubble ||

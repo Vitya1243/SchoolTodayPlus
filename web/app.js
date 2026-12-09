@@ -2779,8 +2779,8 @@ const actions = {
   },
   warmWallPhotos: (files, isVisible) =>
     attachmentFiles.warmWallPhotos(files, isVisible),
-  attachment: (file, files) =>
-    attachmentFiles.renderFile(file, files ? { files } : undefined),
+  attachment: (file, files, options) =>
+    attachmentFiles.renderFile(file, files ? { files } : undefined, options),
   viewImage: (file, files, options) =>
     attachmentFiles.openImage(file, files, options),
   homeworkAttachments: (lesson, key, options) =>

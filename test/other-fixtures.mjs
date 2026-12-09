@@ -251,6 +251,7 @@ export function messengerSource({
   own = "Гаразд, підготую.",
   read = [],
   deletableSent = false,
+  photoDeleted = false,
 } = {}) {
   const conversation = (id, name, snippet, photo = "") => `
     <div class="list-group-item list-group-item-action ${id === recipient ? "active" : ""}">
@@ -270,7 +271,7 @@ export function messengerSource({
           <div class="divbutton"><button class="reply-btn" data-message-id="${id}" data-reply-text="${["voice-fixture", "photo-fixture"].includes(text) ? "" : text}">Reply</button></div>
         </div>
         <small class="text-muted">12.10.2026, 10:10${read.includes(id) ? '<i class="fas fa-check-double ms-1"></i>' : ""}</small>${controls}
-        ${id === 22 ? '<button data-url="/Messages/EditMessage/22">Edit</button><button data-url="/Messages/DeleteMessage/22">Delete</button>' : id === 23 && deletableSent ? '<button data-url="/Messages/DeleteMessage/23">Delete</button>' : ""}
+        ${id === 22 ? '<button data-url="/Messages/EditMessage/22">Edit</button><button data-url="/Messages/DeleteMessage/22">Delete</button>' : [23, 26].includes(id) && deletableSent ? `<button data-url="/Messages/DeleteMessage/${id}">Delete</button>` : ""}
       </div></td>
     </tr>`;
   if (history) return row(20, "Раніше в цій розмові.", false);
@@ -298,7 +299,11 @@ export function messengerSource({
         ${
           recipient === "456"
             ? sent
-                .map((text, index) => row(index + 23, text, true))
+                .map((text, index) =>
+                  index === 3 && photoDeleted
+                    ? ""
+                    : row(index + 23, text, true),
+                )
                 .reverse()
                 .join("") +
               (own === null ? "" : row(22, own, true)) +

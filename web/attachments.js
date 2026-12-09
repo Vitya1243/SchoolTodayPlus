@@ -31,10 +31,13 @@ const failureText = (e) =>
       "Частина вкладень має непідтримуване джерело й не може бути безпечно завантажена.",
   })[e?.code] || "Не вдалося отримати вкладення. Перевір з’єднання.";
 
-// Source currently offers originals only. Decode one at a time, persist tiny
-// JPEGs, and release the decoder/original URL immediately. No original enters
-// the RAM gallery cache until the user opens it (or its immediate neighbour).
-export async function makeThumbnail(blob, { nativeImages = false } = {}) {
+const thumbnailEdge = 240;
+const chatPreviewEdge = 960;
+
+export async function makeThumbnail(
+  blob,
+  { nativeImages = false, edge = thumbnailEdge } = {},
+) {
   if (
     !imageType(blob.type) &&
     !(nativeImages && /^image\/(?:heic|heif)$/i.test(blob.type))
@@ -45,7 +48,7 @@ export async function makeThumbnail(blob, { nativeImages = false } = {}) {
     if (typeof createImageBitmap === "function") {
       try {
         source = await createImageBitmap(blob, {
-          resizeWidth: 240,
+          resizeWidth: edge,
           resizeQuality: "high",
           imageOrientation: "from-image",
         });
@@ -60,7 +63,7 @@ export async function makeThumbnail(blob, { nativeImages = false } = {}) {
     }
     const w = source.width || source.naturalWidth,
       h = source.height || source.naturalHeight,
-      ratio = Math.min(240 / w, 240 / h, 1),
+      ratio = Math.min(edge / w, edge / h, 1),
       canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(w * ratio));
     canvas.height = Math.max(1, Math.round(h * ratio));
@@ -68,7 +71,7 @@ export async function makeThumbnail(blob, { nativeImages = false } = {}) {
     if (!ctx) throw new Error("canvas");
     ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
     const small = await new Promise((resolve) =>
-      canvas.toBlob(resolve, "image/jpeg", 0.78),
+      canvas.toBlob(resolve, "image/jpeg", edge === thumbnailEdge ? 0.78 : 0.9),
     );
     canvas.width = canvas.height = 1;
     if (!small) throw new Error("decode");
@@ -195,22 +198,27 @@ export function createAttachments({
       tag,
     );
   }
-  function thumbnail(file, priority = 40, tag = warmTag) {
-    const k = key(file),
-      scope = getScope(),
+  function thumbnailKey(file, edge) {
+    const id = fileKey(file);
+    return edge === thumbnailEdge ? id : "preview-" + edge + ":" + id;
+  }
+  function thumbnail(file, priority = 40, tag = warmTag, edge = thumbnailEdge) {
+    const scope = getScope(),
+      diskKey = thumbnailKey(file, edge),
+      k = scope + "|" + diskKey,
       epoch = generation;
     if (thumbs.has(k)) return Promise.resolve(thumbs.get(k));
     const previous = pending.get(k);
     if (previous) {
       previous.priority = Math.max(priority, previous.priority);
       previous.tag = tag;
-      tasks.promote("bytes:" + k, priority, tag);
+      tasks.promote("bytes:" + key(file), priority, tag);
       tasks.promote("decode:" + k, priority, tag);
       return previous.promise;
     }
     const job = { priority, tag };
     job.promise = (async () => {
-      let small = await getAttachmentBlob(scope, "thumb", fileKey(file)).catch(
+      let small = await getAttachmentBlob(scope, "thumb", diskKey).catch(
         () => null,
       );
       if (!active(scope, epoch)) throw { code: "account-changed" };
@@ -221,12 +229,12 @@ export function createAttachments({
           throw { code: "attachment-job-superseded" };
         small = await tasks.run(
           "decode:" + k,
-          () => makeThumbnail(blob),
+          () => makeThumbnail(blob, { edge }),
           job.priority,
           job.tag,
         );
         if (active(scope, epoch))
-          await saveAttachmentBlob(scope, "thumb", fileKey(file), small).catch(
+          await saveAttachmentBlob(scope, "thumb", diskKey, small).catch(
             () => {},
           );
       }
@@ -309,7 +317,10 @@ export function createAttachments({
       load,
       save,
       errorText: failureText,
-      thumbnail: (f) => options?.preview || thumbs.get(key(f)),
+      thumbnail: (f) =>
+        options?.preview ||
+        thumbs.get(scope + "|" + thumbnailKey(f, chatPreviewEdge)) ||
+        thumbs.get(key(f)),
       presentation: options,
       active: () => active(scope, epoch),
       onClose: () => {
@@ -322,7 +333,11 @@ export function createAttachments({
     viewer = dialog;
     return dialog;
   }
-  function renderFile(file, record = { files: [file] }) {
+  function renderFile(
+    file,
+    record = { files: [file] },
+    { chatPhoto = false } = {},
+  ) {
     const root = el(
         "span",
         undefined,
@@ -339,6 +354,8 @@ export function createAttachments({
       img.alt = file.label || "Фото";
       img.decoding = "async";
       img.hidden = true;
+      if (chatPhoto) img.draggable = false;
+      const edge = chatPhoto ? chatPreviewEdge : thumbnailEdge;
       control.append(icon("photo"), img);
       const show = (url) => {
         if (active(scope, epoch)) {
@@ -349,15 +366,33 @@ export function createAttachments({
         }
       };
       root.refreshThumbnail = () => {
-        const url = thumbs.get(key(file));
+        const url =
+          thumbs.get(scope + "|" + thumbnailKey(file, edge)) ||
+          thumbs.get(key(file));
         if (url) show(url);
       };
       root.refreshThumbnail();
       root.prepareThumbnail = (priority, tag) =>
-        thumbnail(file, priority, tag)
+        thumbnail(file, priority, tag, edge)
+          .catch(async (error) => {
+            if (
+              !chatPhoto ||
+              !active(scope, epoch) ||
+              error.code === "attachment-job-superseded" ||
+              !(await getAttachmentBlob(scope, "thumb", fileKey(file)).catch(
+                () => null,
+              ))
+            )
+              throw error;
+            return thumbnail(file, priority, tag);
+          })
           .then(show)
           .catch((e) => {
-            if (active(scope, epoch) && e.code !== "attachment-job-superseded")
+            if (
+              active(scope, epoch) &&
+              img.hidden &&
+              e.code !== "attachment-job-superseded"
+            )
               status.textContent = "Мініатюра недоступна";
           });
     } else control.append(icon("file"));

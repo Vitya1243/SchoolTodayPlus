@@ -32,7 +32,7 @@ const authForm = (fields = loginFields, extra = "") =>
 let releaseLogin;
 let pausedWeek;
 let splitHomework = false;
-let app, image;
+let app, image, chatImage;
 let rejectedWrites = 0;
 let uploadedProfilePhoto = false;
 const ownReactions = new Map();
@@ -58,6 +58,11 @@ let receiptScenario;
 test.beforeAll(async () => {
   image = await sharp({
     create: { width: 360, height: 250, channels: 3, background: "#36756e" },
+  })
+    .jpeg()
+    .toBuffer();
+  chatImage = await sharp({
+    create: { width: 1536, height: 1024, channels: 3, background: "#36756e" },
   })
     .jpeg()
     .toBuffer();
@@ -176,7 +181,9 @@ test.beforeAll(async () => {
         return Response.json({ status: true });
       }
       const operation =
-        /^\/Messages\/(EditMessage|DeleteMessage)\/(22|23)$/.exec(url.pathname);
+        /^\/Messages\/(EditMessage|DeleteMessage)\/(22|23|26)$/.exec(
+          url.pathname,
+        );
       if (operation) {
         const edit = operation[1] === "EditMessage";
         if (opts.method === "GET")
@@ -192,7 +199,8 @@ test.beforeAll(async () => {
         if (!edit) batchDeletes?.push(operation[2]);
         if (operation[2] === "23")
           return html('<input type="hidden" name="IsValid" value="false">');
-        editedMessage = edit ? fields.get("Text") : null;
+        if (operation[2] === "22")
+          editedMessage = edit ? fields.get("Text") : null;
         return html("<main><p>Збережено</p></main>");
       }
       if (url.pathname === "/Messages/SendMessage" && opts.method === "POST") {
@@ -246,6 +254,7 @@ test.beforeAll(async () => {
             reacted,
             own: editedMessage,
             deletableSent: !!batchDeletes,
+            photoDeleted: batchDeletes?.includes("26"),
             read: receiptScenario?.outgoingRead ? [22] : [],
           }),
         );
@@ -347,9 +356,12 @@ test.beforeAll(async () => {
         url.pathname.startsWith("/sample/")
       ) {
         sourceFiles.set(url.pathname, (sourceFiles.get(url.pathname) || 0) + 1);
-        return new Response(image, {
-          headers: { "content-type": "application/octet-stream" },
-        });
+        return new Response(
+          url.pathname === "/sample/chat-picture.jpg" ? chatImage : image,
+          {
+            headers: { "content-type": "application/octet-stream" },
+          },
+        );
       }
       throw new Error("Unexpected synthetic read: " + url.pathname);
     },
@@ -1871,6 +1883,7 @@ test("messenger opens the native thread and updates server read receipts in plac
 test("modern messenger reconciles server writes without remounting the conversation", async ({
   page,
 }, info) => {
+  sourceFiles.clear();
   sentMessages = [];
   messageWrites = 0;
   reacted = false;
@@ -2180,9 +2193,9 @@ test("modern messenger reconciles server writes without remounting the conversat
       const native = Element.prototype.animate;
       window.deleteVisual = { faded: 0, reflowed: 0 };
       Element.prototype.animate = function (frames, options) {
-        if (this.matches(".chat-deletion-layer"))
-          window.deleteVisual.faded = this.children.length;
-        if (this.matches(".chat-row") && options.duration === 300)
+        if (this.matches(".chat-deletion-layer > .chat-row"))
+          window.deleteVisual.faded++;
+        if (this.matches(".chat-row") && options.duration === 360)
           window.deleteVisual.reflowed++;
         return native.call(this, frames, options);
       };
@@ -2191,7 +2204,7 @@ test("modern messenger reconciles server writes without remounting the conversat
       await page.locator("#confirm-action").click();
       await expect(existing).toHaveCount(0);
       await expect(confirmed).toHaveCount(0);
-      await expect(page.locator(".chat-status")).toContainText("Видаляємо");
+      await expect(page.locator(".chat-status")).toBeEmpty();
       expect(batchDeletes).toEqual([]);
       const motion = await page.evaluate(() => window.deleteVisual);
       expect(motion.faded).toBe(2);
@@ -2208,7 +2221,7 @@ test("modern messenger reconciles server writes without remounting the conversat
       await page.evaluate(() => window.releaseDelete());
     }
     await expect(page.locator(".chat-status")).toContainText(
-      "Підтверджено видалення: 1 з 2",
+      "Повідомлень повернуто до чату: 1",
     );
     expect(batchDeletes).toEqual(["22", "23"]);
     await expect(page.locator("#confirmation")).not.toBeVisible();
@@ -2303,6 +2316,13 @@ test("modern messenger reconciles server writes without remounting the conversat
     await expect
       .poll(() => photo.evaluate((image) => image.naturalWidth))
       .toBeGreaterThan(0);
+    await expect
+      .poll(() => photo.evaluate((img) => img.naturalWidth))
+      .toBe(960);
+    expect(sourceFiles.get("/sample/chat-picture.jpg")).toBe(1);
+    await expect(photo).toHaveCSS("outline-width", "1px");
+    await expect(photo).toHaveCSS("outline-offset", "-1px");
+    await expect(photo).toHaveAttribute("draggable", "false");
     const renderedPhoto = await photo.evaluate((img) => {
       const b = img.getBoundingClientRect();
       const button = getComputedStyle(img.closest("button"));
@@ -2364,6 +2384,14 @@ test("modern messenger reconciles server writes without remounting the conversat
     await photo.click();
     const gallery = page.getByRole("dialog", { name: "Перегляд фотографій" });
     await expect(gallery).toBeVisible();
+    await expect
+      .poll(() =>
+        gallery
+          .locator(".gallery-page img")
+          .evaluate((img) => img.naturalWidth),
+      )
+      .toBe(1536);
+    expect(sourceFiles.get("/sample/chat-picture.jpg")).toBe(1);
     await gallery.getByRole("button", { name: "Закрити фото" }).click();
     await expect(gallery).toBeHidden();
     await expect
@@ -2394,8 +2422,52 @@ test("modern messenger reconciles server writes without remounting the conversat
     await expect(photoOnly).toHaveCSS("padding", "0px");
     await expect(page.locator(".chat-pending")).toHaveCount(0);
     await capture(page, info, "messenger-photo-only");
+    const heldPhoto = photoOnly.locator(".homework-photo img");
+    await heldPhoto.scrollIntoViewIfNeeded();
+    const holdBounds = await heldPhoto.boundingBox();
+    const holdPoint = {
+      x: holdBounds.x + holdBounds.width / 2,
+      y: holdBounds.y + holdBounds.height / 2,
+    };
+    if (info.project.name === "chromium-phone") {
+      const touch = await page.context().newCDPSession(page);
+      await touch.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [holdPoint],
+      });
+      await expect(menu).toBeVisible();
+      await touch.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      });
+      await touch.detach();
+    } else {
+      await page.mouse.move(holdPoint.x, holdPoint.y);
+      await page.mouse.down();
+      await expect(menu).toBeVisible();
+      await page.mouse.up();
+    }
+    await expect(gallery).toBeHidden();
+    await expect(
+      menu.getByRole("button", { name: "Видалити", exact: true }),
+    ).toBeVisible();
+    await capture(page, info, "messenger-photo-context");
+    await menu.getByRole("button", { name: "Вибрати", exact: true }).click();
+    await expect(photoOnly).toHaveClass(/chat-selected/);
+    await deleteSelected.click();
+    await page.locator("#confirm-action").click();
+    await expect(input).toBeVisible();
+    expect(batchDeletes).toEqual(["22", "23", "26"]);
+    await expect(page.locator(".chat-status")).toBeEmpty();
+    await expect(photo).toHaveCount(1);
+    await expect(page.locator("[data-message-key='26']")).toHaveCount(0);
     await back.click();
     await expect(roster.first()).toContainText("Фото");
+    await roster.first().click();
+    await expect
+      .poll(() => photo.evaluate((img) => img.naturalWidth))
+      .toBe(960);
+    expect(sourceFiles.get("/sample/chat-picture.jpg")).toBe(1);
     await page.getByRole("button", { name: "Профіль", exact: true }).click();
     await page
       .getByRole("button", { name: "Налаштування SchoolToday+", exact: true })

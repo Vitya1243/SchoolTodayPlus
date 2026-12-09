@@ -1,7 +1,7 @@
-const ENTRY = "/start.e8b792c8f4900d3b.js";
+const ENTRY = "/start.2369641a442077b5.js";
 const STYLES = [
   "/themes.221d1ebbe5f32f4a.css",
-  "/style.768903f539880c16.css",
+  "/style.42c9b6b08009687f.css",
   "/glass.4baa6bfc16eac952.css",
   "/admin.9b5b98a82a2651b4.css",
 ];
