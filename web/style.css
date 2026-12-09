@@ -2249,8 +2249,10 @@ textarea {
   margin-top: 8px;
 }
 #lesson-content .lesson-homework {
-  padding: 10px;
   margin-top: 12px;
+}
+#lesson-content .lesson-homework:not(.homework-split) {
+  padding: 10px;
 }
 #lesson-content .lesson-homework .source-document,
 #lesson-content .lesson-homework .source-document p {
@@ -2764,51 +2766,33 @@ textarea {
   background: var(--homework-done-bg);
   border-color: var(--homework-done-border);
 }
+/* The visible parts share the outer stroke and a single divider. */
 .lesson-homework.homework-split {
   padding: 0;
+  border-width: 0;
   overflow: hidden;
 }
-.homework-part {
+.homework-split > .homework-part {
+  --homework-part-border: var(--homework-border);
   padding: 9px 10px;
   position: relative;
-}
-.homework-part:not([hidden]) ~ .homework-part:not([hidden]) {
-  border-top: 1px solid var(--homework-border);
-}
-.homework-part.homework-completed {
-  background: var(--homework-done-bg);
-  box-shadow: inset 0 0 0 1px var(--homework-done-border);
-}
-/* The visible parts share the outer stroke and a single divider. */
-.daybook-view .homework-split {
-  border-width: 0;
-}
-.daybook-view .homework-split > .homework-part {
-  --homework-part-border: var(--homework-border);
   border: 1px solid var(--homework-part-border);
   border-radius: inherit;
 }
-.daybook-view .homework-split > .homework-part.homework-completed {
+.homework-split > .homework-part.homework-completed {
   --homework-part-border: var(--homework-done-border);
-  box-shadow: none;
+  background: var(--homework-done-bg);
 }
-.daybook-view
-  .homework-split
-  > .homework-part:has(~ .homework-part:not([hidden])) {
+.homework-split > .homework-part:has(~ .homework-part:not([hidden])) {
   border-bottom-width: 0;
   border-bottom-left-radius: 0;
   border-bottom-right-radius: 0;
 }
-.daybook-view
-  .homework-split
-  > .homework-part:not([hidden])
-  ~ .homework-part:not([hidden]) {
-  border-top-color: var(--homework-part-border);
+.homework-split > .homework-part:not([hidden]) ~ .homework-part:not([hidden]) {
   border-top-left-radius: 0;
   border-top-right-radius: 0;
 }
-.daybook-view
-  .homework-split
+.homework-split
   > .homework-part.homework-completed:not([hidden])
   ~ .homework-part:not([hidden]) {
   border-top-color: var(--homework-done-border);
@@ -3148,9 +3132,6 @@ textarea {
 #lesson-content .lesson-right {
   flex: 1;
   max-width: 100%;
-}
-#lesson-content .lesson-homework {
-  padding: 10px;
 }
 .lesson-grade-note {
   padding-top: 10px;

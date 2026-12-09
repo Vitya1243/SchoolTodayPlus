@@ -40,6 +40,21 @@ import {
 function content(doc) {
   return (doc?.tree || []).length > 0;
 }
+// Native HTML collapses the newline before the first homework text node.
+// Trim that edge for the pre-line view without changing internal breaks or cached data.
+function trimHomeworkStart([first, ...rest]) {
+  if (first?.type === "text")
+    return [
+      {
+        ...first,
+        value: (first.value || "").replace(/^[ \t\r\n]*\n[ \t]*/, ""),
+      },
+      ...rest,
+    ];
+  if (first?.type === "element" && first.children?.length)
+    return [{ ...first, children: trimHomeworkStart(first.children) }, ...rest];
+  return first ? [first, ...rest] : [];
+}
 function gradeBadge(grade, activate) {
   const tone =
     grade.typeKnown === false
@@ -735,10 +750,14 @@ export function renderLesson(
             : "Домашнє завдання";
       block.append(
         heading,
-        render(part.homework, actions, {
-          attachments: "hidden",
-          attachmentKey,
-        }),
+        render(
+          {
+            ...part.homework,
+            tree: trimHomeworkStart(part.homework.tree || []),
+          },
+          actions,
+          { attachments: "hidden", attachmentKey },
+        ),
       );
       if (actions.homeworkAttachments)
         block.append(

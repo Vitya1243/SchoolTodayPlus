@@ -1655,30 +1655,28 @@ test("split homework shares one outline in every completion state", async ({
   try {
     await page.clock.setFixedTime(new Date("2026-10-12T12:00:00Z"));
     const errors = await login(page, false);
-    const block = page.locator(".daybook-view .homework-split").first();
-    const current = block.locator(
-      '[data-homework-direction="current"] .homework-toggle',
-    );
-    const next = block.locator(
-      '[data-homework-direction="next"] .homework-toggle',
-    );
-    await expect(block.locator(".source-document").first()).toHaveCSS(
-      "user-select",
-      "text",
-    );
-    await expect(current).toHaveCSS("user-select", "none");
-    const outline = () =>
+    const diary = page.locator(".daybook-view .homework-split").first();
+    const detail = page.locator("#lesson-content .homework-split");
+    const toggle = (block, direction) =>
+      block.locator(
+        `[data-homework-direction="${direction}"] .homework-toggle`,
+      );
+    const body = (block) =>
+      block.locator('[data-homework-direction="next"] .source-document');
+    const outline = (block) =>
       block.evaluate((node) => {
+        const wrapper = getComputedStyle(node);
         const [top, bottom] = [...node.querySelectorAll(".homework-part")].map(
           (part) => getComputedStyle(part),
         );
         return {
-          outer: getComputedStyle(node).borderLeftWidth,
+          outer: wrapper.borderWidth,
+          padding: wrapper.padding,
           widths: [
             top.borderLeftWidth,
-            top.borderRightWidth,
             top.borderTopWidth,
             top.borderBottomWidth,
+            bottom.borderLeftWidth,
             bottom.borderTopWidth,
             bottom.borderBottomWidth,
           ],
@@ -1696,37 +1694,54 @@ test("split homework shares one outline in every completion state", async ({
           shadows: [top.boxShadow, bottom.boxShadow],
         };
       });
-    await expect(next).toBeVisible();
-    await expect.poll(async () => (await outline()).colors[0]).not.toBe("");
-    const neutral = (await outline()).colors[0];
-    await current.click();
-    await expect(current).toHaveAttribute("aria-pressed", "true");
-    await expect
-      .poll(async () => (await outline()).colors[0])
-      .not.toBe(neutral);
-    // Screenshot with animations disabled settles the border-color transition.
-    await capture(page, info, "homework-current");
-    const done = (await outline()).colors[0];
+    await expect(body(diary)).toHaveCSS("user-select", "text");
+    await expect(toggle(diary, "current")).toHaveCSS("user-select", "none");
+    const formatted = "Наступна вправа\nДругий рядок";
+    await expect.poll(() => body(diary).textContent()).toBe(formatted);
+    await diary.locator("..").press("Enter");
+    await expect(detail).toBeVisible();
+    await expect.poll(() => body(detail).textContent()).toBe(formatted);
+    const neutral = (await outline(detail)).colors[0];
     const geometry = {
       outer: "0px",
-      widths: ["1px", "1px", "1px", "0px", "1px", "1px"],
+      padding: "0px",
+      widths: ["1px", "1px", "0px", "1px", "1px", "1px"],
       radii: ["9px", "0px", "0px", "9px"],
       shadows: ["none", "none"],
     };
+    async function checkBoth(colors) {
+      for (const block of [detail, diary])
+        await expect
+          .poll(() => outline(block))
+          .toEqual({ ...geometry, colors });
+    }
+    async function setDone(direction, done) {
+      const control = toggle(detail, direction);
+      await control.click();
+      await expect(control).toHaveAttribute("aria-pressed", String(done));
+      await expect(toggle(diary, direction)).toHaveAttribute(
+        "aria-pressed",
+        String(done),
+      );
+    }
+    await checkBoth([neutral, neutral, neutral]);
+    await setDone("current", true);
     await expect
-      .poll(outline)
-      .toEqual({ ...geometry, colors: [done, done, neutral] });
-    await next.click();
-    await expect(next).toHaveAttribute("aria-pressed", "true");
-    await expect
-      .poll(outline)
-      .toEqual({ ...geometry, colors: [done, done, done] });
-    await current.click();
-    await expect(current).toHaveAttribute("aria-pressed", "false");
-    await expect
-      .poll(outline)
-      .toEqual({ ...geometry, colors: [neutral, done, done] });
-    await capture(page, info, "homework-next");
+      .poll(async () => (await outline(detail)).colors[0])
+      .not.toBe(neutral);
+    // Screenshot with animations disabled settles the border-color transition.
+    await capture(page, info, "homework-detail-current");
+    const done = (await outline(detail)).colors[0];
+    await checkBoth([done, done, neutral]);
+    await setDone("next", true);
+    await checkBoth([done, done, done]);
+    await capture(page, info, "homework-detail-both");
+    await setDone("current", false);
+    await checkBoth([neutral, done, done]);
+    await capture(page, info, "homework-detail-next");
+    await page.locator("#close-lesson").click();
+    await expect(page.locator("#lesson-sheet")).not.toBeVisible();
+    await capture(page, info, "homework-diary-next");
     expect(errors).toEqual([]);
   } finally {
     splitHomework = false;

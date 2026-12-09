@@ -15,7 +15,7 @@ export const homeworkAttachmentsFixture = `<div class="modal-content"><div class
   </div><script>globalThis.untrustedScriptExecuted=true;</script></div>`;
 export function daybookFixture(week = "10.12.2026", splitHomework = false) {
   const nextHomework = splitHomework
-    ? '<div><div class="homework-title">Домашнє завдання на майбутнє</div><div class="small text-break">Наступна вправа</div></div>'
+    ? '<div><div class="homework-title">Домашнє завдання на майбутнє</div><div class="small text-break">\nНаступна вправа\nДругий рядок<div><a href="https://schoolappweb.blob.core.windows.net/test/synthetic.txt" download>Файл</a></div></div></div>'
     : "";
   const start = week === "10.19.2026" ? 19 : 12;
   return (
