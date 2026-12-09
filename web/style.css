@@ -7565,9 +7565,16 @@ body {
   margin: 2px 0 0;
   white-space: nowrap;
 }
-.chat-message-meta > .icon {
+.chat-message-meta > .icon,
+.chat-receipt > .icon {
   width: 12px;
   height: 12px;
+}
+.chat-receipt {
+  display: inline-flex;
+}
+.chat-receipt[data-read-receipt="true"] {
+  color: var(--mint);
 }
 .chat-bubble.chat-inline-status {
   display: flex;

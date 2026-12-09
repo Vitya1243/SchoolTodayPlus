@@ -51,6 +51,7 @@ const messageForm = `<form id="main-form" method="post" action="/Messages/SendMe
 <button id="btnSave">Надіслати</button>
 <script>const formData = new FormData(); formData.append("files", file); formData.append("audios", blob); formData.append("images", file); const path = "/Messages/SendMessage";</script>`;
 const sourceFiles = new Map();
+let receiptScenario;
 test.beforeAll(async () => {
   image = await sharp({
     create: { width: 360, height: 250, channels: 3, background: "#36756e" },
@@ -226,15 +227,22 @@ test.beforeAll(async () => {
       }
       if (url.pathname === "/Messages/SendMessage" && opts.method === "GET")
         return html(messageForm);
-      if (url.pathname === "/Messages" && opts.method === "GET")
+      if (url.pathname === "/Messages" && opts.method === "GET") {
+        const recipient = url.searchParams.get("recipientID");
+        if (receiptScenario && recipient === "456") {
+          receiptScenario.opens++;
+          receiptScenario.incomingUnread = false;
+        }
         return html(
           messengerSource({
-            recipient: url.searchParams.get("recipientID") || "456",
+            recipient: recipient || "456",
             sent: sentMessages,
             reacted,
             own: editedMessage,
+            read: receiptScenario?.outgoingRead ? [22] : [],
           }),
         );
+      }
       if (opts.method !== "GET") {
         rejectedWrites++;
         throw new Error("Unexpected synthetic school write");
@@ -1774,6 +1782,58 @@ test("ebook catalogue restores the existing interface from the paginated source"
     .click();
   expect((await download).ok()).toBe(true);
   expect(errors).toEqual([]);
+});
+
+test("messenger opens the native thread and updates server read receipts in place", async ({
+  page,
+}, info) => {
+  const scenario = { opens: 0, incomingUnread: true, outgoingRead: false };
+  receiptScenario = scenario;
+  try {
+    await page.clock.install();
+    const errors = await login(page, false);
+    await page.getByRole("button", { name: "Інше", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Повідомлення", exact: true })
+      .click();
+    const conversation = page.locator(".other-conversation").first();
+    await expect(conversation).toBeVisible();
+    expect(scenario.incomingUnread).toBe(true);
+    await conversation.click();
+    const outgoing = page.locator('.chat-bubble[data-message-key="22"]');
+    const incoming = page.locator('.chat-bubble[data-message-key="21"]');
+    await expect(
+      outgoing.getByRole("img", { name: "Надіслано" }),
+    ).toBeVisible();
+    await expect(incoming.locator(".chat-receipt")).toHaveCount(0);
+    await expect.poll(() => scenario.incomingUnread).toBe(false);
+    const input = page.getByRole("textbox", {
+      name: "Повідомлення",
+      exact: true,
+    });
+    await input.fill("Збережена чернетка");
+    await outgoing.evaluate((node) => {
+      window.receiptBubble = node;
+    });
+    scenario.outgoingRead = true;
+    await page.clock.fastForward(21_000);
+    await expect(
+      outgoing.getByRole("img", { name: "Прочитано" }),
+    ).toBeVisible();
+    expect(
+      await outgoing.evaluate((node) => node === window.receiptBubble),
+    ).toBe(true);
+    await expect(input).toHaveValue("Збережена чернетка");
+    await capture(page, info, "messenger-read-receipt");
+    await page.locator("#back").click();
+    await expect(conversation).toBeVisible();
+    const opens = scenario.opens;
+    await page.clock.fastForward(45_000);
+    expect(scenario.opens).toBe(opens);
+    expect(errors).toEqual([]);
+  } finally {
+    receiptScenario = undefined;
+  }
 });
 
 test("modern messenger reconciles server writes without remounting the conversation", async ({

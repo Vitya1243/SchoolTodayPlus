@@ -249,6 +249,7 @@ export function messengerSource({
   reacted = false,
   history = false,
   own = "Гаразд, підготую.",
+  read = [],
 } = {}) {
   const conversation = (id, name, snippet, photo = "") => `
     <div class="list-group-item list-group-item-action ${id === recipient ? "active" : ""}">
@@ -267,7 +268,7 @@ export function messengerSource({
           ${text === "Матеріал із вкладенням" ? '<a href="https://schoolappweb.blob.core.windows.net/sample/chat-attachment.txt" download>ідеї.txt</a>' : ""}
           <div class="divbutton"><button class="reply-btn" data-message-id="${id}" data-reply-text="${text === "voice-fixture" ? "" : text}">Reply</button></div>
         </div>
-        <small class="text-muted">12.10.2026, 10:10</small>${controls}
+        <small class="text-muted">12.10.2026, 10:10${read.includes(id) ? '<i class="fas fa-check-double ms-1"></i>' : ""}</small>${controls}
         ${id === 22 ? '<button data-url="/Messages/EditMessage/22">Edit</button><button data-url="/Messages/DeleteMessage/22">Delete</button>' : ""}
       </div></td>
     </tr>`;

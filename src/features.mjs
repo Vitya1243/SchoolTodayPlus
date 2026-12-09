@@ -8,6 +8,7 @@ import {
 import { AppError } from "./errors.mjs";
 import * as cheerio from "cheerio";
 import {
+  MESSENGER_VERSION,
   parseMessages,
   ownMessageSender,
   parseMessageOperation,
@@ -239,7 +240,7 @@ export class Features {
         id +
         (id === "daybook" ? ":homework-v2" : "") +
         (id === "ebooks" ? ":catalogue-v2" : "") +
-        (id === "messages" ? ":messenger-v3" : "") +
+        (id === "messages" ? ":messenger-v" + MESSENGER_VERSION : "") +
         (id === "wall"
           ? ":profile-wall-v5"
           : id === "profile"
@@ -546,7 +547,7 @@ export class Features {
         (new URL(r.url).pathname === "/Course/Item" ? ":course-lazy-v1" : "") +
         (new URL(r.url).pathname === "/PupilDaybook" ? ":homework-v2" : "") +
         (["/Messages", "/Messages/LoadMore"].includes(new URL(r.url).pathname)
-          ? ":messenger-v3"
+          ? ":messenger-v" + MESSENGER_VERSION
           : "") +
         (["/ClassWall", "/ClassWall/LoadMore"].includes(new URL(r.url).pathname)
           ? ":profile-wall-v5"

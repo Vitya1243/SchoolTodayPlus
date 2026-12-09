@@ -433,6 +433,7 @@ export function renderMessenger(
     const rendered = new Map(),
       days = new Map(),
       historyPages = new Map();
+    let threadLifetime, refreshTimer, refreshing;
     const note = el("p", "", "chat-status");
     note.setAttribute("role", "status");
     const ordered = () =>
@@ -976,15 +977,39 @@ export function renderMessenger(
         updateSend();
       }
     }
-    function syncMessages(next) {
-      if (next.threadId && model.threadId && next.threadId !== model.threadId)
+    function syncMessages(next, { keepHistory = false } = {}) {
+      if (
+        !model.threadId ||
+        next.threadId !== model.threadId ||
+        !Array.isArray(next.messages)
+      )
         return false;
       const fresh = new Map(next.messages.map((m) => [m.key, m]));
       const latestPreviouslyLoaded = new Set(
         live.messages.map((item) => item.key),
       );
+      const first = keepHistory
+        ? next.messages.reduce(
+            (min, item) =>
+              item.order && (min === null || BigInt(item.order) < min)
+                ? BigInt(item.order)
+                : min,
+            null,
+          )
+        : null;
+      const beforeLatest = (item) =>
+        first !== null && item.order && BigInt(item.order) < first;
+      const keepCursor = all.some(
+        (item) =>
+          latestPreviouslyLoaded.has(item.key) &&
+          !fresh.has(item.key) &&
+          beforeLatest(item),
+      );
       all = all.filter(
-        (item) => !latestPreviouslyLoaded.has(item.key) || fresh.has(item.key),
+        (item) =>
+          !latestPreviouslyLoaded.has(item.key) ||
+          fresh.has(item.key) ||
+          beforeLatest(item),
       );
       all = all.map((item) => {
         const nextItem = fresh.get(item.key);
@@ -992,9 +1017,68 @@ export function renderMessenger(
         return nextItem || item;
       });
       all.push(...fresh.values());
-      if (moreId === live.loadMoreId) moreId = next.loadMoreId;
+      if (!keepCursor && moreId === live.loadMoreId) moreId = next.loadMoreId;
       live = next;
       return true;
+    }
+    const refreshThread = ({ background = false } = {}) => {
+      if (refreshing) return refreshing;
+      if (!root.isConnected || !actions.canSend?.() || sending)
+        return Promise.resolve(false);
+      refreshing = actions
+        .refreshConversation(
+          root,
+          (next) => {
+            if (sending || !syncMessages(next, { keepHistory: background }))
+              return false;
+            for (const item of [...outbox])
+              if (item.state === "sent" || item.state === "unknown")
+                reconcileSend(item, next);
+            const height = history.scrollHeight;
+            const atBottom =
+              height - history.scrollTop - history.clientHeight < 40;
+            draw();
+            if (atBottom && height !== history.scrollHeight)
+              history.scrollTop = history.scrollHeight;
+            return true;
+          },
+          { background },
+        )
+        .finally(() => {
+          refreshing = null;
+        });
+      return refreshing;
+    };
+    root.refreshThread = refreshThread;
+    function scheduleRefresh(delay = 20_000) {
+      clearTimeout(refreshTimer);
+      if (document.hidden || !root.isConnected || !model.threadId) return;
+      const lifetime = threadLifetime;
+      refreshTimer = setTimeout(async () => {
+        if (root.isConnected && !document.hidden)
+          await refreshThread({ background: true }).catch(() => {});
+        if (threadLifetime === lifetime) scheduleRefresh();
+      }, delay);
+    }
+    function mountRefresh() {
+      if (threadLifetime || !model.threadId || !actions.refreshConversation)
+        return;
+      threadLifetime = new window.AbortController();
+      document.addEventListener("visibilitychange", () => scheduleRefresh(0), {
+        signal: threadLifetime.signal,
+      });
+      window.addEventListener("online", () => scheduleRefresh(0), {
+        signal: threadLifetime.signal,
+      });
+      const observer = new window.MutationObserver(() => {
+        if (root.isConnected) return;
+        observer.disconnect();
+        clearTimeout(refreshTimer);
+        threadLifetime.abort();
+        threadLifetime = null;
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      scheduleRefresh(0);
     }
     function reactionControls(message) {
       const group = el("div", undefined, "chat-reactions");
@@ -1105,7 +1189,8 @@ export function renderMessenger(
           previous.sent === message.sent &&
           previous.author === message.author;
         previous = message;
-        const fingerprint = JSON.stringify(message);
+        const { read, ...body } = message;
+        const fingerprint = JSON.stringify(body);
         let cached = rendered.get(message.key);
         if (cached?.fingerprint !== fingerprint) {
           const reused = cached?.bubble?.dataset.optimistic === "true";
@@ -1132,7 +1217,8 @@ export function renderMessenger(
           const stamp = el("time", time);
           stamp.title = message.date;
           meta.append(stamp);
-          if (message.sent === true) meta.append(icon("check"));
+          if (message.sent === true)
+            meta.append(el("span", undefined, "chat-receipt"));
           if (reused) {
             delete bubble.dataset.optimistic;
             bubble.classList.remove("chat-pending");
@@ -1161,8 +1247,18 @@ export function renderMessenger(
           if (message.reactions?.length)
             bubble.append(reactionControls(message));
           addMessageMenu(bubble, message);
-          cached = { bubble, fingerprint };
+          cached = { bubble, fingerprint, receipt: meta.lastElementChild };
           rendered.set(message.key, cached);
+        }
+        const receipt = message.sent === true && cached.receipt;
+        if (receipt && receipt.dataset.readReceipt !== String(read === true)) {
+          const isRead = read === true;
+          const label = isRead ? "Прочитано" : "Надіслано";
+          receipt.dataset.readReceipt = String(isRead);
+          receipt.title = label;
+          receipt.setAttribute("role", "img");
+          receipt.setAttribute("aria-label", label);
+          receipt.replaceChildren(icon(isRead ? "checkDouble" : "check"));
         }
         cached.bubble.classList.toggle("chat-grouped", !!grouped);
         nodes.push(cached.bubble);
@@ -1655,6 +1751,7 @@ export function renderMessenger(
       observer.observe(history);
       root.mountThread = () => observer.observe(history);
     }
+    root.mountRefresh = mountRefresh;
   }
   root.mount = () => {
     if (!root.isConnected) return;
@@ -1665,6 +1762,7 @@ export function renderMessenger(
     mountAvatars();
     root.updateComposer?.();
     root.mountThread?.();
+    root.mountRefresh?.();
     actions.messengerView?.(root);
   };
   root.restoreLocalView = (view, animate = false) => {

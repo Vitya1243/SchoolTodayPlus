@@ -3,7 +3,7 @@ import { parseDocument } from "./document.mjs";
 import { messageModalPath, SCHOOL_ORIGIN } from "./policy.mjs";
 import { AppError } from "./errors.mjs";
 
-export const MESSENGER_VERSION = 3;
+export const MESSENGER_VERSION = 4;
 
 const numeric = (v) => /^-?\d+$/.test(String(v ?? ""));
 export function ownMessageSender(html) {
@@ -264,12 +264,16 @@ export function parseMessages(
       .find(".message-container")
       .filter((_, e) => !$(e).closest(".message-content").length)
       .first();
-    const dateText = q
+    const stamp = q
       .find(".text-muted,time")
       .filter((_, e) => !$(e).closest(".message-content").length)
-      .last()
-      .text()
-      .trim();
+      .last();
+    const dateText = stamp.text().trim();
+    const sent = container.hasClass("outgoing")
+      ? true
+      : container.hasClass("incoming")
+        ? false
+        : null;
     const id = q.attr("data-message-id");
     const content = q.find(".message-content").first().clone();
     content
@@ -344,11 +348,8 @@ export function parseMessages(
           ? q.find("td").first().text().trim()
           : ""),
       replyText: q.find(".reply-btn").first().attr("data-reply-text") || "",
-      sent: container.hasClass("outgoing")
-        ? true
-        : container.hasClass("incoming")
-          ? false
-          : null,
+      sent,
+      read: sent === true && stamp.find(".fa-check-double").length > 0,
       order: /^\d{1,24}$/.test(id) ? id : null,
       content: doc,
       quote,

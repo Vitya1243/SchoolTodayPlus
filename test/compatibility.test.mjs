@@ -119,6 +119,39 @@ test("user-authored message HTML cannot register write forms and foreign senders
   assert.equal(calls, 0);
 });
 
+test("message receipts require a server check beside the timestamp of an outgoing message", () => {
+  const client = new SchoolClient();
+  const row = (id, direction, content, mark = "") =>
+    `<tr data-message-id="${id}"><td><div class="message-container ${direction}">
+      <div class="message-content">${content}</div>
+      <small class="text-muted">05.12.2026, 10:10${mark}</small>
+    </div></td></tr>`;
+  const doubleCheck = '<i class="fas fa-check-double ms-1"></i>';
+  const html =
+    row(11, "outgoing", "Вихідне", doubleCheck) +
+    row(12, "outgoing", "Позначка в тексті " + doubleCheck) +
+    row(13, "incoming", "Вхідне", doubleCheck);
+  const options = {
+    url: "https://school-today.com/Messages",
+    resources: new Resources(client),
+  };
+  for (const model of [
+    parseMessages(`<table id="MessageTable">${html}</table>`, options),
+    parseMessages(html, {
+      ...options,
+      context: { sender: "123", recipient: "456" },
+    }),
+  ])
+    assert.deepEqual(
+      model.messages.map(({ sent, read }) => [sent, read]),
+      [
+        [true, true],
+        [true, false],
+        [false, false],
+      ],
+    );
+});
+
 test("messages keep independent reply targets and load history through an exact read POST handle", async () => {
   let calls = 0;
   const client = new SchoolClient({

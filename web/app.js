@@ -1194,7 +1194,7 @@ async function navigate(
         navigator.onLine &&
         target.type === "section" &&
         target.id === "messages" &&
-        saved?.value?.messengerVersion !== 3 &&
+        !(saved?.value?.messengerVersion >= 3) &&
         !saved?.value?.conversations?.length;
       if (
         saved?.value &&
@@ -1211,7 +1211,7 @@ async function navigate(
           revalidate = true;
         if (
           saved.value.kind === "messages" &&
-          saved.value.messengerVersion !== 3
+          saved.value.messengerVersion !== 4
         )
           revalidate = true;
         // Upgrade only legacy secondary section snapshots in the background.
@@ -1394,6 +1394,7 @@ async function navigate(
   if (
     !returnEntry &&
     revalidate &&
+    !(target.type === "resource" && result.value.kind === "messages") &&
     session.authenticated &&
     navigator.onLine &&
     !hasDraft($("view"))
@@ -2478,10 +2479,11 @@ const actions = {
         post.reactions?.some((reaction) => reaction.id === actionId),
     )?.reactions;
   },
-  refreshConversation: async (node, update) => {
+  refreshConversation: async (node, update, { background = false } = {}) => {
     const route = current;
     const scope = session.cacheScope;
-    const result = await readTarget(route, true);
+    if (!route || !$("view").contains(node)) return false;
+    const result = await readTarget(route, true, { background });
     if (scope !== session?.cacheScope || route !== current || !node.isConnected)
       return false;
     if (result.stale || result.value?.kind !== "messages")
@@ -2921,6 +2923,18 @@ $("login-form").addEventListener("submit", async (e) => {
   }
 });
 $("refresh").addEventListener("click", async () => {
+  const chat = $("view").querySelector(".messenger.chat-active");
+  if (chat?.refreshThread) {
+    refreshButton.disabled = true;
+    try {
+      await chat.refreshThread();
+    } catch (error) {
+      showError(error);
+    } finally {
+      if ($("view").contains(chat)) refreshButton.disabled = false;
+    }
+    return;
+  }
   const laboratoryRoot = $("view").querySelector(".lab-workspace");
   if (current?.id === "laboratory" && laboratoryRoot?.refreshLaboratory) {
     if (laboratoryRoot.beforeLeave && !(await laboratoryRoot.beforeLeave()))
