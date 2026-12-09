@@ -1880,6 +1880,80 @@ test("messenger opens the native thread and updates server read receipts in plac
   }
 });
 
+test("recipient picker uses the existing navigation motion and slides its active category", async ({
+  page,
+}, info) => {
+  const errors = await login(page, false);
+  await page.getByRole("button", { name: "Інше", exact: true }).click();
+  await page.getByRole("button", { name: "Повідомлення", exact: true }).click();
+  const create = page.getByRole("button", { name: "Нове повідомлення" });
+  await create.evaluate((control) => {
+    const animate = Element.prototype.animate;
+    const messenger = control.closest(".messenger");
+    window.recipientMoves = [];
+    Element.prototype.animate = function (frames, options) {
+      if (
+        (this === messenger && options.duration === 420) ||
+        (this.matches(".other-conversations") && options.duration === 425)
+      )
+        window.recipientMoves.push(frames[0].transform);
+      return animate.call(this, frames, options);
+    };
+  });
+  await create.hover();
+  await page.mouse.down();
+  await expect
+    .poll(() =>
+      create.evaluate(
+        (node) => new DOMMatrixReadOnly(getComputedStyle(node).transform).a,
+      ),
+    )
+    .toBeCloseTo(0.92, 2);
+  await page.mouse.up();
+
+  const search = page.getByRole("searchbox", { name: "Пошук одержувача" });
+  await expect(search).toBeVisible();
+  const tabs = page.locator(".chat-contact-tabs");
+  const teachers = tabs.getByRole("button", { name: "Вчителі" });
+  const classmates = tabs.getByRole("button", { name: "Однокласники" });
+  const pillAligned = (index) =>
+    tabs.evaluate((nav, i) => {
+      const style = getComputedStyle(nav, "::before");
+      const x = new DOMMatrixReadOnly(style.transform).m41;
+      return (
+        Math.abs(parseFloat(style.left) + x - nav.children[i].offsetLeft) < 1 &&
+        Math.abs(parseFloat(style.width) - nav.children[i].offsetWidth) < 1
+      );
+    }, index);
+  await expect.poll(() => pillAligned(0)).toBe(true);
+  await teachers.click();
+  await expect(teachers).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    page.getByRole("button", { name: "Марта Приклад" }),
+  ).toBeVisible();
+  await expect.poll(() => pillAligned(1)).toBe(true);
+  await capture(page, info, "recipient-picker-teachers");
+  await classmates.click();
+  await expect.poll(() => pillAligned(2)).toBe(true);
+  await expect(
+    page.getByRole("button", { name: "Богдан Приклад" }),
+  ).toBeVisible();
+  await page.locator("#back").click();
+  await expect(create).toBeVisible();
+  const moves = await page.evaluate(() => window.recipientMoves);
+  expect(moves).toHaveLength(4);
+  expect(moves[0]).toBe("translate3d(15px,0px,0)");
+  expect(moves[1]).toBe("translate3d(18px,0px,0)");
+  expect(moves.at(-1)).toBe("translate3d(-15px,0px,0)");
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await create.click();
+  await classmates.click();
+  await expect.poll(() => pillAligned(2)).toBe(true);
+  expect(await page.evaluate(() => window.recipientMoves)).toEqual(moves);
+  expect(errors).toEqual([]);
+});
+
 test("modern messenger reconciles server writes without remounting the conversation", async ({
   page,
 }, info) => {

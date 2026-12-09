@@ -4925,6 +4925,11 @@ html.chat-screen::before {
   color: var(--mint);
   width: 44px;
   min-height: 44px;
+  transition: transform 320ms cubic-bezier(0.22, 0.34, 0.27, 1.05);
+}
+.other-ui .chat-new-message:active:not(:disabled) {
+  transform: scale(0.92);
+  transition-duration: 110ms;
 }
 .chat-search {
   display: flex;
@@ -7250,13 +7255,26 @@ html.chat-screen::before {
 
 /* Conversation-only interactions. */
 .chat-contact-tabs {
+  position: relative;
   display: flex;
   gap: 4px;
   padding: 4px;
   border-radius: 14px;
   background: var(--surface);
 }
+.chat-contact-tabs::before {
+  content: "";
+  position: absolute;
+  inset: 4px auto 4px 4px;
+  width: calc((100% - 4px - 4px * var(--contact-count)) / var(--contact-count));
+  border-radius: 10px;
+  background: var(--mint-soft);
+  pointer-events: none;
+  transform: translateX(calc(var(--active-contact) * (100% + 4px)));
+  transition: transform 410ms cubic-bezier(0.29, 0.1, 0.25, 1);
+}
 .messenger .chat-contact-tabs button {
+  position: relative;
   flex: 1 1 0;
   min-width: 0;
   min-height: 36px;
@@ -7272,8 +7290,19 @@ html.chat-screen::before {
     transform 0.24s;
 }
 .messenger .chat-contact-tabs button[aria-pressed="true"] {
-  background: var(--mint-soft);
   color: var(--ink);
+}
+@media (prefers-reduced-motion: reduce) {
+  .other-ui .chat-new-message,
+  .other-ui .chat-new-message:active:not(:disabled),
+  .chat-contact-tabs::before,
+  .messenger .chat-contact-tabs button {
+    transition: none;
+  }
+  .other-ui .chat-new-message:active:not(:disabled),
+  .messenger .chat-contact-tabs button:active:not(:disabled) {
+    transform: none;
+  }
 }
 .chat-bubble {
   touch-action: pan-y pinch-zoom;

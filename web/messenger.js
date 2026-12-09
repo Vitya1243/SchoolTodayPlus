@@ -178,13 +178,13 @@ export function renderMessenger(
     box.append(icon("search"), search);
     return box;
   }
-  const switchView = (paint) => {
+  const switchView = (paint, direction = 1) => {
     paint();
-    if (root.isConnected) motion(root, { direction: 1 });
+    if (root.isConnected) motion(root, { direction, kind: "detail" });
   };
   root.localBack = () => {
     if (mode === "contacts") {
-      switchView(paintList);
+      switchView(paintList, -1);
       return true;
     }
     (actions.backSection || actions.section)(
@@ -275,27 +275,28 @@ export function renderMessenger(
     const available = groups.filter(([name]) =>
       entries.some((entry) => entry.category === name),
     );
-    const choices = available.map(([name, label]) => {
+    tabs.style.setProperty("--contact-count", available.length);
+    const choices = available.map(([name, label], index) => {
       const control = button(label, () => {
         if (selected === name) return;
+        const direction =
+          index -
+          choices.findIndex((choice) => choice.dataset.category === selected);
         selected = name;
         updateTabs();
         draw();
         mountAvatars();
-        play(
-          list,
-          [
-            { opacity: 0.4, transform: "translateY(5px)" },
-            { opacity: 1, transform: "none" },
-          ],
-          230,
-        );
+        motion(list, { direction, kind: "day" });
       });
       control.dataset.category = name;
       tabs.append(control);
       return control;
     });
     function updateTabs() {
+      tabs.style.setProperty(
+        "--active-contact",
+        choices.findIndex((control) => control.dataset.category === selected),
+      );
       for (const control of choices)
         control.setAttribute(
           "aria-pressed",
@@ -2164,7 +2165,7 @@ export function renderMessenger(
     if (mode === "thread" || mode === (view === "contacts" ? view : "list"))
       return;
     const paint = view === "contacts" ? contacts : paintList;
-    if (animate) switchView(paint);
+    if (animate) switchView(paint, view === "contacts" ? 1 : -1);
     else paint();
   };
   if (options.type === "resource") paintThread();
