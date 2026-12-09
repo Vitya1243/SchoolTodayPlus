@@ -2749,11 +2749,7 @@ const actions = {
     setTimeout(() => URL.revokeObjectURL(url), 300_000);
     return url;
   },
-  voiceFile: (id) =>
-    api("/api/files/" + encodeURIComponent(id) + "?inline=1", {
-      binary: true,
-      background: true,
-    }),
+  voiceFile: (id, background) => attachmentFiles.voice(id, background),
   wallTeachers: () => actions.profilePortraits("Вчителі", "teacherPhotos"),
   chatClassmates: () =>
     actions.profilePortraits("Однокласники", "classmatePhotos"),

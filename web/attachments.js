@@ -688,6 +688,7 @@ export function createAttachments({
     return tag;
   }
   return {
+    voice: (id, background) => bytes({ id }, background ? 45 : 100, "voice"),
     // Reuse the bounded thumbnail/singleflight/IndexedDB cache for book covers.
     image: async (file) => {
       try {

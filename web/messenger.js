@@ -399,7 +399,9 @@ export function renderMessenger(
     history.setAttribute("role", "log");
     history.setAttribute("aria-label", "Історія повідомлень");
     const stream = el("div", undefined, "chat-stream"),
-      older = button("Попередні повідомлення", loadOlder, "other-more");
+      older = el("div", "", "chat-history-progress");
+    older.setAttribute("role", "status");
+    let loadingHistory = false;
     let all = [...(model.messages || [])],
       live = model,
       moreId = model.loadMoreId,
@@ -527,6 +529,100 @@ export function renderMessenger(
       !!recording;
     composer.addEventListener("submit", (event) => event.preventDefault());
     composer.append(replyBar, fileList, voiceBar, line, picker, note);
+    const selected = new Set();
+    let deleting = false;
+    const selectionBar = el("div", undefined, "chat-selection");
+    const count = el("strong");
+    const chosen = () => ordered().filter((item) => selected.has(item.key));
+    const removable = () =>
+      chosen().filter((item) => item.sent && item.deleteId);
+    const copy = chatIcon("copy", "Копіювати вибрані", async () => {
+      try {
+        await navigator.clipboard.writeText(
+          chosen()
+            .map((item) => messageText(item.content).trim())
+            .filter(Boolean)
+            .join("\n"),
+        );
+        selected.clear();
+        updateSelection();
+      } catch {
+        note.textContent = "Не вдалося скопіювати текст.";
+      }
+    });
+    const remove = chatIcon(
+      "trash",
+      "Видалити вибрані власні повідомлення",
+      async () => {
+        if (deleting) return;
+        deleting = true;
+        updateSelection();
+        let removed = 0;
+        const batch = removable();
+        try {
+          for (const item of batch) {
+            if (!root.isConnected) break;
+            const result = await mutateMessage(item, false);
+            if (result?.outcome === "cancelled") break;
+            if (result?.applied && !all.some((m) => m.key === item.key)) {
+              selected.delete(item.key);
+              removed++;
+            }
+          }
+        } finally {
+          deleting = false;
+          updateSelection();
+          note.textContent =
+            "Підтверджено видалення: " + removed + " з " + batch.length + ".";
+        }
+      },
+    );
+    const exit = chatIcon("close", "Скасувати вибір", () => {
+      selected.clear();
+      updateSelection();
+    });
+    selectionBar.append(count, copy, remove, exit);
+    selectionBar.hidden = true;
+    function updateSelection() {
+      selectionBar.hidden = !selected.size && !deleting;
+      line.hidden = !selectionBar.hidden || !live.sendForm;
+      count.textContent = "Вибрано: " + selected.size;
+      copy.disabled =
+        deleting || !chosen().some((item) => messageText(item.content).trim());
+      remove.disabled = deleting || !removable().length;
+      exit.disabled = deleting;
+      for (const [key, { bubble }] of rendered)
+        bubble.classList.toggle("chat-selected", selected.has(key));
+    }
+    function select(key) {
+      if (deleting) return;
+      if (selected.has(key)) selected.delete(key);
+      else selected.add(key);
+      updateSelection();
+    }
+    stream.addEventListener(
+      "click",
+      (event) => {
+        const bubble = event.target.closest("[data-message-key]");
+        if (!bubble || !selected.size) return;
+        event.preventDefault();
+        event.stopPropagation();
+        select(bubble.dataset.messageKey);
+      },
+      true,
+    );
+    root.addEventListener("keydown", (event) => {
+      const bubble = event.target.closest("[data-message-key]");
+      if (selected.size && bubble && ["Enter", " "].includes(event.key)) {
+        event.preventDefault();
+        select(bubble.dataset.messageKey);
+      }
+      if (event.key === "Escape" && selected.size && !deleting) {
+        selected.clear();
+        updateSelection();
+      }
+    });
+    composer.prepend(selectionBar);
     root.replaceChildren(history, composer);
     history.append(older, stream);
     const blank = empty(
@@ -578,6 +674,7 @@ export function renderMessenger(
       ]);
       entry.focus({ preventScroll: true });
     }
+    let voiceQueue = Promise.resolve();
     const photoObserver =
       typeof IntersectionObserver === "function"
         ? new IntersectionObserver(
@@ -585,7 +682,19 @@ export function renderMessenger(
               for (const { target, isIntersecting } of entries) {
                 if (!isIntersecting && target.isConnected) continue;
                 photoObserver.unobserve(target);
-                if (isIntersecting) target.prepareThumbnail?.(60, "image");
+                if (
+                  isIntersecting &&
+                  target.prepareVoice &&
+                  !navigator.connection?.saveData
+                ) {
+                  voiceQueue = voiceQueue
+                    .then(() => {
+                      if (!target.isConnected || document.hidden) return;
+                      return target.prepareVoice();
+                    })
+                    .catch(() => {});
+                } else if (isIntersecting)
+                  target.prepareThumbnail?.(60, "image");
               }
             },
             { root: history, rootMargin: "140px" },
@@ -605,7 +714,13 @@ export function renderMessenger(
         filesOnly ? { ...content, tree: attachments } : content,
         {
           ...actions,
-          voicePlayer: (id) => compactVoice(() => actions.voiceFile(id)),
+          voicePlayer: (id) => {
+            const player = compactVoice((background) =>
+              actions.voiceFile(id, background),
+            );
+            photoObserver?.observe(player);
+            return player;
+          },
           attachment:
             actions.attachment &&
             ((file) => {
@@ -634,7 +749,7 @@ export function renderMessenger(
       return view;
     }
     async function jumpTo(key) {
-      while (!rendered.has(key) && moreId && !older.disabled) {
+      while (!rendered.has(key) && moreId && !loadingHistory) {
         const cursor = moreId;
         await loadOlder();
         if (cursor === moreId || !root.isConnected) break;
@@ -705,7 +820,7 @@ export function renderMessenger(
                   item.key !== message.key ? [item] : updated ? [updated] : [],
                 );
                 draw();
-                return true;
+                return edit ? !!updated : !updated;
               }
               return actions.refreshConversation(root, (next) => {
                 if (!syncMessages(next)) return false;
@@ -727,6 +842,7 @@ export function renderMessenger(
             result.outcome === "rejected" || result.outcome === "failed"
               ? "School Today відхилив зміну."
               : "Не вдалося підтвердити зміну. Онови розмову.";
+        return result;
       } catch {
         note.textContent =
           "School Today не надав актуальної форми для цієї дії.";
@@ -758,15 +874,9 @@ export function renderMessenger(
     }
     function addMessageMenu(bubble, message) {
       const text = (message.replyText || messageText(message.content)).trim();
-      if (
-        !text &&
-        !message.reply &&
-        !message.editId &&
-        !message.deleteId &&
-        !message.reactions?.length
-      )
-        return;
+
       const open = () => {
+        if (selected.size) return;
         if (!bubble.isConnected || root.querySelector(".chat-menu[open]"))
           return;
         const dialog = el("dialog", undefined, "chat-menu chat-context-menu");
@@ -803,6 +913,7 @@ export function renderMessenger(
           if (danger) control.classList.add("chat-danger");
           dialog.append(control);
         };
+        handle("check", "Вибрати", () => select(message.key));
         if (message.reply)
           handle("reply", "Відповісти", () => selectReply(message));
         if (text)
@@ -862,7 +973,11 @@ export function renderMessenger(
         bubble.append(marker);
       }
       messageGestures(bubble, {
-        reply: message.reply ? () => selectReply(message) : null,
+        reply: message.reply
+          ? () => {
+              if (!selected.size) selectReply(message);
+            }
+          : null,
         menu: open,
       });
     }
@@ -1280,14 +1395,16 @@ export function renderMessenger(
         "chat-empty",
         !all.length && !moreId && !outbox.length,
       );
+      for (const key of selected) if (!liveKeys.has(key)) selected.delete(key);
+      updateSelection();
       older.hidden = !moreId;
     }
     async function loadOlder() {
-      if (!moreId) return;
-      older.disabled = true;
+      if (!moreId || loadingHistory) return;
+      loadingHistory = true;
+      older.textContent = "Завантаження історії…";
       const sourcePage = moreId;
-      const height = history.scrollHeight,
-        scroll = history.scrollTop;
+
       try {
         const next = await actions.readResource(moreId);
         if (model.threadId && next.threadId && next.threadId !== model.threadId)
@@ -1298,15 +1415,24 @@ export function renderMessenger(
         );
         for (const message of previous)
           historyPages.set(message.key, sourcePage);
+        const anchor = [...stream.children].find(
+          (node) =>
+            node.getBoundingClientRect().bottom >
+            history.getBoundingClientRect().top,
+        );
+        const top = anchor?.getBoundingClientRect().top;
         all.push(...previous);
-        moreId = next.loadMoreId;
+        moreId = next.loadMoreId === sourcePage ? null : next.loadMoreId;
+        older.textContent = "";
         draw();
-        history.scrollTop = scroll + history.scrollHeight - height;
+        if (anchor?.isConnected)
+          history.scrollTop += anchor.getBoundingClientRect().top - top;
       } catch {
         note.textContent =
           "Не вдалося завантажити попередні повідомлення. Спробуй ще раз.";
       } finally {
-        older.disabled = false;
+        loadingHistory = false;
+        older.textContent = "";
       }
     }
     function drawFiles() {
@@ -1699,6 +1825,44 @@ export function renderMessenger(
       root.mount();
       history.scrollTop = history.scrollHeight;
     });
+    const nearTop = () => {
+      if (history.scrollTop < 70) void loadOlder();
+    };
+    let previousTop = 0;
+    history.addEventListener(
+      "scroll",
+      () => {
+        if (history.scrollTop < previousTop) nearTop();
+        previousTop = history.scrollTop;
+      },
+      { passive: true },
+    );
+    history.addEventListener(
+      "wheel",
+      (event) => {
+        if (event.deltaY < 0) nearTop();
+      },
+      { passive: true },
+    );
+    let touchStart;
+    history.addEventListener(
+      "touchstart",
+      (event) => {
+        touchStart = event.touches[0].clientY;
+      },
+      { passive: true },
+    );
+    history.addEventListener(
+      "touchmove",
+      (event) => {
+        if (event.touches[0].clientY > touchStart + 14) nearTop();
+      },
+      { passive: true },
+    );
+    history.addEventListener("keydown", (event) => {
+      if (["PageUp", "Home", "ArrowUp"].includes(event.key)) nearTop();
+    });
+    history.tabIndex = 0;
     let lastHeight = 0,
       lastViewportHeight = 0,
       lastKeyboardMotion = -Infinity,

@@ -119,24 +119,24 @@ export function animateChatSend(positions, bubble, inputBounds) {
     if (Math.abs(shift) < 1) continue;
     const animation = node.animate(
       [{ translate: "0 " + shift + "px" }, { translate: "0 0" }],
-      { duration: 390, easing: "cubic-bezier(.24,.76,.24,1)" },
+      { duration: 475, easing: "cubic-bezier(.24,.76,.24,1)" },
     );
     movement.set(node, animation);
   }
   const box = bubble.getBoundingClientRect();
   const dx = Math.max(-54, Math.min(54, inputBounds.right - box.right));
-  const dy = Math.max(16, inputBounds.top - box.top);
+  const dy = Math.min(120, Math.max(32, inputBounds.top - box.top));
   bubble.animate(
     [
-      { transform: `translate(${dx}px,${dy}px) scale(.93,.84)`, opacity: 0.3 },
+      { transform: `translate(${dx}px,${dy}px) scale(.91,.82)`, opacity: 0.3 },
       {
-        transform: "translate(0,-2px) scale(1,1.018)",
+        transform: "translate(0,-3px) scale(1.008,1.026)",
         opacity: 1,
         offset: 0.79,
       },
       { transform: "none", opacity: 1 },
     ],
-    { duration: 415, easing: "cubic-bezier(.23,.74,.25,1)" },
+    { duration: 530, easing: "cubic-bezier(.23,.74,.25,1)" },
   );
 }
 
@@ -261,40 +261,50 @@ export function compactVoice(load) {
     if (!audio.paused && panel.isConnected)
       frame = requestAnimationFrame(playhead);
   };
+  let preparing;
+  async function prepare(background) {
+    if (url) return;
+    if (preparing) return preparing;
+    preparing = (async () => {
+      const blob = await load(background);
+      if (!panel.isConnected || !blob?.size) return;
+      url = URL.createObjectURL(blob);
+      audio.preload = "metadata";
+      audio.src = url;
+      observer = new MutationObserver(() => {
+        if (panel.isConnected) return;
+        audio.pause();
+        audio.removeAttribute("src");
+        audio.load();
+        URL.revokeObjectURL(url);
+        url = undefined;
+        observer.disconnect();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      const Decoder =
+        window.OfflineAudioContext || window.webkitOfflineAudioContext;
+      if (!Decoder) return;
+      try {
+        const decoded = await new Decoder(1, 1, 24000).decodeAudioData(
+          await blob.arrayBuffer(),
+        );
+        wave.levels(decodedLevels(decoded));
+        if (audio.paused) time.textContent = clock(decoded.duration);
+      } catch {
+        /* Native playback may support additional formats. */
+      }
+    })().finally(() => {
+      preparing = null;
+    });
+    return preparing;
+  }
+  panel.prepareVoice = () => prepare(true);
   toggle.addEventListener("click", async () => {
     if (!audio.paused) return audio.pause();
     toggle.disabled = true;
     try {
-      if (!url) {
-        const blob = await load();
-        if (!panel.isConnected || !blob?.size) return;
-        url = URL.createObjectURL(blob);
-        audio.src = url;
-        observer = new MutationObserver(() => {
-          if (panel.isConnected) return;
-          audio.pause();
-          audio.removeAttribute("src");
-          audio.load();
-          URL.revokeObjectURL(url);
-          url = undefined;
-          observer.disconnect();
-        });
-        observer.observe(document.body, { childList: true, subtree: true });
-        void (async () => {
-          if (typeof AudioContext !== "function") return;
-          const decoder = new AudioContext();
-          try {
-            wave.levels(
-              decodedLevels(
-                await decoder.decodeAudioData(await blob.arrayBuffer()),
-              ),
-            );
-          } catch {
-          } finally {
-            await decoder.close().catch(() => {});
-          }
-        })();
-      }
+      await prepare(false);
+      if (!panel.isConnected || !url) return;
       await audio.play();
     } catch {
       time.textContent = "Недоступно";

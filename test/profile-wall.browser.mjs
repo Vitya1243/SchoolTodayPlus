@@ -1958,7 +1958,10 @@ test("modern messenger reconciles server writes without remounting the conversat
       await input.blur();
       await page.setViewportSize(size);
     }
-    await page.getByRole("button", { name: "Попередні повідомлення" }).click();
+    await scroller.evaluate((node) => {
+      node.scrollTop = 0;
+      node.dispatchEvent(new WheelEvent("wheel", { deltaY: -100 }));
+    });
     await expect(page.getByText("Раніше в цій розмові.")).toBeVisible();
     const start = await latest.boundingBox();
     const x = Math.round(start.x + start.width - 24);
@@ -2046,6 +2049,13 @@ test("modern messenger reconciles server writes without remounting the conversat
     await confirmed.locator(".chat-quote").click();
     await expect(latest).toHaveClass(/chat-highlight/);
     const existing = page.locator(".chat-bubble[data-message-key='22']");
+    await existing.press("Shift+F10");
+    await page.getByRole("button", { name: "Вибрати", exact: true }).click();
+    await latest.click();
+    await expect(page.locator(".chat-selected")).toHaveCount(2);
+    await expect(page.locator(".chat-selection")).toContainText("Вибрано: 2");
+    await capture(page, info, "messenger-selection");
+    await page.getByRole("button", { name: "Скасувати вибір" }).click();
     const hold = await existing.boundingBox();
     await page.mouse.move(hold.x + hold.width / 2, hold.y + 12);
     await page.mouse.down();
@@ -2070,9 +2080,18 @@ test("modern messenger reconciles server writes without remounting the conversat
     await page.locator("#confirm-action").click();
     await expect(existing).toContainText("Уточнено у чаті.");
     await existing.press("Shift+F10");
-    await page.getByRole("button", { name: "Видалити", exact: true }).click();
+    await page.getByRole("button", { name: "Вибрати", exact: true }).click();
+    await latest.click();
+    await page
+      .getByRole("button", { name: "Видалити вибрані власні повідомлення" })
+      .click();
     await page.locator("#confirm-action").click();
     await expect(existing).toHaveCount(0);
+    await expect(page.locator(".chat-status")).toContainText(
+      "Підтверджено видалення: 1 з 1",
+    );
+    await expect(latest).toHaveClass(/chat-selected/);
+    await page.getByRole("button", { name: "Скасувати вибір" }).click();
 
     await input.fill("Відхилене повідомлення");
     await send.click();
@@ -2246,6 +2265,17 @@ test("voice recording produces the native WAV upload and plays it in chat", asyn
     ".chat-bubble[data-message-key] .chat-voice-player",
   );
   await expect(player).toBeVisible();
+  await expect
+    .poll(() =>
+      player
+        .locator(".chat-wave i")
+        .evaluateAll((bars) =>
+          bars.some(
+            (bar) => Number(bar.style.getPropertyValue("--level")) > 0.18,
+          ),
+        ),
+    )
+    .toBe(true);
   await player.getByRole("button", { name: "Відтворити голосове" }).click();
   await expect(player.getByRole("button", { name: "Пауза" })).toBeVisible();
   await expect

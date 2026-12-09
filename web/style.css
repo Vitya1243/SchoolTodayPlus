@@ -7747,3 +7747,29 @@ html.session-resuming dialog::backdrop {
   color: var(--ink);
   text-align: center;
 }
+.chat-selection {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  color: var(--ink);
+}
+.chat-selection[hidden] {
+  display: none;
+}
+.chat-selection strong {
+  margin-right: auto;
+}
+.chat-selected {
+  outline: 2px solid var(--mint);
+  outline-offset: -2px;
+}
+.chat-history-progress {
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+  flex: none;
+  height: 1px;
+  position: relative;
+  z-index: 1;
+}
