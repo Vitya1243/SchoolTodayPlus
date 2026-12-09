@@ -294,7 +294,7 @@ function editProfilePhoto(root, model, actions, file) {
     );
   }
   const submit = button(
-    "Далі",
+    "Зберегти фото",
     () => {
       if (!upload || !image) return;
       submit.disabled = true;

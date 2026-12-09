@@ -1,6 +1,6 @@
 import { icon } from "./ui.js";
 
-export function messageGestures(bubble, { reply, menu }) {
+export function messageGestures(bubble, { reply, menu, enabled = () => true }) {
   let gesture, timer;
   const cancel = () => {
     clearTimeout(timer);
@@ -14,7 +14,12 @@ export function messageGestures(bubble, { reply, menu }) {
   const actionable = (target) =>
     target.closest("button,a,input,textarea,audio,video,summary");
   bubble.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0 || !event.isPrimary || actionable(event.target))
+    if (
+      !enabled() ||
+      event.button !== 0 ||
+      !event.isPrimary ||
+      actionable(event.target)
+    )
       return;
     gesture = {
       x: event.clientX,

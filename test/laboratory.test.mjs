@@ -433,9 +433,18 @@ test("HTTP laboratory endpoints require a live session and CSRF, with no admin d
 });
 
 test("laboratory UI submits only preview until explicit separate confirmation; upstream markup stays inert", async () => {
-  const w = new Window(),
-    prev = { document: globalThis.document, window: globalThis.window };
-  Object.assign(globalThis, { document: w.document, window: w });
+  const w = new Window({ url: "https://example.invalid" }),
+    prev = {
+      document: globalThis.document,
+      window: globalThis.window,
+      localStorage: globalThis.localStorage,
+    };
+  Object.assign(globalThis, {
+    document: w.document,
+    window: w,
+    localStorage: w.localStorage,
+  });
+  localStorage.setItem("vtoday-confirmation:synthetic:important", "on");
   let root;
   try {
     root = renderLaboratory();
@@ -473,7 +482,7 @@ test("laboratory UI submits only preview until explicit separate confirmation; u
     await mountLaboratory(
       root,
       api,
-      { authenticated: true, admin: { role: "user" } },
+      { authenticated: true, cacheScope: "synthetic", admin: { role: "user" } },
       () => true,
       {
         target: { type: "edit", id: lesson.resourceId },

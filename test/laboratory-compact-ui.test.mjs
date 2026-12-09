@@ -15,9 +15,17 @@ const courses = [
   { id: "course-3", stableKey: key(3), label: "Mathematics", mode: "view" },
 ];
 async function ui(work) {
-  const w = new Window(),
-    before = { document: globalThis.document, window: globalThis.window };
-  Object.assign(globalThis, { document: w.document, window: w });
+  const w = new Window({ url: "https://example.invalid" }),
+    before = {
+      document: globalThis.document,
+      window: globalThis.window,
+      localStorage: globalThis.localStorage,
+    };
+  Object.assign(globalThis, {
+    document: w.document,
+    window: w,
+    localStorage: w.localStorage,
+  });
   const root = renderLaboratory();
   document.body.append(root);
   try {
@@ -28,7 +36,11 @@ async function ui(work) {
         mountLaboratory(
           root,
           api,
-          { authenticated: true, admin: { role: "user" } },
+          {
+            authenticated: true,
+            cacheScope: "synthetic",
+            admin: { role: "user" },
+          },
           () => true,
           options,
         ),
@@ -167,6 +179,7 @@ test("chapter picker shows one loaded lesson list, searches locally and follows 
   }));
 test("editor panels preserve both draft fields through switches and submit one preview before explicit confirmation", () =>
   ui(async (f) => {
+    localStorage.setItem("vtoday-confirmation:synthetic:important", "on");
     let meta,
       confirms = 0;
     const lesson = {

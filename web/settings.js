@@ -351,9 +351,18 @@ function resetAppearanceButton(root, actions) {
   const section = el("div", undefined, "appearance-reset-section");
   const status = el("p", "", "muted settings-note");
   status.setAttribute("role", "status");
+  const apply = () => {
+    const saved = window.vTodayAppearance.reset();
+    actions.navigationStyle?.();
+    root.refreshAppearance?.();
+    status.textContent = saved
+      ? "Стандартне оформлення відновлено."
+      : "Стандартне оформлення застосовано. Браузер заборонив збереження — воно діятиме до закриття застосунку.";
+  };
   const reset = button(
     "Скинути оформлення",
     () => {
+      if (!actions.confirmationEnabled?.()) return apply();
       if (document.querySelector("#appearance-reset")) return;
       const dialog = el("dialog");
       dialog.id = "appearance-reset";
@@ -375,12 +384,7 @@ function resetAppearanceButton(root, actions) {
       const confirm = button(
         "Скинути",
         () => {
-          const saved = window.vTodayAppearance.reset();
-          actions.navigationStyle?.();
-          root.refreshAppearance?.();
-          status.textContent = saved
-            ? "Стандартне оформлення відновлено."
-            : "Стандартне оформлення застосовано. Браузер заборонив збереження — воно діятиме до закриття застосунку.";
+          apply();
           dialog.close();
         },
         "primary-button",
@@ -416,45 +420,27 @@ export function renderSettings(id, actions) {
   else if (id === "settings-confirmations") {
     const status = el("p", undefined, "muted settings-note");
     status.setAttribute("role", "status");
-    for (const [category, title, detail] of [
-      [
-        "routine",
-        "Повідомлення й реакції",
-        "Перед надсиланням, зміною реакції або позначенням сповіщень прочитаними. Типово вимкнено.",
-      ],
-      [
-        "editable",
-        "Зміни, які можна відредагувати",
-        "Перед збереженням відповіді на ДЗ або завантаженням фото профілю.",
-      ],
-      [
-        "destructive",
-        "Видалення власних даних",
-        "Перед видаленням фото профілю або власних вкладень до відповіді на ДЗ. Типово ввімкнено.",
-      ],
-    ]) {
-      const label = el("label", undefined, "setting-row weekend-setting");
-      const input = el("input");
-      input.type = "checkbox";
-      const sync = () => {
-        input.checked = actions.confirmationEnabled(category);
-      };
-      sync();
-      input.addEventListener("focus", sync);
-      input.addEventListener("change", () => {
-        const saved = actions.setConfirmationEnabled(category, input.checked);
-        if (!saved) sync();
-        status.textContent = saved
-          ? "Збережено на цьому пристрої."
-          : "Не вдалося зберегти налаштування.";
-      });
-      label.append(el("span", title), input);
-      root.append(label, el("p", detail, "muted settings-note"));
-    }
+    const label = el("label", undefined, "setting-row weekend-setting");
+    const input = el("input");
+    input.type = "checkbox";
+    const sync = () => {
+      input.checked = actions.confirmationEnabled();
+    };
+    sync();
+    input.addEventListener("focus", sync);
+    input.addEventListener("change", () => {
+      const saved = actions.setConfirmationEnabled(input.checked);
+      if (!saved) sync();
+      status.textContent = saved
+        ? "Збережено на цьому пристрої."
+        : "Не вдалося зберегти налаштування.";
+    });
+    label.append(el("span", "Підтверджувати важливі дії"), input);
     root.append(
+      label,
       el(
         "p",
-        "Видалення та інші захищені операції завжди потребують підтвердження. Вибір зберігається для цього акаунта на пристрої.",
+        "Наприклад, видалення повідомлень, фото профілю та запис змін у Лабораторії. Налаштування зберігається для цього акаунта на пристрої.",
         "muted settings-note",
       ),
       status,

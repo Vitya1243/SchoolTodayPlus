@@ -1,3 +1,4 @@
+import { importantConfirmationsEnabled } from "./confirmation-preference.js";
 import { el, button, icon } from "./ui.js";
 
 const titles = {
@@ -180,6 +181,19 @@ export async function mountAdmin(root, api, session) {
     version: 0,
   };
   root.adminState = current;
+  const importantAction = async (root, title, copy, run) => {
+    if (importantConfirmationsEnabled(session.cacheScope))
+      return confirmAction(root, title, copy, run);
+    if (current.writing) return;
+    current.writing = true;
+    try {
+      await run();
+    } catch (e) {
+      stamp.textContent = errorText(e);
+    } finally {
+      current.writing = false;
+    }
+  };
   const authority = session.admin;
   root.replaceChildren();
   if (!navigator.onLine) {
@@ -438,7 +452,7 @@ export async function mountAdmin(root, api, session) {
         button(
           action + " доступ до SchoolToday+",
           () =>
-            confirmAction(
+            importantAction(
               root,
               action + " користувача?",
               u.email +
@@ -682,7 +696,7 @@ export async function mountAdmin(root, api, session) {
           button(
             "Відкликати доступ",
             () =>
-              confirmAction(
+              importantAction(
                 root,
                 "Відкликати адміністративні права?",
                 a.email,
@@ -721,7 +735,7 @@ export async function mountAdmin(root, api, session) {
         e.preventDefault();
         const target = email.value;
         const block = canBlock.checked;
-        confirmAction(
+        importantAction(
           root,
           "Зберегти права адміністратора?",
           target +
@@ -768,7 +782,7 @@ export async function mountAdmin(root, api, session) {
       form.addEventListener("submit", (e) => {
         e.preventDefault();
         const email = input.value;
-        confirmAction(root, "Змінити публічний контакт?", email, async () => {
+        importantAction(root, "Змінити публічний контакт?", email, async () => {
           await mutate("contact", { email });
           await load();
         });

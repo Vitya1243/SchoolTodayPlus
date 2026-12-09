@@ -1,3 +1,4 @@
+import { importantConfirmationsEnabled } from "./confirmation-preference.js";
 import { laboratoryReads } from "./laboratory-cache.js";
 import { isolatedContent } from "./lesson-content.js";
 import { el, button, icon } from "./ui.js";
@@ -45,6 +46,7 @@ export async function mountLaboratory(
     course,
     lesson,
     dirty = false,
+    preparing = false,
     saving = false;
   const status = el("div", undefined, "laboratory-status lab-status");
   status.setAttribute("role", "status");
@@ -130,7 +132,7 @@ export async function mountLaboratory(
     return d;
   }
   root.beforeLeave = async () => {
-    if (saving) {
+    if (preparing || saving) {
       overlay(
         "Триває збереження",
         "Дочекайтеся відповіді або перевірки стану. Повторний запис не виконується.",
@@ -1116,7 +1118,7 @@ export async function mountLaboratory(
     );
     const footer = el("div", undefined, "lab-editor-footer"),
       save = button(
-        creating ? "Створити урок" : "Переглянути зміни",
+        creating ? "Створити урок" : "Зберегти зміни",
         null,
         "lab-primary-button",
       );
@@ -1139,9 +1141,12 @@ export async function mountLaboratory(
       );
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
+      if (preparing || saving || save.disabled) return;
+      preparing = true;
+      let p;
       save.disabled = true;
-      save.textContent = "Підготовка підтвердження…";
-      state("loading", "Підготовка підтвердження…");
+      save.textContent = "Перевірка змін…";
+      state("loading", "Перевірка змін…");
       try {
         const values = {
             Name: name.value,
@@ -1157,7 +1162,6 @@ export async function mountLaboratory(
               .filter((x) => x.check.checked)
               .map((x) => x.id),
           };
-        let p;
         if (creating)
           p = await request("/api/laboratory/create-preview", {
             method: "POST",
@@ -1172,13 +1176,15 @@ export async function mountLaboratory(
             form,
           });
         }
-        if (alive()) confirmation(p, data, creating ? "create" : "edit");
       } catch (e) {
         error(e, () => editorView());
       } finally {
+        preparing = false;
         save.disabled = false;
-        save.textContent = creating ? "Створити урок" : "Переглянути зміни";
+        save.textContent = creating ? "Створити урок" : "Зберегти зміни";
       }
+      if (p && alive())
+        await confirmation(p, data, creating ? "create" : "edit");
     });
     pane.append(form);
     state(
@@ -1189,9 +1195,12 @@ export async function mountLaboratory(
     );
   }
   async function prepareDelete(permission) {
+    if (preparing || saving) return;
+    preparing = true;
+    let p;
     state("loading", "Перевірка власності й форми видалення…");
     try {
-      const p = await request("/api/laboratory/delete-preview", {
+      p = await request("/api/laboratory/delete-preview", {
         method: "POST",
         data: {
           resourceId: lesson.resourceId,
@@ -1199,12 +1208,152 @@ export async function mountLaboratory(
           permissionConfirmed: permission,
         },
       });
-      confirmation(p, lesson, "delete");
     } catch (e) {
       error(e, () => editorView());
+    } finally {
+      preparing = false;
     }
+    if (p && alive()) await confirmation(p, lesson, "delete");
   }
   function confirmation(p, before, operation) {
+    let sent = false;
+    const commit = async (d, b) => {
+      if (sent || saving || !alive()) return;
+      sent = true;
+      saving = true;
+      if (b) b.textContent = "Збереження й перевірка…";
+      d?.querySelectorAll("button").forEach((x) => (x.disabled = true));
+      state(
+        "loading",
+        "Збереження та незалежна перевірка… Не повторюйте запис.",
+      );
+      try {
+        const r = await request("/api/laboratory/confirm", {
+          method: "POST",
+          data: { confirmationId: p.confirmationId, confirm: true },
+        });
+        d?.close();
+        saving = false;
+        if (!alive()) return;
+        if (r.completed) {
+          dirty = false;
+          state(
+            "success",
+            operation === "delete"
+              ? "Урок видалено."
+              : "Збереження підтверджено незалежними читаннями.",
+          );
+          overlay(
+            operation === "delete"
+              ? "Урок видалено"
+              : operation === "create"
+                ? "Новий урок створено"
+                : "Зміни збережено",
+            "Результат підтверджено незалежним читанням School Today.",
+            {
+              kind: "success",
+              actionLabel:
+                operation === "delete" ? "До курсу" : "Відкрити урок",
+              closeLabel: "Залишитися тут",
+              action: async (d) => {
+                d.close();
+                await go(
+                  operation === "delete"
+                    ? { type: "course", id: current.courseId }
+                    : {
+                        type: "material",
+                        id: r.lesson?.resourceId || before.resourceId,
+                        courseId: current.courseId,
+                      },
+                );
+              },
+            },
+          );
+          if (operation !== "delete") {
+            pane.replaceChildren(
+              empty(
+                operation === "create"
+                  ? "Новий урок створено"
+                  : "Зміни збережено",
+                "Стан підтверджено School Today.",
+              ),
+              button(
+                "Переглянути матеріал",
+                () =>
+                  go({
+                    type: "material",
+                    id: r.lesson?.resourceId || before.resourceId,
+                    courseId: current.courseId,
+                  }),
+                "lab-primary-button",
+              ),
+              button(
+                "Редагувати урок",
+                () =>
+                  go({
+                    type: "edit",
+                    id: r.lesson?.resourceId || before.resourceId,
+                    courseId: current.courseId,
+                    owned: r.lesson?.owned || lesson?.owned,
+                  }),
+                "lab-secondary-button",
+              ),
+            );
+          }
+          if (operation === "delete") {
+            pane.replaceChildren(
+              empty(
+                "Урок видалено",
+                "Початковий матеріал більше не доступний.",
+              ),
+              button(
+                "До курсу",
+                () => go({ type: "course", id: current.courseId }),
+                "lab-primary-button",
+              ),
+            );
+          } else if (r.lesson) {
+            lesson = {
+              ...r.lesson,
+              owned: r.lesson.owned || lesson?.owned,
+            };
+          }
+        } else if (r.outcome === "rejected") {
+          error(
+            { code: r.code || "laboratory-source-rejected", status: 422 },
+            () => editorView(),
+          );
+        } else {
+          pane
+            .querySelectorAll('form button[type="submit"],.lab-delete-link')
+            .forEach((b) => (b.disabled = true));
+          state("unknown", "Результат запису не підтверджено.");
+          overlay(
+            "Перевірте результат запису",
+            "Відповідь не підтверджує завершення. Не повторюйте створення, видалення або збереження. Спочатку перечитайте стан.",
+            {
+              kind: "unknown",
+              actionLabel: "Перевірити стан",
+              action: async (d) => {
+                d.close();
+                await reconcile(operation, before);
+              },
+            },
+          );
+        }
+      } catch (e) {
+        d?.close();
+        saving = false;
+        pane
+          .querySelectorAll('form button[type="submit"],.lab-delete-link')
+          .forEach((b) => (b.disabled = true));
+        error(e, () => reconcile(operation, before), true);
+      } finally {
+        saving = false;
+      }
+    };
+    if (!importantConfirmationsEnabled(session.cacheScope)) return commit();
+
     const body = el("div", undefined, "lab-change-summary");
     body.append(
       el(
@@ -1245,7 +1394,6 @@ export async function mountLaboratory(
         "lab-hint",
       ),
     );
-    let sent = false;
     const d = overlay(
       operation === "delete"
         ? "Видалити «" + p.title + "»?"
@@ -1261,141 +1409,7 @@ export async function mountLaboratory(
             : "Підтвердити запис",
         danger: operation === "delete",
         closeLabel: "Повернутися до редактора",
-        action: async (d, b) => {
-          if (sent) return;
-          sent = true;
-          saving = true;
-          b.textContent = "Збереження й перевірка…";
-          d.querySelectorAll("button").forEach((x) => (x.disabled = true));
-          state(
-            "loading",
-            "Збереження та незалежна перевірка… Не повторюйте запис.",
-          );
-          try {
-            const r = await request("/api/laboratory/confirm", {
-              method: "POST",
-              data: { confirmationId: p.confirmationId, confirm: true },
-            });
-            d.close();
-            saving = false;
-            if (!alive()) return;
-            if (r.completed) {
-              dirty = false;
-              state(
-                "success",
-                operation === "delete"
-                  ? "Урок видалено."
-                  : "Збереження підтверджено незалежними читаннями.",
-              );
-              overlay(
-                operation === "delete"
-                  ? "Урок видалено"
-                  : operation === "create"
-                    ? "Новий урок створено"
-                    : "Зміни збережено",
-                "Результат підтверджено незалежним читанням School Today.",
-                {
-                  kind: "success",
-                  actionLabel:
-                    operation === "delete" ? "До курсу" : "Відкрити урок",
-                  closeLabel: "Залишитися тут",
-                  action: async (d) => {
-                    d.close();
-                    await go(
-                      operation === "delete"
-                        ? { type: "course", id: current.courseId }
-                        : {
-                            type: "material",
-                            id: r.lesson?.resourceId || before.resourceId,
-                            courseId: current.courseId,
-                          },
-                    );
-                  },
-                },
-              );
-              if (operation !== "delete") {
-                pane.replaceChildren(
-                  empty(
-                    operation === "create"
-                      ? "Новий урок створено"
-                      : "Зміни збережено",
-                    "Стан підтверджено School Today.",
-                  ),
-                  button(
-                    "Переглянути матеріал",
-                    () =>
-                      go({
-                        type: "material",
-                        id: r.lesson?.resourceId || before.resourceId,
-                        courseId: current.courseId,
-                      }),
-                    "lab-primary-button",
-                  ),
-                  button(
-                    "Редагувати урок",
-                    () =>
-                      go({
-                        type: "edit",
-                        id: r.lesson?.resourceId || before.resourceId,
-                        courseId: current.courseId,
-                        owned: r.lesson?.owned || lesson?.owned,
-                      }),
-                    "lab-secondary-button",
-                  ),
-                );
-              }
-              if (operation === "delete") {
-                pane.replaceChildren(
-                  empty(
-                    "Урок видалено",
-                    "Початковий матеріал більше не доступний.",
-                  ),
-                  button(
-                    "До курсу",
-                    () => go({ type: "course", id: current.courseId }),
-                    "lab-primary-button",
-                  ),
-                );
-              } else if (r.lesson) {
-                lesson = {
-                  ...r.lesson,
-                  owned: r.lesson.owned || lesson?.owned,
-                };
-              }
-            } else if (r.outcome === "rejected") {
-              error(
-                { code: r.code || "laboratory-source-rejected", status: 422 },
-                () => editorView(),
-              );
-            } else {
-              pane
-                .querySelectorAll('form button[type="submit"],.lab-delete-link')
-                .forEach((b) => (b.disabled = true));
-              state("unknown", "Результат запису не підтверджено.");
-              overlay(
-                "Перевірте результат запису",
-                "Відповідь не підтверджує завершення. Не повторюйте створення, видалення або збереження. Спочатку перечитайте стан.",
-                {
-                  kind: "unknown",
-                  actionLabel: "Перевірити стан",
-                  action: async (d) => {
-                    d.close();
-                    await reconcile(operation, before);
-                  },
-                },
-              );
-            }
-          } catch (e) {
-            d.close();
-            saving = false;
-            pane
-              .querySelectorAll('form button[type="submit"],.lab-delete-link')
-              .forEach((b) => (b.disabled = true));
-            error(e, () => reconcile(operation, before), true);
-          } finally {
-            saving = false;
-          }
-        },
+        action: commit,
       },
     );
     d.id = "laboratory-confirm";

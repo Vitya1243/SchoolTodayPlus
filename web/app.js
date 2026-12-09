@@ -1,3 +1,7 @@
+import {
+  importantConfirmationsEnabled,
+  setImportantConfirmations,
+} from "./confirmation-preference.js";
 import { clearLaboratoryReads } from "./laboratory-cache.js";
 import { createLessonSheet } from "./lesson-sheet.js";
 import { otherSectionState } from "./other-availability.js";
@@ -2788,9 +2792,25 @@ const actions = {
       primary: primaryFor(current || { id: "other" }),
     }).catch(showError),
   filter: applyFilter,
-  confirmationEnabled: (category) => confirmationEnabled(category),
-  setConfirmationEnabled: (category, enabled) =>
-    setConfirmationEnabled(category, enabled),
+  confirmationEnabled: () => importantConfirmationsEnabled(session?.cacheScope),
+  setConfirmationEnabled: (enabled) =>
+    setImportantConfirmations(session?.cacheScope, enabled),
+  async confirmMessageDeletion(count) {
+    if (offline || !session?.authenticated || pendingConfirmation || actionBusy)
+      return false;
+    if (!actions.confirmationEnabled()) return true;
+    const outcome = await new Promise((finish) => {
+      pendingConfirmation = {
+        scope: session.cacheScope,
+        route: current,
+        finish,
+      };
+      $("confirmation-notice").textContent =
+        "Вибраних повідомлень для видалення: " + count + ".";
+      $("confirmation").showModal();
+    });
+    return outcome.outcome === "accepted";
+  },
   preview: async (id, values, files, button, local) => {
     if (offline || pendingConfirmation || actionBusy)
       return { outcome: "unavailable" };
@@ -2824,23 +2844,20 @@ const actions = {
       }
       pendingConfirmation = {
         id: result.confirmationId,
-        category: result.confirmationCategory,
         scope,
         route,
         local,
         finish,
       };
       if (
-        canSkipConfirmation(result.confirmationCategory) &&
-        !confirmationEnabled(result.confirmationCategory)
+        !actions.confirmationEnabled() ||
+        ["routine", "editable"].includes(result.confirmationCategory) ||
+        (result.confirmationCategory === "message-delete" &&
+          local?.batchConfirmed)
       ) {
-        await submitPending(false);
+        await submitPending();
         return completion;
       }
-      $("skip-confirmation-choice").hidden = !canSkipConfirmation(
-        result.confirmationCategory,
-      );
-      $("skip-confirmation").checked = false;
       $("confirmation-notice").textContent = result.notice + " " + result.title;
       const preview = el("dl", undefined, "preview-fields");
       const names = {
@@ -2954,7 +2971,10 @@ function goBack() {
 $("back").addEventListener("click", goBack);
 function cancelPending() {
   pendingConfirmation?.finish?.({ outcome: "cancelled" });
-  if (pendingConfirmation && pendingConfirmation.scope === session?.cacheScope)
+  if (
+    pendingConfirmation?.id &&
+    pendingConfirmation.scope === session?.cacheScope
+  )
     api("/api/actions/cancel", {
       method: "POST",
       data: { confirmationId: pendingConfirmation.id },
@@ -2969,53 +2989,25 @@ $("confirmation").addEventListener("cancel", (event) => {
   event.preventDefault();
   cancelPending();
 });
-const canSkipConfirmation = (category) =>
-  ["routine", "editable", "destructive"].includes(category);
-const confirmationKey = (category) =>
-  "vtoday-confirmation:" + session.cacheScope + ":" + category;
-function confirmationEnabled(category) {
-  if (
-    !session?.authenticated ||
-    !session.cacheScope ||
-    !canSkipConfirmation(category)
-  )
-    return true;
-  try {
-    const preference = localStorage.getItem(confirmationKey(category));
-    return (
-      preference === "on" || (preference !== "off" && category !== "routine")
-    );
-  } catch {
-    return category !== "routine";
-  }
-}
-function setConfirmationEnabled(category, enabled) {
-  if (
-    !session?.authenticated ||
-    !session.cacheScope ||
-    !canSkipConfirmation(category)
-  )
-    return false;
-  try {
-    localStorage.setItem(confirmationKey(category), enabled ? "on" : "off");
-    return true;
-  } catch {
-    return false;
-  }
-}
-async function submitPending(remember) {
+async function submitPending() {
   const pending = pendingConfirmation;
   if (!pending) return;
   if (pending.scope !== session?.cacheScope || pending.route !== current) {
     cancelPending();
     return;
   }
-  const { id: confirmationId, category, scope, route } = pending;
+  const { id: confirmationId, scope, route } = pending;
+  if (!confirmationId) {
+    pendingConfirmation = null;
+    $("confirmation").close();
+    $("confirmation-notice").textContent = "";
+    pending.finish({ outcome: "accepted" });
+    return;
+  }
   const button = $("confirm-action");
   button.disabled = true;
   actionBusy = true;
   pendingConfirmation = null;
-  if (remember) setConfirmationEnabled(category, false);
   let outcome = { outcome: "cancelled" };
   try {
     $("confirmation").close();
@@ -3087,9 +3079,7 @@ async function submitPending(remember) {
     $("confirmation-notice").textContent = "";
   }
 }
-$("confirm-action").addEventListener("click", () =>
-  submitPending($("skip-confirmation").checked),
-);
+$("confirm-action").addEventListener("click", submitPending);
 async function logout() {
   clearLaboratoryReads(session);
   clearTimeout(backgroundTimer);

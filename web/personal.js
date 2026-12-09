@@ -1,3 +1,4 @@
+import { importantConfirmationsEnabled } from "./confirmation-preference.js";
 import { el, button, icon, todayISO, dateLabel } from "./ui.js";
 import {
   savePersonal,
@@ -360,13 +361,16 @@ export async function openPersonalEditor({
     form.append(row);
     return input;
   };
+  const confirmDelete = importantConfirmationsEnabled(scope);
   if (mode === "delete") {
     form.append(
       el(
         "p",
-        current.weekly
-          ? `«${current.title}» зникне з ${dateLabel(when)} та всіх наступних повторень. Попередні уроки збережуться.`
-          : `Видалити «${current.title}» за ${dateLabel(when)}?`,
+        !confirmDelete
+          ? ""
+          : current.weekly
+            ? `«${current.title}» зникне з ${dateLabel(when)} та всіх наступних повторень. Попередні уроки збережуться.`
+            : `Видалити «${current.title}» за ${dateLabel(when)}?`,
         "personal-hint",
       ),
     );
@@ -490,4 +494,5 @@ export async function openPersonalEditor({
   });
   dialog.showModal();
   motion(wrap, { sheet: true });
+  if (mode === "delete" && !confirmDelete) form.requestSubmit();
 }

@@ -34,6 +34,7 @@ let pausedWeek;
 let splitHomework = false;
 let app, image;
 let rejectedWrites = 0;
+let uploadedProfilePhoto = false;
 const ownReactions = new Map();
 let rejectReaction = false;
 let unrelatedReaction = false;
@@ -43,6 +44,8 @@ let sentMessages = [],
   reacted = false,
   replyContract,
   sendGate,
+  historyGate,
+  batchDeletes,
   editedMessage,
   voiceBytes;
 const messageForm = `<form id="main-form" method="post" action="/Messages/SendMessage">
@@ -150,6 +153,7 @@ test.beforeAll(async () => {
       if (url.pathname === "/Messages/LoadMore" && opts.method === "POST") {
         if (url.searchParams.get("lastID") !== "21")
           throw new Error("Wrong message history cursor");
+        await historyGate;
         return html(messengerSource({ history: true }));
       }
       if (
@@ -171,21 +175,23 @@ test.beforeAll(async () => {
         sentMessages.push(data.get("Message"));
         return Response.json({ status: true });
       }
-      const operation = /^\/Messages\/(EditMessage|DeleteMessage)\/22$/.exec(
-        url.pathname,
-      );
+      const operation =
+        /^\/Messages\/(EditMessage|DeleteMessage)\/(22|23)$/.exec(url.pathname);
       if (operation) {
         const edit = operation[1] === "EditMessage";
         if (opts.method === "GET")
           return html(
-            `<form method="post" action="${url.pathname}"><input type="hidden" name="ID" value="22"><input type="hidden" name="IsValid" value="true"><input type="hidden" name="__RequestVerificationToken" value="mock">${edit ? '<textarea name="Text">Гаразд, підготую.</textarea>' : ""}</form>`,
+            `<form method="post" action="${url.pathname}"><input type="hidden" name="ID" value="${operation[2]}"><input type="hidden" name="IsValid" value="true"><input type="hidden" name="__RequestVerificationToken" value="mock">${edit ? '<textarea name="Text">Гаразд, підготую.</textarea>' : ""}</form>`,
           );
         const fields = new URLSearchParams(opts.body);
         if (
-          fields.get("ID") !== "22" ||
+          fields.get("ID") !== operation[2] ||
           fields.get("__RequestVerificationToken") !== "mock"
         )
           throw new Error("Wrong message operation");
+        if (!edit) batchDeletes?.push(operation[2]);
+        if (operation[2] === "23")
+          return html('<input type="hidden" name="IsValid" value="false">');
         editedMessage = edit ? fields.get("Text") : null;
         return html("<main><p>Збережено</p></main>");
       }
@@ -239,9 +245,22 @@ test.beforeAll(async () => {
             sent: sentMessages,
             reacted,
             own: editedMessage,
+            deletableSent: !!batchDeletes,
             read: receiptScenario?.outgoingRead ? [22] : [],
           }),
         );
+      }
+      if (url.pathname === "/Persons/EditPhoto/123" && opts.method === "POST") {
+        const photo = opts.body.get("croppedImage");
+        if (
+          opts.body.get("ID") !== "123" ||
+          opts.body.get("__RequestVerificationToken") !== "synthetic" ||
+          photo?.type !== "image/jpeg" ||
+          !photo.size
+        )
+          throw new Error("Wrong synthetic profile upload");
+        uploadedProfilePhoto = true;
+        return html('<input type="hidden" name="IsValid" value="true">');
       }
       if (opts.method !== "GET") {
         rejectedWrites++;
@@ -289,9 +308,10 @@ test.beforeAll(async () => {
       if (url.pathname === "/Profile")
         return html(
           nativeProfileFixture(
-            /identity=photo/.test(
-              opts.headers.Cookie || opts.headers.cookie || "",
-            ),
+            uploadedProfilePhoto ||
+              /identity=photo/.test(
+                opts.headers.Cookie || opts.headers.cookie || "",
+              ),
           )
             .replace(
               '<div class="row row-profile">',
@@ -703,7 +723,9 @@ test("native wall animates confirmed reactions and keeps the date readable", asy
   await page
     .getByRole("button", { name: "Підтвердження дій", exact: true })
     .click();
-  await page.getByRole("checkbox", { name: "Повідомлення й реакції" }).check();
+  await page
+    .getByRole("checkbox", { name: "Підтверджувати важливі дії" })
+    .check();
   await page.getByRole("button", { name: "Інше", exact: true }).click();
   await page.getByRole("button", { name: "Стіна класу", exact: true }).click();
   const cards = page.locator(".wall-post");
@@ -722,15 +744,6 @@ test("native wall animates confirmed reactions and keeps the date readable", asy
       name: "Реакція " + name + ", " + count,
       exact: true,
     });
-  const confirm = async () => {
-    const dialog = page.locator("#confirmation");
-    await expect(dialog).toBeVisible();
-    await dialog
-      .getByRole("button", { name: "Підтвердити", exact: true })
-      .click();
-    await expect(dialog).not.toBeVisible();
-  };
-
   await expect(empty.locator(".wall-reaction-chip")).toHaveCount(0);
   await expect(first.locator(".wall-reaction-chip")).toHaveCount(1);
   await expect(multiple.locator(".wall-reaction-chip")).toHaveCount(4);
@@ -792,18 +805,15 @@ test("native wall animates confirmed reactions and keeps the date readable", asy
   if (info.project.use.hasTouch) await heart(empty).tap();
   else await heart(empty).click();
   await choose(empty, "🙂", 0).click();
-  await expect(empty.locator(".wall-reaction-chip")).toHaveCount(0);
-  await confirm();
+  await expect(page.locator("#confirmation")).not.toBeVisible();
   await expect(choose(empty, "🙂", 1)).toHaveAttribute("aria-pressed", "true");
   await expect(choose(empty, "🙂", 1)).toHaveClass(/selected/);
   await expect(picker(empty)).toHaveCSS("visibility", "hidden");
 
-  // Directly selecting a visible chip bypasses the picker, but still uses
-  // the usual confirmation and only changes the UI after the response.
+  // A direct reaction updates after the server response without a dialog.
   await choose(first, "🙂", 2).click();
   await expect(heart(first)).toHaveAttribute("aria-expanded", "false");
-  await expect(choose(first, "🙂", 2)).toHaveAttribute("aria-pressed", "false");
-  await confirm();
+  await expect(page.locator("#confirmation")).not.toBeVisible();
   await expect(choose(first, "🙂", 3)).toHaveAttribute("aria-pressed", "true");
   await expect(chip(first, 3)).toBeVisible();
   await heart(first).click();
@@ -812,28 +822,28 @@ test("native wall animates confirmed reactions and keeps the date readable", asy
     0,
   );
   await choose(first, "😍", 0).click();
-  await confirm();
+  await expect(page.locator("#confirmation")).not.toBeVisible();
   await expect(choose(first, "🙂", 2)).toHaveAttribute("aria-pressed", "false");
   await expect(choose(first, "😍", 1)).toHaveAttribute("aria-pressed", "true");
   await choose(first, "🙂", 2).click();
-  await confirm();
+  await expect(page.locator("#confirmation")).not.toBeVisible();
   await expect(choose(first, "🙂", 3)).toHaveAttribute("aria-pressed", "true");
   await expect(first.locator(".wall-reaction-chip")).toHaveCount(1);
   await choose(first, "🙂", 3).click();
-  await confirm();
+  await expect(page.locator("#confirmation")).not.toBeVisible();
   await expect(choose(first, "🙂", 2)).toHaveAttribute("aria-pressed", "false");
   expect(reactionWrites).toBe(5);
 
   rejectReaction = true;
   await choose(first, "🙂", 2).click();
-  await confirm();
+  await expect(page.locator("#confirmation")).not.toBeVisible();
   await expect(page.getByText(/School Today відхилив дію/)).toBeVisible();
   await expect(choose(first, "🙂", 2)).toHaveAttribute("aria-pressed", "false");
   expect(reactionWrites).toBe(6);
   rejectReaction = false;
   unrelatedReaction = true;
   await choose(first, "🙂", 2).click();
-  await confirm();
+  await expect(page.locator("#confirmation")).not.toBeVisible();
   await expect(
     page.getByText(/Успішність зміни потрібно перевірити/),
   ).toBeVisible();
@@ -843,7 +853,7 @@ test("native wall animates confirmed reactions and keeps the date readable", asy
   await page.getByRole("button", { name: "Завантажити ще" }).click();
   await expect(cards).toHaveCount(9);
   await choose(cards.last(), "🙂", 2).click();
-  await confirm();
+  await expect(page.locator("#confirmation")).not.toBeVisible();
   await expect(cards).toHaveCount(9);
   await expect(choose(cards.last(), "🙂", 3)).toHaveAttribute(
     "aria-pressed",
@@ -862,6 +872,7 @@ for (const withPhoto of [true, false])
   test(
     "native profile " + (withPhoto ? "with photo" : "without photo"),
     async ({ page }, info) => {
+      uploadedProfilePhoto = false;
       const errors = await login(page, withPhoto);
       await page.getByRole("button", { name: "Профіль", exact: true }).click();
       await expect(page.getByText("Олена Приклад")).toBeVisible();
@@ -904,11 +915,17 @@ for (const withPhoto of [true, false])
       const crop = page.getByRole("dialog", { name: "Обрізати фото профілю" });
       await expect(crop.getByRole("img")).toBeVisible();
       await capture(page, info, "profile-crop");
-      await crop.getByRole("button", { name: "Далі" }).click();
-      await expect(page.locator("#confirmation")).toBeVisible();
-      await page
-        .getByRole("button", { name: "Скасувати", exact: true })
-        .click();
+      const write = page.waitForResponse((response) =>
+        response.url().endsWith("/api/actions/confirm"),
+      );
+      await crop.getByRole("button", { name: "Зберегти фото" }).click();
+      expect((await write).status()).toBe(200);
+      expect(uploadedProfilePhoto).toBe(true);
+      await expect(page.locator("#confirmation")).not.toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Переглянути фото профілю" }),
+      ).toBeVisible();
+      uploadedProfilePhoto = false;
       expect(errors).toEqual([]);
     },
   );
@@ -1858,13 +1875,34 @@ test("modern messenger reconciles server writes without remounting the conversat
   messageWrites = 0;
   reacted = false;
   editedMessage = undefined;
-  let release;
+  let release, releaseHistory;
+  batchDeletes = [];
+  historyGate = new Promise((resolve) => {
+    releaseHistory = resolve;
+  });
   sendGate = new Promise((resolve) => {
     release = resolve;
   });
   try {
     const errors = await login(page, false);
     const back = page.locator("#back");
+    await page.getByRole("button", { name: "Профіль", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Налаштування SchoolToday+", exact: true })
+      .click();
+    await page
+      .getByRole("button", { name: "Підтвердження дій", exact: true })
+      .click();
+    const confirmations = page.getByRole("checkbox", {
+      name: "Підтверджувати важливі дії",
+    });
+    await expect(
+      page.locator(
+        '.settings-view[data-settings="settings-confirmations"] input',
+      ),
+    ).toHaveCount(1);
+    await expect(confirmations).not.toBeChecked();
+    await confirmations.check();
     await page.getByRole("button", { name: "Інше", exact: true }).click();
     await page
       .getByRole("button", { name: "Повідомлення", exact: true })
@@ -1977,6 +2015,14 @@ test("modern messenger reconciles server writes without remounting the conversat
       node.scrollTop = 0;
       node.dispatchEvent(new WheelEvent("wheel", { deltaY: -100 }));
     });
+    const progress = page.locator(".chat-history-progress");
+    await expect(progress).toBeVisible();
+    const capsule = await progress.boundingBox();
+    const firstRow = await latest.boundingBox();
+    expect(capsule.y + capsule.height).toBeLessThanOrEqual(firstRow.y);
+    await capture(page, info, "messenger-history-progress");
+    releaseHistory();
+    await expect(progress).toBeHidden();
     await expect(page.getByText("Раніше в цій розмові.")).toBeVisible();
     const start = await latest.boundingBox();
     const x = Math.round(start.x + start.width - 24);
@@ -2027,7 +2073,7 @@ test("modern messenger reconciles server writes without remounting the conversat
       const seen = [];
       const native = Element.prototype.animate;
       Element.prototype.animate = function (frames, options) {
-        if (frames[0]?.translate && this.matches(".chat-bubble,.chat-day"))
+        if (frames[0]?.translate && this.matches(".chat-row,.chat-day"))
           seen.push(document.querySelector(".chat-reply-bar").hidden);
         return native.call(this, frames, options);
       };
@@ -2066,7 +2112,20 @@ test("modern messenger reconciles server writes without remounting the conversat
     const existing = page.locator(".chat-bubble[data-message-key='22']");
     await existing.press("Shift+F10");
     await page.getByRole("button", { name: "Вибрати", exact: true }).click();
-    await latest.click();
+    await existing.evaluate((bubble) => {
+      document.documentElement.dataset.touchFocus = "true";
+      bubble.focus();
+    });
+    await expect(existing).toHaveClass(/chat-selected/);
+    await expect(existing).not.toHaveCSS("box-shadow", "none");
+    const oldest = page.locator(".chat-row[data-key='20']");
+    const oldCheck = oldest.getByRole("checkbox");
+    await oldCheck.click();
+    await expect(oldCheck).toBeChecked();
+    const checkBox = await oldCheck.boundingBox();
+    const oldBubble = await oldest.locator(".chat-bubble").boundingBox();
+    expect(checkBox.x + checkBox.width).toBeLessThan(oldBubble.x);
+    expect(await hasNoHorizontalOverflow()).toBe(true);
     await expect(page.locator(".chat-selected")).toHaveCount(2);
     await expect(page.locator(".chat-selection")).toContainText("Вибрано: 2");
     await capture(page, info, "messenger-selection");
@@ -2092,20 +2151,29 @@ test("modern messenger reconciles server writes without remounting the conversat
     const editor = page.getByRole("textbox", { name: "Текст повідомлення" });
     await editor.fill("Уточнено у чаті.");
     await page.getByRole("button", { name: "Зберегти", exact: true }).click();
-    await page.locator("#confirm-action").click();
+    await expect(page.locator("#confirmation")).not.toBeVisible();
     await expect(existing).toContainText("Уточнено у чаті.");
     await existing.press("Shift+F10");
     await page.getByRole("button", { name: "Вибрати", exact: true }).click();
     await latest.click();
-    await page
-      .getByRole("button", { name: "Видалити вибрані власні повідомлення" })
-      .click();
+    await confirmed.click();
+    const deleteSelected = page.getByRole("button", {
+      name: "Видалити вибрані власні повідомлення",
+    });
+    await deleteSelected.click();
+    await page.locator("#cancel-action").click();
+    expect(batchDeletes).toEqual([]);
+    await deleteSelected.click();
+    await expect(page.locator("#confirmation-notice")).toContainText("2");
     await page.locator("#confirm-action").click();
     await expect(existing).toHaveCount(0);
     await expect(page.locator(".chat-status")).toContainText(
-      "Підтверджено видалення: 1 з 1",
+      "Підтверджено видалення: 1 з 2",
     );
+    expect(batchDeletes).toEqual(["22", "23"]);
+    await expect(page.locator("#confirmation")).not.toBeVisible();
     await expect(latest).toHaveClass(/chat-selected/);
+    await expect(confirmed).toHaveClass(/chat-selected/);
     await page.getByRole("button", { name: "Скасувати вибір" }).click();
 
     await input.fill("Відхилене повідомлення");
@@ -2194,6 +2262,24 @@ test("modern messenger reconciles server writes without remounting the conversat
     await expect
       .poll(() => photo.evaluate((image) => image.naturalWidth))
       .toBeGreaterThan(0);
+    const renderedPhoto = await photo.evaluate((img) => {
+      const b = img.getBoundingClientRect();
+      const button = getComputedStyle(img.closest("button"));
+      return {
+        width: b.width,
+        height: b.height,
+        expected: img.naturalWidth / img.naturalHeight,
+        border: button.borderWidth,
+        padding: button.padding,
+      };
+    });
+    expect(renderedPhoto.width).toBeGreaterThan(180);
+    expect(renderedPhoto.width / renderedPhoto.height).toBeCloseTo(
+      renderedPhoto.expected,
+      1,
+    );
+    expect(renderedPhoto.border).toBe("0px");
+    expect(renderedPhoto.padding).toBe("0px");
     await capture(page, info, "messenger-photo");
     await back.click();
     await expect(roster.first()).toContainText("Фото із чату");
@@ -2204,16 +2290,15 @@ test("modern messenger reconciles server writes without remounting the conversat
     await page
       .getByRole("button", { name: "Підтвердження дій", exact: true })
       .click();
-    await expect(
-      page.getByRole("checkbox", { name: "Повідомлення й реакції" }),
-    ).not.toBeChecked();
-    await expect(
-      page.getByRole("checkbox", { name: "Видалення власних даних" }),
-    ).toBeChecked();
+    await expect(confirmations).toBeChecked();
+    await confirmations.uncheck();
     expect(errors).toEqual(["502: /api/actions/confirm"]);
   } finally {
     release();
     sendGate = undefined;
+    releaseHistory();
+    historyGate = undefined;
+    batchDeletes = undefined;
   }
 });
 

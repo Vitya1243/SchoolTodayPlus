@@ -399,8 +399,13 @@ export function renderMessenger(
     history.setAttribute("role", "log");
     history.setAttribute("aria-label", "Історія повідомлень");
     const stream = el("div", undefined, "chat-stream"),
-      older = el("div", "", "chat-history-progress");
+      older = el("div", undefined, "chat-history-progress");
+    older.append(
+      el("span", undefined, "chat-history-spinner"),
+      "Завантаження історії…",
+    );
     older.setAttribute("role", "status");
+    older.hidden = true;
     let loadingHistory = false;
     let all = [...(model.messages || [])],
       live = model,
@@ -530,9 +535,11 @@ export function renderMessenger(
     composer.addEventListener("submit", (event) => event.preventDefault());
     composer.append(replyBar, fileList, voiceBar, line, picker, note);
     const selected = new Set();
-    let deleting = false;
+    let selecting = false,
+      deleting = false;
     const selectionBar = el("div", undefined, "chat-selection");
     const count = el("strong");
+    count.setAttribute("aria-live", "polite");
     const chosen = () => ordered().filter((item) => selected.has(item.key));
     const removable = () =>
       chosen().filter((item) => item.sent && item.deleteId);
@@ -544,8 +551,7 @@ export function renderMessenger(
             .filter(Boolean)
             .join("\n"),
         );
-        selected.clear();
-        updateSelection();
+        exitSelection();
       } catch {
         note.textContent = "Не вдалося скопіювати текст.";
       }
@@ -560,42 +566,67 @@ export function renderMessenger(
         let removed = 0;
         const batch = removable();
         try {
+          if (!(await actions.confirmMessageDeletion(batch.length))) return;
           for (const item of batch) {
             if (!root.isConnected) break;
-            const result = await mutateMessage(item, false);
+            const result = await mutateMessage(item, false, {
+              batchConfirmed: true,
+            });
             if (result?.outcome === "cancelled") break;
             if (result?.applied && !all.some((m) => m.key === item.key)) {
               selected.delete(item.key);
               removed++;
             }
           }
+          note.textContent =
+            "Підтверджено видалення: " + removed + " з " + batch.length + ".";
+          if (!selected.size) exitSelection();
         } finally {
           deleting = false;
           updateSelection();
-          note.textContent =
-            "Підтверджено видалення: " + removed + " з " + batch.length + ".";
         }
       },
     );
-    const exit = chatIcon("close", "Скасувати вибір", () => {
-      selected.clear();
-      updateSelection();
-    });
+    const exit = chatIcon("close", "Скасувати вибір", exitSelection);
     selectionBar.append(count, copy, remove, exit);
     selectionBar.hidden = true;
     function updateSelection() {
-      selectionBar.hidden = !selected.size && !deleting;
-      line.hidden = !selectionBar.hidden || !live.sendForm;
+      stream.classList.toggle("chat-selecting", selecting);
+      line.hidden = selecting || !live.sendForm;
+      if (selectionBar.hidden === selecting) {
+        selectionBar.hidden = !selecting;
+        play(
+          selecting ? selectionBar : line,
+          [
+            { opacity: 0, transform: "translateY(4px)" },
+            { opacity: 1, transform: "none" },
+          ],
+          190,
+        );
+      }
       count.textContent = "Вибрано: " + selected.size;
       copy.disabled =
         deleting || !chosen().some((item) => messageText(item.content).trim());
       remove.disabled = deleting || !removable().length;
       exit.disabled = deleting;
-      for (const [key, { bubble }] of rendered)
-        bubble.classList.toggle("chat-selected", selected.has(key));
+      for (const [key, { bubble, row, check }] of rendered) {
+        if (!check) continue;
+        const checked = selected.has(key);
+        row.classList.toggle("chat-row-selected", checked);
+        bubble.classList.toggle("chat-selected", checked);
+        check.setAttribute("aria-checked", String(checked));
+        check.tabIndex = selecting ? 0 : -1;
+        check.disabled = deleting;
+      }
+    }
+    function exitSelection() {
+      selected.clear();
+      selecting = false;
+      updateSelection();
     }
     function select(key) {
       if (deleting) return;
+      selecting = true;
       if (selected.has(key)) selected.delete(key);
       else selected.add(key);
       updateSelection();
@@ -603,25 +634,32 @@ export function renderMessenger(
     stream.addEventListener(
       "click",
       (event) => {
-        const bubble = event.target.closest("[data-message-key]");
-        if (!bubble || !selected.size) return;
+        const row = event.target.closest(".chat-row[data-key]");
+        if (!row || !selecting) return;
         event.preventDefault();
         event.stopPropagation();
-        select(bubble.dataset.messageKey);
+        select(row.dataset.key);
       },
       true,
     );
-    root.addEventListener("keydown", (event) => {
-      const bubble = event.target.closest("[data-message-key]");
-      if (selected.size && bubble && ["Enter", " "].includes(event.key)) {
-        event.preventDefault();
-        select(bubble.dataset.messageKey);
-      }
-      if (event.key === "Escape" && selected.size && !deleting) {
-        selected.clear();
-        updateSelection();
-      }
-    });
+    root.addEventListener(
+      "keydown",
+      (event) => {
+        const bubble = event.target.closest("[data-message-key]");
+        if (selecting && bubble && ["Enter", " "].includes(event.key)) {
+          event.preventDefault();
+          event.stopPropagation();
+          select(bubble.dataset.messageKey);
+        }
+        if (event.key === "Escape" && selecting && !deleting) exitSelection();
+      },
+      true,
+    );
+    function messageRow(bubble) {
+      const row = el("div", undefined, "chat-row");
+      row.append(bubble);
+      return row;
+    }
     composer.prepend(selectionBar);
     root.replaceChildren(history, composer);
     history.append(older, stream);
@@ -780,7 +818,11 @@ export function renderMessenger(
         "chat-quote",
       );
     }
-    async function mutateMessage(message, edit) {
+    async function mutateMessage(
+      message,
+      edit,
+      { batchConfirmed = false } = {},
+    ) {
       note.textContent = "";
       try {
         const document = await actions.readResource(
@@ -806,6 +848,7 @@ export function renderMessenger(
           form.buttons?.[0] || {},
           {
             inline: true,
+            batchConfirmed,
             apply: async () => {
               const page = historyPages.get(message.key);
               if (page) {
@@ -876,7 +919,7 @@ export function renderMessenger(
       const text = (message.replyText || messageText(message.content)).trim();
 
       const open = () => {
-        if (selected.size) return;
+        if (selecting) return;
         if (!bubble.isConnected || root.querySelector(".chat-menu[open]"))
           return;
         const dialog = el("dialog", undefined, "chat-menu chat-context-menu");
@@ -975,10 +1018,11 @@ export function renderMessenger(
       messageGestures(bubble, {
         reply: message.reply
           ? () => {
-              if (!selected.size) selectReply(message);
+              if (!selecting) selectReply(message);
             }
           : null,
         menu: open,
+        enabled: () => !selecting,
       });
     }
     async function startVoice() {
@@ -1362,7 +1406,19 @@ export function renderMessenger(
           if (message.reactions?.length)
             bubble.append(reactionControls(message));
           addMessageMenu(bubble, message);
-          cached = { bubble, fingerprint, receipt: meta.lastElementChild };
+          const row = reused ? cached.item.row : messageRow(bubble);
+          row.dataset.key = message.key;
+          const check = chatIcon("check", "Вибрати повідомлення");
+          check.classList.add("chat-select-check");
+          check.setAttribute("role", "checkbox");
+          row.prepend(check);
+          cached = {
+            bubble,
+            row,
+            check,
+            fingerprint,
+            receipt: meta.lastElementChild,
+          };
           rendered.set(message.key, cached);
         }
         const receipt = message.sent === true && cached.receipt;
@@ -1376,9 +1432,9 @@ export function renderMessenger(
           receipt.replaceChildren(icon(isRead ? "checkDouble" : "check"));
         }
         cached.bubble.classList.toggle("chat-grouped", !!grouped);
-        nodes.push(cached.bubble);
+        nodes.push(cached.row);
       }
-      nodes.push(...outbox.map((item) => item.bubble));
+      nodes.push(...outbox.map((item) => item.row));
       if (!nodes.length) nodes.push(blank);
       const wanted = new Set(nodes);
       for (const child of [...stream.children])
@@ -1397,12 +1453,11 @@ export function renderMessenger(
       );
       for (const key of selected) if (!liveKeys.has(key)) selected.delete(key);
       updateSelection();
-      older.hidden = !moreId;
     }
     async function loadOlder() {
       if (!moreId || loadingHistory) return;
       loadingHistory = true;
-      older.textContent = "Завантаження історії…";
+      older.hidden = false;
       const sourcePage = moreId;
 
       try {
@@ -1423,7 +1478,7 @@ export function renderMessenger(
         const top = anchor?.getBoundingClientRect().top;
         all.push(...previous);
         moreId = next.loadMoreId === sourcePage ? null : next.loadMoreId;
-        older.textContent = "";
+        older.hidden = true;
         draw();
         if (anchor?.isConnected)
           history.scrollTop += anchor.getBoundingClientRect().top - top;
@@ -1432,7 +1487,7 @@ export function renderMessenger(
           "Не вдалося завантажити попередні повідомлення. Спробуй ще раз.";
       } finally {
         loadingHistory = false;
-        older.textContent = "";
+        older.hidden = true;
       }
     }
     function drawFiles() {
@@ -1642,6 +1697,7 @@ export function renderMessenger(
           undefined,
           "chat-bubble outgoing chat-pending",
         );
+        item.row = messageRow(item.bubble);
         item.bubble.dataset.optimistic = "true";
         if (item.reply)
           item.bubble.append(

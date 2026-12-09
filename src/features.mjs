@@ -704,6 +704,8 @@ export class Features {
       ].includes(path)
     )
       return "routine";
+    if (messageModalPath.exec(path)?.[1] === "DeleteMessage")
+      return "message-delete";
     if (
       messageModalPath.exec(path)?.[1] === "EditMessage" ||
       (path === "/PupilLesson/HomeworkAnswer" &&
