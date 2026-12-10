@@ -12,20 +12,26 @@ const source = readFileSync(
 const key = "vtoday-theme-mode";
 const accentKey = "vtoday-accent-v3";
 
-test("a rounded glass map leaves the centre and exterior neutral and bends opposite edges symmetrically", () => {
-  const map = lensPixels(360, 56, 28, 27, 54);
+test("a rounded glass map leaves the centre and exterior clear and masks corners independently", () => {
+  const map = lensPixels(360, 56, 28, 27, 49);
   const sample = (x, y) =>
     map.pixels.slice((y * map.columns + x) * 4, (y * map.columns + x) * 4 + 2);
   assert.deepEqual([...sample(0, 0)], [128, 128]);
   assert.deepEqual([...sample(179, 27)], [128, 128]);
   const [red, top] = sample(179, 4);
   assert.equal(red, 128);
-  assert.ok(((top - 128) * displacement) / 255 > 19);
+  assert.ok(((top - 128) * displacement) / 255 > 16);
   assert.ok(Math.abs(top + sample(179, 51)[1] - 256) <= 1);
   assert.ok(sample(4, 27)[0] > 150);
   const large = lensPixels(1500, 120, 60, 18, 21);
-  assert.equal(large.columns, 448);
+  assert.equal(large.columns, 512);
   assert.ok(large.rows < 120);
+  const coverage = (image, x, y) =>
+    image.pixels[(y * image.columns + x) * 4 + 2];
+  const sheet = lensPixels(360, 100, [18, 18, 0, 0], 23, 41);
+  assert.equal(coverage(sheet, 4, 4), 0);
+  assert.equal(coverage(sheet, 180, 50), 0);
+  assert.ok(coverage(sheet, 4, 95) > 128);
 });
 
 test("diary density applies before paint, persists, validates and resets independently of account data", () => {
