@@ -263,22 +263,10 @@
   }
 }
 
-/* The refraction layer sits above the tint but below the panel's controls. */
-.liquid-pane {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  overflow: hidden;
-  pointer-events: none;
-  z-index: -1;
-}
-.liquid-pane-renderer {
-  position: absolute;
-  inset: 0;
-  -webkit-mask-image: var(--liquid-optical-mask);
-  mask-image: var(--liquid-optical-mask);
-  mask-size: 100% 100%;
-  mask-repeat: no-repeat;
+/* The WebKit path bends the painted scene below the glass. The Chromium
+   path can sample that scene directly through the backdrop compositor. */
+:root[data-liquid] [data-liquid-filter="source"] {
+  filter: var(--liquid-optical-filter);
 }
 :root[data-liquid]
   :is(
