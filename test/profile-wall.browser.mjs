@@ -417,181 +417,250 @@ async function capture(page, info, name) {
   });
 }
 
-test("Liquid Glass refracts the live scene and restores the original material", async ({
-  page,
-  browserName,
-}, info) => {
-  await page.clock.setFixedTime(new Date("2026-10-12T12:00:00Z"));
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  const errors = await login(page, false);
-  const tabs = page.getByRole("navigation", { name: "Основні розділи" });
-  const nav = page.locator("#navigation");
-  const root = page.locator("html");
-  const openAppearance = async () => {
-    await tabs.getByRole("button", { name: "Профіль" }).click();
-    await page
-      .getByRole("button", { name: "Налаштування SchoolToday+" })
-      .click();
-    await page.getByRole("button", { name: "Оформлення", exact: true }).click();
-  };
-  const navStyle = () =>
-    nav.evaluate((node) => {
-      const style = getComputedStyle(node);
-      return [
-        style.backgroundColor,
-        style.backgroundImage,
-        style.backdropFilter,
-        style.boxShadow,
-      ];
+test.describe("Liquid Glass at high pixel density", () => {
+  test.use({
+    deviceScaleFactor: async ({ viewport }, use) => {
+      await use(viewport.width < 500 ? 3 : viewport.width < 1000 ? 2 : 1);
+    },
+  });
+  test("Liquid Glass refracts the live scene and restores the original material", async ({
+    page,
+    browserName,
+  }, info) => {
+    test.setTimeout(90_000);
+    await page.clock.setFixedTime(new Date("2026-10-12T12:00:00Z"));
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const errors = await login(page, false);
+    const tabs = page.getByRole("navigation", { name: "Основні розділи" });
+    const nav = page.locator("#navigation");
+    const root = page.locator("html");
+    const openAppearance = async () => {
+      await tabs.getByRole("button", { name: "Профіль" }).click();
+      await page
+        .getByRole("button", { name: "Налаштування SchoolToday+" })
+        .click();
+      await page
+        .getByRole("button", { name: "Оформлення", exact: true })
+        .click();
+    };
+    const navStyle = () =>
+      nav.evaluate((node) => {
+        const style = getComputedStyle(node);
+        return [
+          style.backgroundColor,
+          style.backgroundImage,
+          style.backdropFilter,
+          style.boxShadow,
+        ];
+      });
+    const original = await navStyle();
+    await openAppearance();
+    const setting = page.getByRole("switch", {
+      name: "Liquid Glass",
+      exact: true,
     });
-  const original = await navStyle();
-  await openAppearance();
-  const setting = page.getByRole("switch", {
-    name: "Liquid Glass",
-    exact: true,
-  });
-  await expect(setting).not.toBeChecked();
-  await setting.press("Space");
-  await expect(setting).toBeChecked();
-  await expect(root).toHaveAttribute("data-liquid", "");
-  await tabs.getByRole("button", { name: "Щоденник" }).click();
-  await expect(
-    page.locator(".daybook-view .lesson-card").first(),
-  ).toBeVisible();
-  const tape = page.locator("#liquid-photo-test");
-  // A one-band scene with hard color edges makes actual pixel displacement
-  // distinguishable from the chrome tint on both rendering paths.
-  await page.locator(".daybook-view").evaluate((view) => {
-    const nav = document.getElementById("navigation").getBoundingClientRect();
-    const strip = document.createElement("div");
-    strip.id = "liquid-photo-test";
-    strip.className = "lesson-card";
-    Object.assign(strip.style, {
-      position: "fixed",
-      zIndex: "3",
-      top: nav.top - 10 + "px",
-      left: nav.left + "px",
-      width: nav.width + "px",
-      height: nav.height + 20 + "px",
-      border: "0",
-      borderRadius: "0",
-      background:
-        "repeating-linear-gradient(0deg, #073250 0 5px, #fbb45c 5px 10px)",
-    });
-    view.append(strip);
-  });
-  const filtered = browserName === "chromium" ? nav : tape;
-  await expect(filtered).toHaveAttribute(
-    "data-liquid-filter",
-    browserName === "chromium" ? "backdrop" : "source",
-  );
-  const box = await nav.boundingBox();
-  const clip = {
-    x: Math.ceil(box.x + 34),
-    y: Math.ceil(box.y + 2),
-    width: Math.floor(box.width - 68),
-    height: 11,
-  };
-  const pixels = async () =>
-    sharp(await page.screenshot({ clip }))
-      .removeAlpha()
-      .raw()
-      .toBuffer();
-  const before = await pixels();
-  await filtered.evaluate((node, chromium) => {
-    node.style.setProperty(
-      chromium ? "backdrop-filter" : "filter",
-      chromium ? "blur(1.5px)" : "none",
-    );
-  }, browserName === "chromium");
-  const after = await pixels();
-  const changed = before.reduce(
-    (count, value, i) => count + Number(Math.abs(value - after[i]) > 8),
-    0,
-  );
-  expect(changed / before.length).toBeGreaterThan(0.025);
-  await filtered.evaluate((node) => {
-    node.style.removeProperty("backdrop-filter");
-    node.style.removeProperty("filter");
-  });
-  if (browserName === "webkit") {
-    await page.evaluate(async () => {
-      for (let event = 0; event < 3; event++) {
-        if (event) await new Promise((resolve) => setTimeout(resolve, 65));
-        document.dispatchEvent(new Event("scroll"));
+    await expect(setting).not.toBeChecked();
+    await setting.press("Space");
+    await expect(setting).toBeChecked();
+    await expect(root).toHaveAttribute("data-liquid", "");
+    await tabs.getByRole("button", { name: "Щоденник" }).click();
+    await expect(
+      page.locator(".daybook-view .lesson-card").first(),
+    ).toBeVisible();
+    const tapes = page.locator(".liquid-test-scene");
+    // Two differently sized pieces of live DOM. One spans both glass panels
+    // and is wider in area than the old device-pixel budget allowed.
+    await page.locator(".daybook-view").evaluate((view) => {
+      const nav = document.getElementById("navigation").getBoundingClientRect();
+      const header = view.querySelector(".diary-top").getBoundingClientRect();
+      view.style.minHeight = innerHeight + 180 + "px";
+      for (const [index, top] of [nav.top - 40, header.top - 30].entries()) {
+        const strip = document.createElement("div");
+        strip.className = "lesson-card liquid-test-scene";
+        const edge = (offset) =>
+          `calc(${nav.top - top + 14 + offset}px + var(--probe-shift, 0px))`;
+        const bands = index ? "#073250 0 40px, #fbb45c 40px 76px, " : "";
+        Object.assign(strip.style, {
+          position: "absolute",
+          zIndex: "1",
+          pointerEvents: "none",
+          top: top + scrollY + "px",
+          left: nav.left + (index * nav.width) / 2 + "px",
+          width: nav.width / 2 + "px",
+          height: nav.bottom - top + 30 + "px",
+          border: "0",
+          borderRadius: "0",
+          background: `linear-gradient(to bottom, ${bands}#073250 0 ${edge(0)}, #fbb45c ${edge(0)} ${edge(26)}, #073250 ${edge(26)})`,
+        });
+        view.append(strip);
       }
     });
-    await expect(root).toHaveAttribute("data-liquid-settling", "");
-    await expect(tape).not.toHaveAttribute("data-liquid-filter", "source");
-    await expect(root).not.toHaveAttribute("data-liquid-settling", "");
-    await expect(tape).toHaveAttribute("data-liquid-filter", "source");
-  }
-  await tape.evaluate((node) => node.remove());
-  for (const theme of ["light", "dark"]) {
-    await page.evaluate((name) => window.vTodayAppearance.setMode(name), theme);
-    await expect(root).toHaveAttribute("data-theme", theme);
-    await expect(nav).toBeVisible();
-    await capture(page, info, "liquid-glass-" + theme);
-  }
-  await page.locator(".lesson-tap").first().click();
-  const sheet = page.locator("#lesson-sheet");
-  await expect(sheet).toBeVisible();
-  await capture(page, info, "liquid-glass-lesson");
-  await sheet.getByRole("button", { name: "Закрити урок" }).click();
-  await expect(sheet).toBeHidden();
-  await page.emulateMedia({ reducedMotion: "no-preference" });
-  await page.evaluate(() => {
-    window.vTodayAppearance.setAccent("#9568cd");
-    window.vTodayAppearance.setBackground("#201a2e", "dark");
+    const native = browserName === "chromium";
+    const assertOptics = async () => {
+      if (native) {
+        await expect(nav).toHaveAttribute("data-liquid-filter", "backdrop");
+        return;
+      }
+      for (const piece of [tapes.first(), tapes.last()])
+        await expect(piece).toHaveAttribute("data-liquid-filter", "source");
+      const layerCount = await tapes.last().evaluate((node) => {
+        const filter = node.style.getPropertyValue("--liquid-optical-filter");
+        return document
+          .getElementById(filter.match(/#([\w-]+)/)[1])
+          .querySelectorAll("feDisplacementMap").length;
+      });
+      expect(layerCount).toBe(2);
+    };
+    await assertOptics();
+    const box = await nav.boundingBox();
+    const clip = {
+      left: Math.ceil(box.x + 34),
+      top: Math.ceil(box.y + 3),
+      width: Math.floor(box.width - 68),
+      height: 34,
+    };
+    const pixels = async () => {
+      await page.evaluate(async () => {
+        await new Promise(requestAnimationFrame);
+        await new Promise(requestAnimationFrame);
+      });
+      return sharp(await page.screenshot({ scale: "css" }))
+        .extract(clip)
+        .removeAlpha()
+        .raw()
+        .toBuffer();
+    };
+    async function opticalDifference() {
+      const before = await pixels();
+      if (native)
+        await nav.evaluate((node) => {
+          node.style.backdropFilter = "blur(0.65px)";
+        });
+      else
+        await tapes.evaluateAll((nodes) =>
+          nodes.forEach((node) => {
+            node.style.filter = "none";
+          }),
+        );
+      const after = await pixels();
+      if (native)
+        await nav.evaluate((node) =>
+          node.style.removeProperty("backdrop-filter"),
+        );
+      else
+        await tapes.evaluateAll((nodes) =>
+          nodes.forEach((node) => node.style.removeProperty("filter")),
+        );
+      const changed = before.reduce(
+        (count, value, i) => count + Number(Math.abs(value - after[i]) > 18),
+        0,
+      );
+      return changed / before.length;
+    }
+    expect(await opticalDifference()).toBeGreaterThan(native ? 0.075 : 0.12);
+    await capture(page, info, "liquid-glass-refraction");
+    const material = await navStyle();
+    // Use real scroll positions at the cadence that used to disable refraction.
+    for (const y of [8, 17, 28, 38, 17, 0]) {
+      await page.evaluate(async (top) => {
+        await new Promise((resolve) => setTimeout(resolve, 65));
+        window.scrollTo(0, top);
+        await new Promise(requestAnimationFrame);
+        await new Promise(requestAnimationFrame);
+      }, y);
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(y);
+      await assertOptics();
+      expect(await navStyle()).toEqual(material);
+      if (y === 28) {
+        // Put the diagnostic edge back at the same screen coordinate. The
+        // two source elements themselves have scrolled and need new maps.
+        await tapes.evaluateAll((nodes, top) => {
+          for (const node of nodes)
+            node.style.setProperty("--probe-shift", top + "px");
+        }, y);
+        expect(await opticalDifference()).toBeGreaterThan(0.035);
+        await tapes.evaluateAll((nodes) => {
+          for (const node of nodes) node.style.removeProperty("--probe-shift");
+        });
+      }
+    }
+    await tapes.evaluateAll((nodes) => nodes.forEach((node) => node.remove()));
+    await page
+      .locator(".daybook-view")
+      .evaluate((node) => node.style.removeProperty("min-height"));
+    for (const theme of ["light", "dark"]) {
+      await page.evaluate(
+        (name) => window.vTodayAppearance.setMode(name),
+        theme,
+      );
+      await expect(root).toHaveAttribute("data-theme", theme);
+      await expect(nav).toBeVisible();
+      await capture(page, info, "liquid-glass-" + theme);
+    }
+    await page.locator(".lesson-tap").first().click();
+    const sheet = page.locator("#lesson-sheet");
+    await expect(sheet).toBeVisible();
+    await capture(page, info, "liquid-glass-lesson");
+    await sheet.getByRole("button", { name: "Закрити урок" }).click();
+    await expect(sheet).toBeHidden();
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.evaluate(() => {
+      window.vTodayAppearance.setAccent("#9568cd");
+      window.vTodayAppearance.setBackground("#201a2e", "dark");
+    });
+    const performance = tabs.getByRole("button", { name: "Успішність" });
+    await performance.click();
+    await expect(page.locator(".subject-list")).toBeVisible();
+    await expect
+      .poll(() =>
+        nav.evaluate((node) =>
+          parseFloat(
+            getComputedStyle(node).getPropertyValue("--liquid-light-x"),
+          ),
+        ),
+      )
+      .toBeGreaterThan(24);
+    await capture(page, info, "liquid-glass-custom");
+    await tabs.getByRole("button", { name: "Інше" }).click();
+    await page
+      .getByRole("button", { name: "Повідомлення", exact: true })
+      .click();
+    await page.locator(".other-conversation").first().click();
+    const composer = page.locator(".chat-input-line");
+    await expect(composer.getByRole("textbox")).toBeVisible();
+    await expect(composer).not.toHaveCSS("backdrop-filter", "none");
+    await page
+      .locator(".chat-bubble[data-message-key]")
+      .last()
+      .press("Shift+F10");
+    const menu = page.getByRole("dialog", { name: "Дії з повідомленням" });
+    await expect(menu).toBeVisible();
+    await capture(page, info, "liquid-glass-chat");
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await openAppearance();
+    await expect(setting).toBeChecked();
+    await page.reload();
+    await expect(root).toHaveAttribute("data-liquid", "");
+    await openAppearance();
+    await expect(setting).toBeChecked();
+    await page.emulateMedia({ contrast: "more", reducedMotion: "reduce" });
+    await expect(root).not.toHaveAttribute("data-liquid", "");
+    await expect(page.locator(".liquid-definitions")).toHaveCount(0);
+    await expect(setting).toBeChecked();
+    await page.emulateMedia({ contrast: "no-preference" });
+    await expect(root).toHaveAttribute("data-liquid", "");
+    await setting.uncheck();
+    await page.evaluate(() => {
+      window.vTodayAppearance.setAccent("standard");
+      window.vTodayAppearance.setBackground("standard", "dark");
+      window.vTodayAppearance.setMode("system");
+    });
+    await expect(root).not.toHaveAttribute("data-liquid", "");
+    await expect(page.locator(".liquid-definitions")).toHaveCount(0);
+    expect(await navStyle()).toEqual(original);
+    expect(errors).toEqual([]);
   });
-  const performance = tabs.getByRole("button", { name: "Успішність" });
-  await performance.click();
-  await expect(page.locator(".subject-list")).toBeVisible();
-  await expect
-    .poll(() =>
-      nav.evaluate((node) =>
-        parseFloat(getComputedStyle(node).getPropertyValue("--liquid-light-x")),
-      ),
-    )
-    .toBeGreaterThan(24);
-  await capture(page, info, "liquid-glass-custom");
-  await tabs.getByRole("button", { name: "Інше" }).click();
-  await page.getByRole("button", { name: "Повідомлення", exact: true }).click();
-  await page.locator(".other-conversation").first().click();
-  const composer = page.locator(".chat-input-line");
-  await expect(composer.getByRole("textbox")).toBeVisible();
-  await expect(composer).not.toHaveCSS("backdrop-filter", "none");
-  await page
-    .locator(".chat-bubble[data-message-key]")
-    .last()
-    .press("Shift+F10");
-  const menu = page.getByRole("dialog", { name: "Дії з повідомленням" });
-  await expect(menu).toBeVisible();
-  await capture(page, info, "liquid-glass-chat");
-  await page.keyboard.press("Escape");
-  await expect(menu).toBeHidden();
-  await openAppearance();
-  await expect(setting).toBeChecked();
-  await page.reload();
-  await expect(root).toHaveAttribute("data-liquid", "");
-  await openAppearance();
-  await expect(setting).toBeChecked();
-  await page.emulateMedia({ contrast: "more", reducedMotion: "reduce" });
-  await expect(root).not.toHaveAttribute("data-liquid", "");
-  await expect(page.locator(".liquid-definitions")).toHaveCount(0);
-  await expect(setting).toBeChecked();
-  await page.emulateMedia({ contrast: "no-preference" });
-  await expect(root).toHaveAttribute("data-liquid", "");
-  await setting.uncheck();
-  await page.evaluate(() => {
-    window.vTodayAppearance.setAccent("standard");
-    window.vTodayAppearance.setBackground("standard", "dark");
-    window.vTodayAppearance.setMode("system");
-  });
-  await expect(root).not.toHaveAttribute("data-liquid", "");
-  await expect(page.locator(".liquid-definitions")).toHaveCount(0);
-  expect(await navStyle()).toEqual(original);
-  expect(errors).toEqual([]);
 });
 
 test("touch hides automatic focus rings and keyboard navigation restores them", async ({

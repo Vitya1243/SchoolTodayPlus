@@ -30,38 +30,19 @@ function overlap(a, b) {
   );
 }
 
-function lensFilter(id, url, lens, source, blur) {
+function lensFilter(id, source, layers, native) {
   const { width, height } = source;
   const span = Math.min(width, height);
-  const x = Math.max(0, lens.left - source.left),
-    y = Math.max(0, lens.top - source.top);
-  const region = {
-    x: x / width,
-    y: y / height,
-    width: (Math.min(width, lens.left + lens.width - source.left) - x) / width,
-    height:
-      (Math.min(height, lens.top + lens.height - source.top) - y) / height,
-  };
-  const light = svg("feFlood", {
-    ...region,
-    "flood-color": "#808080",
-    result: "neutral",
+  const filter = svg("filter", {
+    id,
+    x: 0,
+    y: 0,
+    width: 1,
+    height: 1,
+    filterUnits: "objectBoundingBox",
+    primitiveUnits: "objectBoundingBox",
+    "color-interpolation-filters": "sRGB",
   });
-  const map = svg("feImage", {
-    x: (lens.left - source.left) / width,
-    y: (lens.top - source.top) / height,
-    width: lens.width / width,
-    height: lens.height / height,
-    preserveAspectRatio: "none",
-    href: url,
-    result: "map",
-  });
-  const field = svg(
-    "feMerge",
-    { ...region, result: "field" },
-    svg("feMergeNode", { in: "neutral" }),
-    svg("feMergeNode", { in: "map" }),
-  );
   const normalize = (channel, extent) => {
     const slope = span / extent;
     return svg("feFunc" + channel, {
@@ -70,66 +51,91 @@ function lensFilter(id, url, lens, source, blur) {
       intercept: (1 - slope) / 2,
     });
   };
-  const filter = svg(
-    "filter",
-    {
-      id,
-      x: 0,
-      y: 0,
-      width: 1,
-      height: 1,
-      filterUnits: "objectBoundingBox",
-      primitiveUnits: "objectBoundingBox",
-      "color-interpolation-filters": "sRGB",
-    },
-    light,
-    map,
-    field,
-    svg(
-      "feComponentTransfer",
-      { ...region, in: "field", result: "optics" },
-      normalize("R", width),
-      normalize("G", height),
-    ),
-  );
-  if (blur)
+  let input = "SourceGraphic";
+  if (native) {
+    input = "soft";
     filter.append(
       svg("feGaussianBlur", {
         in: "SourceGraphic",
-        stdDeviation: `${1.5 / width} ${1.5 / height}`,
+        stdDeviation: `${0.65 / width} ${0.65 / height}`,
         edgeMode: "duplicate",
-        result: "soft",
+        result: input,
       }),
     );
-  filter.append(
-    svg("feDisplacementMap", {
-      ...region,
-      in: blur ? "soft" : "SourceGraphic",
-      in2: "optics",
-      scale: displacement / span,
-      xChannelSelector: "R",
-      yChannelSelector: "G",
-      result: "glass",
-    }),
-  );
-  // Keep the expensive sampling pass within the lens. Outside its bounds the
-  // original surface is copied intact, including transparent text and edges.
-  if (!blur)
+  }
+  for (const [i, { lens, url }] of layers.entries()) {
+    const offsetX = lens.left - source.left,
+      offsetY = lens.top - source.top,
+      x = Math.max(0, offsetX),
+      y = Math.max(0, offsetY);
+    const region = {
+      x: x / width,
+      y: y / height,
+      width: (Math.min(width, offsetX + lens.width) - x) / width,
+      height: (Math.min(height, offsetY + lens.height) - y) / height,
+    };
+    const neutral = "neutral" + i,
+      map = "map" + i,
+      field = "field" + i,
+      optics = "optics" + i,
+      glass = "glass" + i;
     filter.append(
-      svg("feFlood", { ...region, result: "lens-region" }),
-      svg("feComposite", {
-        in: "SourceGraphic",
-        in2: "lens-region",
-        operator: "out",
-        result: "outside",
+      svg("feFlood", { ...region, "flood-color": "#808080", result: neutral }),
+      svg("feImage", {
+        x: offsetX / width,
+        y: offsetY / height,
+        width: lens.width / width,
+        height: lens.height / height,
+        preserveAspectRatio: "none",
+        href: url,
+        result: map,
       }),
       svg(
         "feMerge",
-        {},
-        svg("feMergeNode", { in: "outside" }),
-        svg("feMergeNode", { in: "glass" }),
+        { ...region, result: field },
+        svg("feMergeNode", { in: neutral }),
+        svg("feMergeNode", { in: map }),
       ),
+      svg(
+        "feComponentTransfer",
+        { ...region, in: field, result: optics },
+        normalize("R", width),
+        normalize("G", height),
+      ),
+      svg("feDisplacementMap", {
+        ...region,
+        in: input,
+        in2: optics,
+        scale: displacement / span,
+        xChannelSelector: "R",
+        yChannelSelector: "G",
+        result: glass,
+      }),
     );
+    // WebKit filters the live source. Preserve its pixels outside the lens,
+    // and allow the same card to pass behind more than one glass panel.
+    if (!native) {
+      const mask = "mask" + i,
+        outside = "outside" + i,
+        composite = "scene" + i;
+      filter.append(
+        svg("feFlood", { ...region, result: mask }),
+        svg("feComposite", {
+          in: input,
+          in2: mask,
+          operator: "out",
+          result: outside,
+        }),
+        svg(
+          "feMerge",
+          { result: composite },
+          svg("feMergeNode", { in: outside }),
+          svg("feMergeNode", { in: glass }),
+        ),
+      );
+      input = composite;
+    }
+  }
   return filter;
 }
 
@@ -156,14 +162,19 @@ function imageFor(lens, radius, strength) {
 
 function roundedRect(node) {
   const rect = node.getBoundingClientRect();
-  const step = (value) => Math.round(value / 2) * 2;
+  const snap = (value) =>
+    Math.round(value * devicePixelRatio) / devicePixelRatio;
+  const left = snap(rect.left),
+    top = snap(rect.top);
+  const right = snap(rect.right),
+    bottom = snap(rect.bottom);
   return {
-    left: step(rect.left),
-    top: step(rect.top),
-    right: step(rect.right),
-    bottom: step(rect.bottom),
-    width: step(rect.width),
-    height: step(rect.height),
+    left,
+    top,
+    right,
+    bottom,
+    width: right - left,
+    height: bottom - top,
   };
 }
 
@@ -218,21 +229,20 @@ function mount(native) {
   let targets = [],
     observed = [],
     frame = 0,
-    lastScroll = 0,
-    slowFrames = 0,
-    settleTimer,
     stopped = false,
     dirty = true;
-  const root = document.documentElement;
-
   const resize = new ResizeObserver(schedule);
   const intersection = native
     ? null
     : new IntersectionObserver((entries) => {
         for (const entry of entries) {
-          if (entry.isIntersecting && entry.target.isConnected)
+          if (entry.isIntersecting && entry.target.isConnected) {
             visible.add(entry.target);
-          else visible.delete(entry.target);
+            resize.observe(entry.target);
+          } else {
+            visible.delete(entry.target);
+            resize.unobserve(entry.target);
+          }
         }
         schedule();
       });
@@ -247,34 +257,44 @@ function mount(native) {
     imageFor(
       lens,
       radius,
-      strong ? { rim: 18, depth: 21 } : { rim: 13, depth: 14 },
+      strong ? { rim: 27, depth: 54 } : { rim: 23, depth: 46 },
     )
-      .then((blob) => {
+      .then(async (blob) => {
         if (!blob || stopped || assets.get(signature) !== entry) return;
-        entry.url = URL.createObjectURL(blob);
+        const url = URL.createObjectURL(blob);
+        const image = new Image();
+        image.src = url;
+        try {
+          await image.decode();
+          if (stopped || assets.get(signature) !== entry) return;
+          entry.url = url;
+        } finally {
+          if (!entry.url) URL.revokeObjectURL(url);
+        }
         schedule();
       })
       .catch(() => {});
     return entry;
   }
 
-  function retain(node, lens, source, url, wanted) {
-    wanted.add(node);
+  function retain(node, source, layers) {
     const signature = [
-      url,
-      lens.width,
-      lens.height,
       source.width,
       source.height,
-      lens.left - source.left,
-      lens.top - source.top,
+      ...layers.flatMap(({ lens, url }) => [
+        url,
+        lens.width,
+        lens.height,
+        lens.left - source.left,
+        lens.top - source.top,
+      ]),
     ].join("/");
     const existing = filters.get(node);
     if (existing?.signature === signature) return;
     // Re-register only changed geometry. WebKit retains an SVG filter's cached
     // output when a child primitive is modified under the same ID.
     const id = "st-liquid-" + ++filterId;
-    const filter = lensFilter(id, url, lens, source, native);
+    const filter = lensFilter(id, source, layers, native);
     defs.append(filter);
     node.style.setProperty("--liquid-optical-filter", `url("#${id}")`);
     node.dataset.liquidFilter = native ? "backdrop" : "source";
@@ -319,6 +339,7 @@ function mount(native) {
       for (const node of observed) {
         if (keep.has(node)) continue;
         visible.delete(node);
+        resize.unobserve(node);
         intersection.unobserve(node);
       }
       for (const node of next)
@@ -333,14 +354,8 @@ function mount(native) {
       refreshTargets();
       dirty = false;
     }
-    if (settleTimer) {
-      for (const [node, entry] of filters) release(node, entry);
-      return;
-    }
-    const wanted = new Set(),
+    const wanted = new Map(),
       liveMaps = new Set();
-    const maxSceneArea = Math.min(148_000, 860_000 / devicePixelRatio ** 2);
-    const maxScenes = devicePixelRatio > 1.5 ? 1 : 3;
     const boxes = native
       ? []
       : [...visible].map((node) => [node, roundedRect(node)]);
@@ -354,40 +369,27 @@ function mount(native) {
             height: node.offsetHeight,
           }
         : roundedRect(node);
-      if (
-        lens.width < 24 ||
-        lens.height < 24 ||
-        lens.height > 310 ||
-        lens.width * lens.height > 145_000
-      )
-        continue;
+      if (lens.width < 24 || lens.height < 24) continue;
       const rawRadius = parseFloat(getComputedStyle(node).borderTopLeftRadius);
       const radius = Math.min(lens.height / 2, rawRadius || 8);
       const strong = node.id === "navigation";
       const asset = mapFor(lens, radius, strong);
       liveMaps.add(asset);
       if (!asset.url) continue;
+      const layer = { lens, url: asset.url };
       if (native) {
-        retain(node, lens, lens, asset.url, wanted);
-      } else {
-        const scenes = boxes
-          .filter(
-            ([element, box]) =>
-              !wanted.has(element) &&
-              box.width >= 18 &&
-              box.height >= 14 &&
-              box.width * box.height <= maxSceneArea,
-          )
-          .map(([element, box]) => [element, box, overlap(lens, box)])
-          .filter(([, , area]) => area > 48)
-          .sort((a, b) => b[2] - a[2]);
-        for (const [element, box] of scenes.slice(
-          0,
-          Math.max(0, maxScenes - wanted.size),
-        ))
-          retain(element, lens, box, asset.url, wanted);
+        wanted.set(node, { source: lens, layers: [layer] });
+        continue;
+      }
+      for (const [element, source] of boxes) {
+        if (overlap(lens, source) <= 0) continue;
+        const entry = wanted.get(element);
+        if (entry) entry.layers.push(layer);
+        else wanted.set(element, { source, layers: [layer] });
       }
     }
+    for (const [node, { source, layers }] of wanted)
+      retain(node, source, layers);
     for (const [node, entry] of filters)
       if (!wanted.has(node)) release(node, entry);
     // Keep a few recent sizes around for rotations and recurring menus. Idle
@@ -402,31 +404,6 @@ function mount(native) {
 
   function schedule() {
     if (!frame && !stopped) frame = requestAnimationFrame(paint);
-  }
-  function scroll() {
-    const now = performance.now(),
-      interval = now - lastScroll;
-    slowFrames =
-      lastScroll && interval > 42 && interval < 1100 ? slowFrames + 1 : 0;
-    lastScroll = now;
-    if (slowFrames >= 2 || settleTimer) {
-      // A software or busy compositor can repay the optical pass at rest.
-      // Protect the actual scroll gesture when it misses consecutive frames.
-      root.toggleAttribute("data-liquid-settling", true);
-      clearTimeout(settleTimer);
-      // A fixed short debounce can expire before the next frame on a slow
-      // compositor and reintroduce the very work we just deferred.
-      settleTimer = setTimeout(
-        () => {
-          settleTimer = null;
-          slowFrames = lastScroll = 0;
-          root.removeAttribute("data-liquid-settling");
-          schedule();
-        },
-        Math.max(230, Math.min(interval * 2.25, 1500)),
-      );
-    }
-    schedule();
   }
   function changed(records) {
     if (records.every((record) => bank.contains(record.target))) return;
@@ -464,12 +441,13 @@ function mount(native) {
     subtree: true,
   });
   if (!native)
-    document.addEventListener("scroll", scroll, {
+    document.addEventListener("scroll", schedule, {
       passive: true,
       capture: true,
     });
   window.addEventListener("resize", schedule, { passive: true });
   window.addEventListener("pageshow", schedule);
+  if (!native) window.visualViewport?.addEventListener("resize", schedule);
   document.addEventListener("pointerdown", reflect, { passive: true });
   schedule();
   return () => {
@@ -479,11 +457,10 @@ function mount(native) {
     intersection?.disconnect();
     changes.disconnect();
     dialogChanges.disconnect();
-    document.removeEventListener("scroll", scroll, true);
-    clearTimeout(settleTimer);
-    root.removeAttribute("data-liquid-settling");
+    document.removeEventListener("scroll", schedule, true);
     window.removeEventListener("resize", schedule);
     window.removeEventListener("pageshow", schedule);
+    if (!native) window.visualViewport?.removeEventListener("resize", schedule);
     document.removeEventListener("pointerdown", reflect);
     for (const [node, entry] of filters) release(node, entry);
     for (const entry of assets.values())

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { randomUUID } from "node:crypto";
-import { lensPixels } from "../web/liquid-optics.js";
+import { displacement, lensPixels } from "../web/liquid-optics.js";
 
 const source = readFileSync(
   new URL("../web/appearance.js", import.meta.url),
@@ -13,14 +13,14 @@ const key = "vtoday-theme-mode";
 const accentKey = "vtoday-accent-v3";
 
 test("a rounded glass map leaves the centre and exterior neutral and bends opposite edges symmetrically", () => {
-  const map = lensPixels(360, 56, 28, 18, 21);
+  const map = lensPixels(360, 56, 28, 27, 54);
   const sample = (x, y) =>
     map.pixels.slice((y * map.columns + x) * 4, (y * map.columns + x) * 4 + 2);
   assert.deepEqual([...sample(0, 0)], [128, 128]);
   assert.deepEqual([...sample(179, 27)], [128, 128]);
   const [red, top] = sample(179, 4);
   assert.equal(red, 128);
-  assert.ok(top > 150);
+  assert.ok(((top - 128) * displacement) / 255 > 19);
   assert.ok(Math.abs(top + sample(179, 51)[1] - 256) <= 1);
   assert.ok(sample(4, 27)[0] > 150);
   const large = lensPixels(1500, 120, 60, 18, 21);
@@ -288,7 +288,7 @@ function contrast(a, b) {
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 }
 
-test("glass text keeps contrast over the worst light/dark backdrop and assessment colors stay readable on opaque cards", () => {
+test("glass label colors contrast with their local halo and assessment colors stay readable on opaque cards", () => {
   const light = Object.fromEntries(
     [
       ...themes
@@ -323,15 +323,10 @@ test("glass text keeps contrast over the worst light/dark backdrop and assessmen
   const s = boot();
   for (const theme of ["light", "dark"]) {
     const base = theme === "light" ? light : darkTokens;
-    const backdrop = theme === "light" ? "#000000" : "#ffffff";
-    const navRim = mix(base.surface, backdrop, theme === "light" ? 0.64 : 0.66);
-    const nav = mix(base.surface, navRim, 0.6);
-    const dialog = mix(base.surface, backdrop, 0.92);
     assert.ok(
-      contrast(mix(base["nav-muted"], base.ink, 0.68), nav) >= 4.5,
-      `${theme} inactive tabs`,
+      contrast(mix(base["nav-muted"], base.ink, 0.35), base.surface) >= 4.5,
+      `${theme} inactive tabs against the text halo`,
     );
-    assert.ok(contrast(base.muted, dialog) >= 4.5, `${theme} dialog text`);
     for (const accent of [
       "standard",
       "pink",

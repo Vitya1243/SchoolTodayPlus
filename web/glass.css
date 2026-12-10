@@ -13,14 +13,14 @@
 :root[data-liquid] {
   --liquid-edge-light: rgb(255 255 255 / 88%);
   --liquid-edge-shade: color-mix(in srgb, var(--ink) 15%, transparent);
-  --liquid-light: rgb(255 255 255 / 54%);
-  --liquid-aura: color-mix(in srgb, var(--mint) 11%, transparent);
+  --liquid-light: rgb(255 255 255 / 74%);
+  --liquid-aura: color-mix(in srgb, var(--mint) 6%, transparent);
   --liquid-shadow: color-mix(in srgb, var(--ink) 19%, transparent);
   --liquid-base: var(--surface);
   --liquid-overlay: var(--surface);
   --liquid-paper: color-mix(in srgb, var(--surface) 94%, var(--bg));
   --liquid-paper-light: rgb(255 255 255 / 72%);
-  --liquid-capsule: color-mix(in srgb, var(--nav-active-bg) 72%, transparent);
+  --liquid-capsule: color-mix(in srgb, var(--nav-active-bg) 39%, transparent);
   --liquid-rim:
     0 1px 0 var(--liquid-edge-light) inset,
     0 -1px 0 var(--liquid-edge-shade) inset,
@@ -38,20 +38,20 @@
   --liquid-specular: var(--liquid-light);
   --liquid-lighting:
     radial-gradient(
-      ellipse at var(--liquid-light-x, 24%) -36%,
+      ellipse 60% 32% at var(--liquid-light-x, 24%) 0%,
       var(--liquid-specular),
-      transparent 68%
+      transparent
     ),
     var(--liquid-ambient);
 }
 :root[data-liquid][data-theme="dark"] {
-  --liquid-edge-light: rgb(240 251 255 / 29%);
+  --liquid-edge-light: rgb(240 251 255 / 46%);
   --liquid-edge-shade: rgb(0 6 14 / 43%);
-  --liquid-light: rgb(216 239 250 / 15%);
-  --liquid-aura: color-mix(in srgb, var(--mint) 8%, transparent);
+  --liquid-light: rgb(235 250 255 / 36%);
+  --liquid-aura: color-mix(in srgb, var(--mint) 6%, transparent);
   --liquid-shadow: rgb(0 5 10 / 50%);
   --liquid-paper-light: rgb(238 247 255 / 9%);
-  --liquid-capsule: color-mix(in srgb, var(--nav-active-bg) 76%, transparent);
+  --liquid-capsule: color-mix(in srgb, var(--nav-active-bg) 43%, transparent);
 }
 
 .liquid-definitions {
@@ -70,15 +70,17 @@
     var(--liquid-rim),
     0 8px 30px -10px var(--liquid-shadow);
 }
-:root[data-liquid] #navigation {
-  /* Keep the optical rim clear and protect the small tab labels over photos. */
-  background-image:
-    var(--liquid-lighting),
-    linear-gradient(
-      transparent,
-      color-mix(in srgb, var(--surface) 60%, transparent) 28% 76%,
-      transparent
-    );
+/* Keep contrast close to the glyphs. A second fill across the entire tab
+   bar hides the lens, especially when combined with the active capsule. */
+:root[data-liquid] :is(.bottom-nav button, .diary-top) {
+  text-shadow:
+    0 0 1px var(--surface),
+    0 0 3px var(--surface),
+    0 1px 4px var(--surface);
+}
+:root[data-liquid] :is(.bottom-nav, .diary-top) .icon {
+  filter: drop-shadow(0 0 1px var(--surface))
+    drop-shadow(0 1px 2px var(--surface));
 }
 
 :root[data-liquid] .diary-top {
@@ -115,7 +117,7 @@
     0 0 0 1px var(--date-border) inset;
 }
 :root[data-liquid] .bottom-nav button:not(.active) {
-  color: color-mix(in srgb, var(--nav-muted) 68%, var(--ink));
+  color: color-mix(in srgb, var(--nav-muted) 35%, var(--ink));
 }
 
 :root[data-liquid]
@@ -195,23 +197,25 @@
   (-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))
 ) {
   :root[data-liquid] {
-    --liquid-base: color-mix(in srgb, var(--surface) 64%, transparent);
-    --liquid-overlay: color-mix(in srgb, var(--surface) 92%, transparent);
+    --liquid-base: color-mix(in srgb, var(--surface) 38%, transparent);
+    --liquid-overlay: color-mix(in srgb, var(--surface) 67%, transparent);
   }
   :root[data-liquid][data-theme="dark"] {
-    --liquid-base: color-mix(in srgb, var(--surface) 66%, transparent);
-    --liquid-overlay: color-mix(in srgb, var(--surface) 92%, transparent);
+    --liquid-base: color-mix(in srgb, var(--surface) 42%, transparent);
+    --liquid-overlay: color-mix(in srgb, var(--surface) 72%, transparent);
   }
-  :root[data-liquid] #navigation,
-  :root[data-liquid] .diary-top,
-  :root[data-liquid] .other-ui .chat-input-line {
-    -webkit-backdrop-filter: blur(5px) saturate(1.18);
-    backdrop-filter: blur(5px) saturate(1.18);
+  :root[data-liquid] .diary-top {
+    background-color: color-mix(in srgb, var(--surface) 49%, transparent);
   }
   :root[data-liquid]
-    dialog[open]:not(.attachment-viewer, .lab-overlay:not(.lab-sheet)) {
-    -webkit-backdrop-filter: blur(10px) saturate(1.1);
-    backdrop-filter: blur(10px) saturate(1.1);
+    :is(
+      #navigation,
+      .diary-top,
+      .other-ui .chat-input-line,
+      dialog[open]:not(.attachment-viewer, .lab-overlay:not(.lab-sheet))
+    ) {
+    -webkit-backdrop-filter: blur(0.65px);
+    backdrop-filter: blur(0.65px);
   }
 }
 
@@ -219,11 +223,6 @@
    path can sample that scene directly through the backdrop compositor. */
 :root[data-liquid] [data-liquid-filter="source"] {
   filter: var(--liquid-optical-filter);
-}
-:root[data-liquid][data-liquid-settling]
-  :is(#navigation, .diary-top, .chat-input-line) {
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
 }
 :root[data-liquid]
   :is(

@@ -1,6 +1,6 @@
 // Trace a normally incident ray through a rounded glass rim. The flat centre
 // passes light straight through. A short feather keeps the silhouette clean.
-export const displacement = 40;
+export const displacement = 96;
 
 export function lensPixels(width, height, radius, rim, depth) {
   const resolution = Math.min(1, 448 / Math.max(width, height)),
