@@ -531,9 +531,10 @@ test.describe("Liquid Glass at high pixel density", () => {
     };
     const pixels = (image, bounds) =>
       sharp(image).extract(bounds).removeAlpha().raw().toBuffer();
-    const difference = (before, after) =>
+    const difference = (before, after, threshold = 18) =>
       before.reduce(
-        (count, value, i) => count + Number(Math.abs(value - after[i]) > 18),
+        (count, value, i) =>
+          count + Number(Math.abs(value - after[i]) > threshold),
         0,
       ) / before.length;
     async function opticalDifference() {
@@ -682,40 +683,167 @@ test.describe("Liquid Glass at high pixel density", () => {
     await page
       .getByRole("button", { name: "Повідомлення", exact: true })
       .click();
+    sentMessages = Array.from(
+      { length: 48 },
+      (_, i) => "Повідомлення з прикладу " + (i + 1),
+    );
     await page.locator(".other-conversation").first().click();
     const composer = page.locator(".chat-input-line");
-    await expect(composer.getByRole("textbox")).toBeVisible();
+    const input = composer.getByRole("textbox");
+    await expect(input).toBeVisible();
     await expect(composer).not.toHaveCSS("backdrop-filter", "none");
-    // A row may extend behind the composer geometrically while its paint is
-    // still clipped by the scrollport. It must not acquire an optical filter.
+    await composer.evaluate(async (node) => {
+      const animations = [];
+      for (let parent = node; parent; parent = parent.parentElement)
+        animations.push(...parent.getAnimations());
+      await Promise.allSettled(
+        animations.map((animation) => animation.finished),
+      );
+    });
     const lastRow = page.locator(".chat-row").last();
+    await expect(lastRow).toContainText("Повідомлення з прикладу 48");
+    const history = page.getByRole("log", { name: "Історія повідомлень" });
+    const distanceFromControls = () =>
+      lastRow.evaluate(
+        (row) =>
+          row
+            .closest(".chat-active")
+            .querySelector(".chat-composer")
+            .getBoundingClientRect().top - row.getBoundingClientRect().bottom,
+      );
+    await expect.poll(distanceFromControls).toBeCloseTo(8, 0);
+    expect(
+      await history.evaluate(
+        (node) =>
+          node.getBoundingClientRect().bottom >=
+          document.getElementById("navigation").getBoundingClientRect().bottom -
+            1,
+      ),
+    ).toBe(true);
+    // Scroll a real row through both lenses and measure bent pixels, not just
+    // the presence of SVG or CSS. The bands make refraction measurable.
     await lastRow.evaluate((row) => {
-      const history = row.closest(".chat-history").getBoundingClientRect();
-      row.style.transform = `translateY(${history.bottom - row.getBoundingClientRect().bottom + 65}px)`;
+      const port = row.closest(".chat-history");
+      row.style.minHeight = "190px";
+      row.style.background =
+        "repeating-linear-gradient(#073250 0 7px, #fbb45c 7px 14px)";
+      port.scrollTop = port.scrollHeight;
+      port.scrollTop -=
+        document.getElementById("navigation").getBoundingClientRect().bottom -
+        row.getBoundingClientRect().bottom +
+        5;
     });
-    const overlap = await lastRow.evaluate(
-      (row) =>
-        row.getBoundingClientRect().bottom >
-        document.querySelector(".chat-input-line").getBoundingClientRect().top,
-    );
-    expect(overlap).toBe(true);
-    await page.locator(".chat-history").evaluate(async (node) => {
-      node.dispatchEvent(new Event("scroll"));
-      await new Promise(requestAnimationFrame);
-      await new Promise(requestAnimationFrame);
+    const lenses = [composer, nav];
+    if (native) {
+      for (const lens of lenses)
+        await expect(lens).toHaveAttribute("data-liquid-filter", "backdrop");
+    } else {
+      await expect(lastRow).toHaveAttribute("data-liquid-filter", "source");
+      expect(
+        await lastRow.evaluate(
+          (row) =>
+            document
+              .getElementById(
+                row.style
+                  .getPropertyValue("--liquid-optical-filter")
+                  .match(/#([\w-]+)/)[1],
+              )
+              .querySelectorAll("feDisplacementMap[result^=glass]").length,
+        ),
+      ).toBe(2);
+    }
+    const withRefraction = await frame();
+    if (native) {
+      for (const lens of lenses)
+        await lens.evaluate((node) => {
+          node.style.backdropFilter = "blur(0.65px)";
+        });
+    } else {
+      await lastRow.evaluate((row) => {
+        row.style.filter = "none";
+      });
+    }
+    const withoutRefraction = await frame();
+    for (const [lens, name] of [
+      [composer, "Composer"],
+      [nav, "Navigation"],
+    ]) {
+      const bounds = await lens.boundingBox();
+      const area = {
+        left: Math.ceil(bounds.x + 24),
+        top: Math.ceil(bounds.y + 3),
+        width: Math.floor(bounds.width - 48),
+        height: Math.floor(bounds.height - 6),
+      };
+      const changed = difference(
+        await pixels(withRefraction, area),
+        await pixels(withoutRefraction, area),
+        // The textarea adds its own tint on top of the composer lens.
+        8,
+      );
+      if (changed <= 0.015) {
+        await info.attach(name + " with refraction", {
+          body: withRefraction,
+          contentType: "image/png",
+        });
+        await info.attach(name + " without refraction", {
+          body: withoutRefraction,
+          contentType: "image/png",
+        });
+      }
+      expect(changed, name + " bends the chat row").toBeGreaterThan(0.015);
+    }
+    for (const lens of lenses)
+      await lens.evaluate((node) =>
+        node.style.removeProperty("backdrop-filter"),
+      );
+    await lastRow.evaluate((row) => {
+      for (const property of ["background", "min-height", "filter"])
+        row.style.removeProperty(property);
     });
-    await expect(lastRow).not.toHaveAttribute("data-liquid-filter", "source");
-    await lastRow.evaluate((row) => row.style.removeProperty("transform"));
+    await history.evaluate((node) => {
+      node.scrollTop = node.scrollHeight - node.clientHeight - 140;
+    });
+    await capture(page, info, "liquid-glass-chat-scroll");
+    await page.evaluate(() => window.vTodayAppearance.setMode("light"));
+    await expect(root).toHaveAttribute("data-theme", "light");
+    await capture(page, info, "liquid-glass-chat-scroll-light");
+    await page.evaluate(() => window.vTodayAppearance.setMode("dark"));
+    await history.press("End");
+    await expect.poll(distanceFromControls).toBeCloseTo(8, 0);
+    await input.fill("Кілька\nрядків\nдля\nперевірки поля");
+    await expect.poll(distanceFromControls).toBeCloseTo(8, 0);
+    await page.evaluate(() => {
+      const viewport = window.visualViewport;
+      Object.defineProperty(viewport, "height", {
+        configurable: true,
+        value: viewport.height - 290,
+      });
+      viewport.dispatchEvent(new Event("resize"));
+    });
+    await expect(root).toHaveClass(/keyboard-open/);
+    await expect(nav).toBeHidden();
+    await expect(input).toBeInViewport();
+    await expect.poll(distanceFromControls).toBeCloseTo(8, 0);
+    await page.evaluate(() => {
+      delete window.visualViewport.height;
+      window.visualViewport.dispatchEvent(new Event("resize"));
+    });
+    await expect(nav).toBeVisible();
+    await input.clear();
+    await expect.poll(distanceFromControls).toBeCloseTo(8, 0);
+    await input.blur();
     await capture(page, info, "liquid-glass-composer");
     await page
       .locator(".chat-bubble[data-message-key]")
-      .last()
+      .nth(1)
       .press("Shift+F10");
     const menu = page.getByRole("dialog", { name: "Дії з повідомленням" });
     await expect(menu).toBeVisible();
     await capture(page, info, "liquid-glass-chat");
     await page.keyboard.press("Escape");
     await expect(menu).toBeHidden();
+    sentMessages = [];
     await openAppearance();
     await expect(setting).toBeChecked();
     await page.reload();

@@ -91,9 +91,33 @@
     0 6px 18px -12px var(--liquid-shadow);
 }
 
-:root[data-liquid] .chat-composer {
+/* Extend the scrollport under both panels and reserve their space at the
+   end of the history so the newest message rests above the composer. */
+:root[data-liquid].chat-screen #main-content {
+  padding-bottom: 0;
+}
+:root[data-liquid].chat-screen .chat-active {
+  grid-template-rows: minmax(0, 1fr) auto var(--chat-controls-inset);
+}
+:root[data-liquid].chat-screen .chat-history {
+  grid-area: 1 / 1 / -1 / -1;
+  --chat-covered: calc(
+    var(--chat-controls-inset) + var(--chat-composer-height, 0px)
+  );
+  scroll-padding-bottom: var(--chat-covered);
+}
+:root[data-liquid].chat-screen .chat-history::after {
+  content: "";
+  flex: 0 0 var(--chat-covered);
+}
+:root[data-liquid].chat-screen .chat-composer {
+  grid-area: 2 / 1;
+  z-index: 1;
   background: transparent;
   border-top-color: transparent;
+}
+:root[data-liquid].chat-screen .chat-deletion-layer {
+  z-index: 0;
 }
 :root[data-liquid] .other-ui .chat-input-line {
   border-radius: 25px;

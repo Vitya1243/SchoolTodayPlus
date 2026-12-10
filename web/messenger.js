@@ -988,12 +988,16 @@ export function renderMessenger(
       const reduced = window.matchMedia?.(
         "(prefers-reduced-motion: reduce)",
       ).matches;
+      const bounds = history.getBoundingClientRect();
+      const visibleHeight =
+        Math.min(bounds.bottom, composer.getBoundingClientRect().top) -
+        bounds.top;
       history.scrollTo({
         top:
           history.scrollTop +
           target.getBoundingClientRect().top -
-          history.getBoundingClientRect().top -
-          (history.clientHeight - target.offsetHeight) / 2,
+          bounds.top -
+          (visibleHeight - target.offsetHeight) / 2,
         behavior: reduced ? "instant" : "smooth",
       });
       target.classList.add("chat-highlight");
@@ -2143,6 +2147,7 @@ export function renderMessenger(
     });
     history.tabIndex = 0;
     let lastHeight = 0,
+      lastComposerHeight = 0,
       lastViewportHeight = 0,
       lastKeyboardMotion = -Infinity,
       keyboardMotion,
@@ -2164,6 +2169,15 @@ export function renderMessenger(
           return;
         }
         const height = history.clientHeight;
+        const composerHeight = composer.offsetHeight;
+        const composerResized = composerHeight !== lastComposerHeight;
+        if (composerResized) {
+          lastComposerHeight = composerHeight;
+          history.style.setProperty(
+            "--chat-composer-height",
+            composerHeight + "px",
+          );
+        }
         const viewportHeight =
           window.visualViewport?.height || window.innerHeight;
         const delta = lastViewportHeight - viewportHeight;
@@ -2187,12 +2201,19 @@ export function renderMessenger(
           lastKeyboardMotion = performance.now();
         }
         lastViewportHeight = viewportHeight;
-        if (lastHeight && height !== lastHeight && stickBottom)
+        if (
+          stickBottom &&
+          (composerResized || (lastHeight && height !== lastHeight))
+        )
           history.scrollTop = history.scrollHeight;
         lastHeight = height;
       });
       observer.observe(history);
-      root.mountThread = () => observer.observe(history);
+      observer.observe(composer);
+      root.mountThread = () => {
+        observer.observe(history);
+        observer.observe(composer);
+      };
     }
     root.mountRefresh = mountRefresh;
   }

@@ -137,8 +137,13 @@ export function anchorChatMenu(dialog, bubble) {
   const historyBottom = bubble
     .closest(".chat-history")
     ?.getBoundingClientRect().bottom;
+  const composerTop = bubble
+    .closest(".chat-active")
+    ?.querySelector(".chat-composer")
+    ?.getBoundingClientRect().top;
   const below =
-    target.bottom + height + 10 < Math.min(bottom, historyBottom ?? bottom) ||
+    target.bottom + height + 10 <
+      Math.min(bottom, historyBottom ?? bottom, composerTop ?? bottom) ||
     target.top - height - 8 < top;
   const x = bubble.classList.contains("outgoing")
     ? target.right - width

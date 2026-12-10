@@ -4598,6 +4598,12 @@ html.chat-screen,
   height: 100%;
   overscroll-behavior: none;
 }
+html.chat-screen {
+  --chat-controls-inset: max(
+    8px,
+    calc(82px + env(safe-area-inset-bottom) - var(--chat-keyboard-overlap, 0px))
+  );
+}
 /* Keep WebKit's status area backed by the theme outside the visual viewport. */
 html.chat-screen::before {
   content: "";
@@ -4640,16 +4646,10 @@ html.chat-screen::before {
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  padding-bottom: max(
-    8px,
-    calc(82px + env(safe-area-inset-bottom) - var(--chat-keyboard-overlap, 0px))
-  );
+  padding-bottom: var(--chat-controls-inset);
 }
 .chat-screen.keyboard-open #main-content {
-  padding-bottom: max(
-    8px,
-    calc(82px + env(safe-area-inset-bottom) - var(--chat-keyboard-overlap, 0px))
-  );
+  padding-bottom: var(--chat-controls-inset);
 }
 .chat-screen #view,
 .chat-screen #view > .other-entry {

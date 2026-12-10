@@ -472,6 +472,7 @@ function mount(native) {
         : roundedRect(node);
       if (lens.width < 24 || lens.height < 24) continue;
       const style = getComputedStyle(node);
+      if (style.visibility !== "visible") continue;
       const radius = ["TopLeft", "TopRight", "BottomRight", "BottomLeft"].map(
         (corner) => parseFloat(style["border" + corner + "Radius"]) || 0,
       );
