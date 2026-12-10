@@ -263,9 +263,30 @@
   }
 }
 
-/* The WebKit path bends the painted scene below the glass. The Chromium
-   path can sample that scene directly through the backdrop compositor. */
-:root[data-liquid] [data-liquid-filter="source"] {
+/* Safari uses a view of the scene confined to the physical panel. The
+   SVG ray map moves pixels while the original interface stays untouched. */
+.liquid-pane {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: -1;
+  -webkit-mask-image: var(--liquid-optical-mask);
+  mask-image: var(--liquid-optical-mask);
+  mask-size: 100% 100%;
+  mask-repeat: no-repeat;
+}
+.liquid-pane::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-color: var(--liquid-pane-tint);
+  background-image: var(--liquid-lighting);
+}
+.liquid-pane-renderer {
+  position: absolute;
+  inset: 0;
   filter: var(--liquid-optical-filter);
 }
 :root[data-liquid]

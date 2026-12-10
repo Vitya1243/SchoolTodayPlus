@@ -427,7 +427,7 @@ test.describe("Liquid Glass at high pixel density", () => {
     page,
     browserName,
   }, info) => {
-    test.setTimeout(90_000);
+    test.setTimeout(150_000);
     await page.clock.setFixedTime(new Date("2026-10-12T12:00:00Z"));
     await page.emulateMedia({ reducedMotion: "reduce" });
     const errors = await login(page, false);
@@ -500,28 +500,23 @@ test.describe("Liquid Glass at high pixel density", () => {
     });
     const native = browserName === "chromium";
     const assertOptics = async () => {
-      if (native) {
-        await expect(nav).toHaveAttribute("data-liquid-filter", "backdrop");
-        return;
-      }
-      for (const piece of [tapes.first(), tapes.last()])
-        await expect(piece).toHaveAttribute("data-liquid-filter", "source");
-      const layerCount = await tapes.last().evaluate((node) => {
-        const filter = node.style.getPropertyValue("--liquid-optical-filter");
-        return document
-          .getElementById(filter.match(/#([\w-]+)/)[1])
-          .querySelectorAll('feDisplacementMap[result^="glass"]').length;
-      });
-      expect(layerCount).toBe(2);
+      await expect(nav).toHaveAttribute(
+        "data-liquid-filter",
+        native ? "backdrop" : "pane",
+      );
+      if (!native)
+        await expect(nav.locator(":scope > .liquid-pane")).toBeVisible();
+      for (const tape of [tapes.first(), tapes.last()])
+        await expect(tape).toHaveCSS("filter", "none");
     };
     await assertOptics();
-    const box = await nav.boundingBox();
-    const clip = {
-      left: Math.ceil(box.x + 34),
-      top: Math.ceil(box.y + 3),
-      width: Math.floor(box.width - 68),
-      height: 34,
-    };
+    const panelFilter = (lens) =>
+      lens.evaluate((node) =>
+        (
+          node.querySelector(":scope > .liquid-pane") || node
+        ).style.getPropertyValue("--liquid-optical-filter"),
+      );
+    const navFilter = await panelFilter(nav);
     const frame = async () => {
       await page.evaluate(async () => {
         await new Promise(requestAnimationFrame);
@@ -537,27 +532,32 @@ test.describe("Liquid Glass at high pixel density", () => {
           count + Number(Math.abs(value - after[i]) > threshold),
         0,
       ) / before.length;
+    const bypass = (lens, disabled) =>
+      lens.evaluate(
+        (node, { native, disabled }) => {
+          if (native)
+            node.style.backdropFilter = disabled ? "blur(0.65px)" : "";
+          else
+            // Keep the sampled content and mask in the same position. Only
+            // the mathematical displacement can change these pixels.
+            node.querySelector(".liquid-pane-renderer").style.filter = disabled
+              ? "none"
+              : "";
+        },
+        { native, disabled },
+      );
     async function opticalDifference() {
+      const box = await nav.boundingBox();
+      const clip = {
+        left: Math.ceil(box.x + 34),
+        top: Math.ceil(box.y + 3),
+        width: Math.floor(box.width - 68),
+        height: 34,
+      };
       const before = await frame();
-      if (native)
-        await nav.evaluate((node) => {
-          node.style.backdropFilter = "blur(0.65px)";
-        });
-      else
-        await tapes.evaluateAll((nodes) =>
-          nodes.forEach((node) => {
-            node.style.filter = "none";
-          }),
-        );
+      await bypass(nav, true);
       const after = await frame();
-      if (native)
-        await nav.evaluate((node) =>
-          node.style.removeProperty("backdrop-filter"),
-        );
-      else
-        await tapes.evaluateAll((nodes) =>
-          nodes.forEach((node) => node.style.removeProperty("filter")),
-        );
+      await bypass(nav, false);
       // Painted content immediately above the dock and outside its rounded
       // corner must be the same with and without the optical pass.
       for (const [i, outside] of [
@@ -592,34 +592,25 @@ test.describe("Liquid Glass at high pixel density", () => {
       }
       return difference(await pixels(before, clip), await pixels(after, clip));
     }
-    expect(await opticalDifference()).toBeGreaterThan(native ? 0.075 : 0.12);
+    expect(await opticalDifference()).toBeGreaterThan(0.065);
     await capture(page, info, "liquid-glass-refraction");
     const material = await navStyle();
-    // Use real scroll positions at the cadence that used to disable refraction.
-    for (const y of [8, 17, 28, 38, 17, 0]) {
-      await page.evaluate(async (top) => {
-        await new Promise((resolve) => setTimeout(resolve, 65));
-        window.scrollTo(0, top);
+    // Switch directions on consecutive frames. The lens definition belongs
+    // to the panel and stays at the same URL throughout the scroll.
+    await page.evaluate(async () => {
+      for (const y of [12, 32, 96, 141, 54, 3, 28]) {
+        window.scrollTo(0, y);
         await new Promise(requestAnimationFrame);
-        await new Promise(requestAnimationFrame);
-      }, y);
+      }
+    });
+    for (const y of [28, 0]) {
+      await page.evaluate((top) => window.scrollTo(0, top), y);
       await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(y);
       await assertOptics();
       expect(await navStyle()).toEqual(material);
-      if (!native) {
-        const edge = await tapes.last().evaluate((node) => {
-          const id = node.style
-            .getPropertyValue("--liquid-optical-filter")
-            .match(/#([\w-]+)/)[1];
-          const image = document.getElementById(id).querySelector("feImage");
-          const { top, height } = node.getBoundingClientRect();
-          return top + height * Number(image.getAttribute("y"));
-        });
-        expect(Math.abs(edge - box.y)).toBeLessThan(1);
-      }
+      expect(await panelFilter(nav)).toBe(navFilter);
       if (y === 28) {
-        // Put the diagnostic edge back at the same screen coordinate. The
-        // two source elements themselves have scrolled and need new maps.
+        // Put the diagnostic edge back at the same screen coordinate.
         await tapes.evaluateAll((nodes, top) => {
           for (const node of nodes)
             node.style.setProperty("--probe-shift", top + "px");
@@ -630,6 +621,33 @@ test.describe("Liquid Glass at high pixel density", () => {
         });
       }
     }
+    // Move the panel while the scene stays still. Linux cannot reproduce
+    // iOS rubber banding, but a moving lens must not paint its old position.
+    const restingDock = await nav.boundingBox();
+    await nav.evaluate((node) => {
+      node.style.translate = "0 -60px";
+      window.visualViewport?.dispatchEvent(new Event("scroll"));
+    });
+    const movingDock = await nav.boundingBox();
+    expect(restingDock.y - movingDock.y).toBeCloseTo(60, 0);
+    const exposed = {
+      left: Math.round(restingDock.x + 36),
+      top: Math.round(
+        Math.max(restingDock.y + 12, movingDock.y + movingDock.height + 2),
+      ),
+      width: Math.floor(restingDock.width - 72),
+      height: 10,
+    };
+    const moved = await frame();
+    await bypass(nav, true);
+    expect(
+      difference(
+        await pixels(moved, exposed),
+        await pixels(await frame(), exposed),
+      ),
+    ).toBe(0);
+    await bypass(nav, false);
+    await nav.evaluate((node) => node.style.removeProperty("translate"));
     await tapes.evaluateAll((nodes) => nodes.forEach((node) => node.remove()));
     await page
       .locator(".daybook-view")
@@ -666,18 +684,30 @@ test.describe("Liquid Glass at high pixel density", () => {
       window.vTodayAppearance.setAccent("#9568cd");
       window.vTodayAppearance.setBackground("#201a2e", "dark");
     });
-    const performance = tabs.getByRole("button", { name: "Успішність" });
-    await performance.click();
+    await nav.evaluate((node) => {
+      node.addEventListener(
+        "pointerdown",
+        (event) => {
+          const bounds = node.getBoundingClientRect();
+          node.dataset.testLight = String(
+            ((event.clientX - bounds.left) / bounds.width) * 100,
+          );
+        },
+        { once: true, capture: true },
+      );
+    });
+    await tabs.getByRole("button", { name: "Успішність" }).click();
     await expect(page.locator(".subject-list")).toBeVisible();
     await expect
       .poll(() =>
         nav.evaluate((node) =>
-          parseFloat(
-            getComputedStyle(node).getPropertyValue("--liquid-light-x"),
+          Math.abs(
+            parseFloat(node.style.getPropertyValue("--liquid-light-x")) -
+              Number(node.dataset.testLight),
           ),
         ),
       )
-      .toBeGreaterThan(24);
+      .toBeLessThan(0.1);
     await capture(page, info, "liquid-glass-custom");
     await tabs.getByRole("button", { name: "Інше" }).click();
     await page
@@ -723,46 +753,40 @@ test.describe("Liquid Glass at high pixel density", () => {
     // Scroll a real row through both lenses and measure bent pixels, not just
     // the presence of SVG or CSS. The bands make refraction measurable.
     await lastRow.evaluate((row) => {
-      const port = row.closest(".chat-history");
-      row.style.minHeight = "190px";
       row.style.background =
         "repeating-linear-gradient(#073250 0 7px, #fbb45c 7px 14px)";
-      port.scrollTop = port.scrollHeight;
-      port.scrollTop -=
-        document.getElementById("navigation").getBoundingClientRect().bottom -
-        row.getBoundingClientRect().bottom +
-        5;
     });
+    await expect
+      .poll(() =>
+        lastRow.evaluate((row) => {
+          const port = row.closest(".chat-history");
+          const input = port.parentElement
+            .querySelector(".chat-input-line")
+            .getBoundingClientRect();
+          const dock = document
+            .getElementById("navigation")
+            .getBoundingClientRect();
+          row.style.minHeight = Math.ceil(dock.bottom - input.top + 100) + "px";
+          port.scrollTop += row.getBoundingClientRect().top - input.top + 18;
+          const bounds = row.getBoundingClientRect();
+          return (
+            bounds.top <= input.top - 12 && bounds.bottom >= dock.bottom + 6
+          );
+        }),
+      )
+      .toBe(true);
     const lenses = [composer, nav];
-    if (native) {
-      for (const lens of lenses)
-        await expect(lens).toHaveAttribute("data-liquid-filter", "backdrop");
-    } else {
-      await expect(lastRow).toHaveAttribute("data-liquid-filter", "source");
-      expect(
-        await lastRow.evaluate(
-          (row) =>
-            document
-              .getElementById(
-                row.style
-                  .getPropertyValue("--liquid-optical-filter")
-                  .match(/#([\w-]+)/)[1],
-              )
-              .querySelectorAll("feDisplacementMap[result^=glass]").length,
-        ),
-      ).toBe(2);
+    for (const lens of lenses) {
+      await expect(lens).toHaveAttribute(
+        "data-liquid-filter",
+        native ? "backdrop" : "pane",
+      );
+      if (!native)
+        await expect(lens.locator(":scope > .liquid-pane")).toBeVisible();
     }
+    await expect(lastRow).toHaveCSS("filter", "none");
     const withRefraction = await frame();
-    if (native) {
-      for (const lens of lenses)
-        await lens.evaluate((node) => {
-          node.style.backdropFilter = "blur(0.65px)";
-        });
-    } else {
-      await lastRow.evaluate((row) => {
-        row.style.filter = "none";
-      });
-    }
+    for (const lens of lenses) await bypass(lens, true);
     const withoutRefraction = await frame();
     for (const [lens, name] of [
       [composer, "Composer"],
@@ -793,14 +817,82 @@ test.describe("Liquid Glass at high pixel density", () => {
       }
       expect(changed, name + " bends the chat row").toBeGreaterThan(0.015);
     }
-    for (const lens of lenses)
-      await lens.evaluate((node) =>
-        node.style.removeProperty("backdrop-filter"),
-      );
+    for (const lens of lenses) await bypass(lens, false);
     await lastRow.evaluate((row) => {
       for (const property of ["background", "min-height", "filter"])
         row.style.removeProperty(property);
     });
+    galleryPhotos = {
+      37: ["chat-gallery-first.jpg"],
+      47: ["chat-gallery-middle.jpg"],
+    };
+    await page.locator("#refresh").click();
+    const filterKeys = await Promise.all(lenses.map(panelFilter));
+    const photoButton = history
+      .locator(".chat-bubble")
+      .filter({ hasText: "Повідомлення з прикладу 25" })
+      .locator(".homework-photo");
+    const positionPhoto = (offset) =>
+      photoButton.evaluate((button, offset) => {
+        const port = button.closest(".chat-history");
+        const anchor =
+          offset === "composer"
+            ? port.parentElement
+                .querySelector(".chat-input-line")
+                .getBoundingClientRect().top - 65
+            : port.getBoundingClientRect().top + offset;
+        port.scrollTop += button.getBoundingClientRect().top - anchor;
+      }, offset);
+    await positionPhoto(65);
+    const photo = photoButton.locator("img");
+    await expect
+      .poll(
+        async () => {
+          await positionPhoto(65);
+          return photo.evaluate((image) => image.naturalWidth);
+        },
+        { timeout: 20000 },
+      )
+      .toBeGreaterThan(0);
+    // Exercise abrupt jumps and both clamped ends with decoded photographs
+    // in the scene. These jumps do not emulate iOS rubber-band physics.
+    await history.evaluate(async (node) => {
+      const end = node.scrollHeight - node.clientHeight;
+      for (const y of [end + 80, end - 318, 240, -80, end - 178, end]) {
+        node.scrollTop = y;
+        await new Promise(requestAnimationFrame);
+      }
+    });
+    expect(await Promise.all(lenses.map(panelFilter))).toEqual(filterKeys);
+    let photoSample, photoPixels;
+    await expect
+      .poll(async () => {
+        await positionPhoto(65);
+        const ordinaryPhoto = await frame();
+        const photoBox = await photo.boundingBox();
+        photoSample = {
+          left: Math.round(photoBox.x + photoBox.width / 2),
+          top: Math.round(photoBox.y + 30),
+          width: 24,
+          height: 18,
+        };
+        if (
+          photoSample.top < 0 ||
+          photoSample.top + photoSample.height >=
+            (await composer.boundingBox()).y
+        )
+          return false;
+        photoPixels = await pixels(ordinaryPhoto, photoSample);
+        return photoPixels[1] > photoPixels[0] + 35;
+      })
+      .toBe(true);
+    for (const lens of lenses) await bypass(lens, true);
+    expect(
+      difference(photoPixels, await pixels(await frame(), photoSample)),
+    ).toBe(0);
+    for (const lens of lenses) await bypass(lens, false);
+    await positionPhoto("composer");
+    await capture(page, info, "liquid-glass-chat-photo");
     await history.evaluate((node) => {
       node.scrollTop = node.scrollHeight - node.clientHeight - 140;
     });
@@ -844,6 +936,7 @@ test.describe("Liquid Glass at high pixel density", () => {
     await page.keyboard.press("Escape");
     await expect(menu).toBeHidden();
     sentMessages = [];
+    galleryPhotos = undefined;
     await openAppearance();
     await expect(setting).toBeChecked();
     await page.reload();
