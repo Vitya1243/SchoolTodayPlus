@@ -268,7 +268,8 @@
     glass: {
       key: "vtoday-liquid-glass",
       default: "off",
-      normalize: (v) => (["on", "off"].includes(v) ? v : null),
+      // The retired experimental value ("on") does not opt anyone into new optics.
+      normalize: (v) => (["optics", "off"].includes(v) ? v : null),
     },
     diaryScale: {
       key: "vtoday-diary-scale-v1",
@@ -386,7 +387,7 @@
     root.dataset.themeMode = mode;
     root.dataset.theme = theme;
     root.dataset.accent = accent;
-    root.dataset.glass = values.glass;
+    root.dataset.glass = values.glass === "optics" ? "on" : "off";
     root.style.setProperty("--diary-scale", Number(values.diaryScale) / 100);
     for (const name of appliedTokens) root.style.removeProperty("--" + name);
     const bg = backgroundColor(
@@ -492,10 +493,10 @@
       apply();
       return saved;
     },
-    liquidGlass: () => values.glass === "on",
+    liquidGlass: () => values.glass === "optics",
     setLiquidGlass(value) {
       if (typeof value !== "boolean") return false;
-      values.glass = value ? "on" : "off";
+      values.glass = value ? "optics" : "off";
       const saved = save("glass");
       apply();
       return saved;

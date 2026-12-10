@@ -23,8 +23,6 @@ export function settingsMenu(actions) {
   }
   return list;
 }
-// Re-enable the opt-in control when Liquid Glass returns to settings.
-const showLiquidGlassSetting = false;
 const appearanceWindows = new WeakSet();
 function editHexColor(id, appearance, saveColor, initialColor) {
   const item = initialColor
@@ -509,35 +507,41 @@ export function renderSettings(id, actions) {
     label.append(select);
     status.setAttribute("role", "status");
     root.append(label, status);
-    if (showLiquidGlassSetting) {
-      const glassLabel = el("label", undefined, "setting-row glass-setting"),
-        glassSwitch = el("input"),
-        glassCopy = el("span"),
-        glassStatus = el("p", "", "muted settings-note");
-      glassSwitch.type = "checkbox";
-      glassSwitch.name = "liquidGlass";
-      glassSwitch.setAttribute("role", "switch");
-      glassSwitch.checked = window.vTodayAppearance?.liquidGlass() || false;
-      glassCopy.append(
-        el("strong", "Liquid Glass"),
-        el(
-          "span",
-          "Скляні панелі й делікатні відблиски у світлій та темній темах.",
-          "muted",
-        ),
+    const glassLabel = el("label", undefined, "setting-row liquid-setting"),
+      glassSwitch = el("input"),
+      glassCopy = el("span"),
+      glassStatus = el("p", "", "muted settings-note");
+    glassSwitch.type = "checkbox";
+    glassSwitch.name = "liquidGlass";
+    glassSwitch.setAttribute("role", "switch");
+    glassSwitch.setAttribute("aria-label", "Liquid Glass");
+    glassSwitch.setAttribute("aria-describedby", "liquid-glass-description");
+    glassSwitch.checked = window.vTodayAppearance?.liquidGlass() || false;
+    glassCopy.append(
+      el("strong", "Liquid Glass"),
+      el(
+        "span",
+        "Прозорі панелі з відблисками та заломленням під час прокручування.",
+        "muted",
+      ),
+    );
+    glassCopy.lastElementChild.id = "liquid-glass-description";
+    glassLabel.append(
+      glassCopy,
+      glassSwitch,
+      el("span", undefined, "liquid-switch"),
+    );
+    glassLabel.lastElementChild.setAttribute("aria-hidden", "true");
+    glassStatus.setAttribute("role", "status");
+    glassSwitch.addEventListener("change", () => {
+      const saved = window.vTodayAppearance?.setLiquidGlass(
+        glassSwitch.checked,
       );
-      glassLabel.append(glassCopy, glassSwitch);
-      glassStatus.setAttribute("role", "status");
-      glassSwitch.addEventListener("change", () => {
-        const saved = window.vTodayAppearance?.setLiquidGlass(
-          glassSwitch.checked,
-        );
-        glassStatus.textContent = saved
-          ? "Збережено на цьому пристрої. Системні налаштування контрасту й прозорості враховуються, якщо браузер їх підтримує."
-          : "Застосовано. Браузер заборонив збереження — вибір діятиме до закриття застосунку.";
-      });
-      root.append(glassLabel, glassStatus);
-    }
+      glassStatus.textContent = saved
+        ? "Збережено на цьому пристрої."
+        : "Застосовано. Браузер заборонив збереження — вибір діятиме до закриття застосунку.";
+    });
+    root.append(glassLabel, glassStatus);
     resetAppearanceButton(root, actions);
   } else if (id === "settings-calendar") {
     const scaleLabel = el("label", undefined, "diary-scale-setting"),

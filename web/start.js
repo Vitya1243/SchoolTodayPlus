@@ -1,7 +1,9 @@
 import { offerInstall } from "./install.js";
 import { inputMode } from "./input-mode.js";
+import { installLiquidGlass } from "./liquid-glass.js";
 
 inputMode(document);
+installLiquidGlass();
 
 // Cache the shell even while a new iOS visitor is reading installation steps.
 if ("serviceWorker" in navigator)

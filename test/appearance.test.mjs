@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { randomUUID } from "node:crypto";
+import { lensPixels } from "../web/liquid-optics.js";
 
 const source = readFileSync(
   new URL("../web/appearance.js", import.meta.url),
@@ -10,6 +11,23 @@ const source = readFileSync(
 );
 const key = "vtoday-theme-mode";
 const accentKey = "vtoday-accent-v3";
+
+test("a rounded glass map leaves the centre and exterior neutral and bends opposite edges symmetrically", () => {
+  const map = lensPixels(360, 56, 28, 18, 21);
+  const sample = (x, y) =>
+    map.pixels.slice((y * map.columns + x) * 4, (y * map.columns + x) * 4 + 2);
+  assert.deepEqual([...sample(0, 0)], [128, 128]);
+  assert.deepEqual([...sample(179, 27)], [128, 128]);
+  const [red, top] = sample(179, 4);
+  assert.equal(red, 128);
+  assert.ok(top > 150);
+  assert.ok(Math.abs(top + sample(179, 51)[1] - 256) <= 1);
+  assert.ok(sample(4, 27)[0] > 150);
+  const large = lensPixels(1500, 120, 60, 18, 21);
+  assert.equal(large.columns, 448);
+  assert.ok(large.rows < 120);
+});
+
 test("diary density applies before paint, persists, validates and resets independently of account data", () => {
   const s = boot();
   assert.equal(s.api.diaryScale(), 85);
@@ -205,7 +223,7 @@ test("online/offline shells load appearance before blocking styles and precache 
 });
 
 test("glass is opt-in, applies before paint, persists independently and resets without losing colors or account settings", () => {
-  const s = boot({ glass: "on", stored: "dark", accent: "purple" });
+  const s = boot({ glass: "optics", stored: "dark", accent: "purple" });
   assert.equal(s.root.dataset.glass, "on");
   assert.equal(s.api.liquidGlass(), true);
   const colors = JSON.stringify(s.api.customColors());
@@ -227,13 +245,13 @@ test("glass is opt-in, applies before paint, persists independently and resets w
   assert.equal(s.data.get("vtoday-liquid-glass"), "off");
   assert.equal(JSON.stringify(s.api.customColors()), colors);
   assert.equal(s.data.get("vtoday-push-marker"), "retained");
-  for (const glass of [undefined, "invalid", "true", "<style>"])
+  for (const glass of [undefined, "on", "invalid", "true", "<style>"])
     assert.equal(boot({ glass }).root.dataset.glass, "off");
 });
 
 test("glass follows cross-tab/bfcache updates and remains usable when persistence is blocked", () => {
   const s = boot();
-  s.data.set("vtoday-liquid-glass", "on");
+  s.data.set("vtoday-liquid-glass", "optics");
   s.listeners.storage({ key: "vtoday-liquid-glass" });
   assert.equal(s.api.liquidGlass(), true);
   s.data.delete("vtoday-liquid-glass");
@@ -306,10 +324,11 @@ test("glass text keeps contrast over the worst light/dark backdrop and assessmen
   for (const theme of ["light", "dark"]) {
     const base = theme === "light" ? light : darkTokens;
     const backdrop = theme === "light" ? "#000000" : "#ffffff";
-    const nav = mix(base.surface, backdrop, theme === "light" ? 0.88 : 0.92);
+    const navRim = mix(base.surface, backdrop, theme === "light" ? 0.64 : 0.66);
+    const nav = mix(base.surface, navRim, 0.6);
     const dialog = mix(base.surface, backdrop, 0.92);
     assert.ok(
-      contrast(mix(base.muted, base.ink, 0.8), nav) >= 4.5,
+      contrast(mix(base["nav-muted"], base.ink, 0.68), nav) >= 4.5,
       `${theme} inactive tabs`,
     );
     assert.ok(contrast(base.muted, dialog) >= 4.5, `${theme} dialog text`);
@@ -322,7 +341,7 @@ test("glass text keeps contrast over the worst light/dark backdrop and assessmen
       "#ff00ff",
     ]) {
       const p = { ...base, ...s.api.palette(accent, theme) };
-      const card = mix(base.surface, p.mint, 0.98);
+      const card = mix(base.surface, base.bg, 0.94);
       for (const role of [
         "ink",
         "muted",
