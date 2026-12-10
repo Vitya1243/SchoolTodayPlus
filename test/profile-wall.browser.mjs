@@ -45,6 +45,7 @@ let sentMessages = [],
   replyContract,
   sendGate,
   historyGate,
+  galleryPhotos,
   batchDeletes,
   editedMessage,
   voiceBytes;
@@ -159,7 +160,7 @@ test.beforeAll(async () => {
         if (url.searchParams.get("lastID") !== "21")
           throw new Error("Wrong message history cursor");
         await historyGate;
-        return html(messengerSource({ history: true }));
+        return html(messengerSource({ history: true, galleryPhotos }));
       }
       if (
         url.pathname === "/api/MessageApi/SendMessage" &&
@@ -256,6 +257,7 @@ test.beforeAll(async () => {
             deletableSent: !!batchDeletes,
             photoDeleted: batchDeletes?.includes("26"),
             read: receiptScenario?.outgoingRead ? [22] : [],
+            galleryPhotos,
           }),
         );
       }
@@ -357,7 +359,9 @@ test.beforeAll(async () => {
       ) {
         sourceFiles.set(url.pathname, (sourceFiles.get(url.pathname) || 0) + 1);
         return new Response(
-          url.pathname === "/sample/chat-picture.jpg" ? chatImage : image,
+          /^\/sample\/chat-(picture|gallery-\w+)\.jpg$/.test(url.pathname)
+            ? chatImage
+            : image,
           {
             headers: { "content-type": "application/octet-stream" },
           },
@@ -1952,6 +1956,132 @@ test("recipient picker uses the existing navigation motion and slides its active
   await expect.poll(() => pillAligned(2)).toBe(true);
   expect(await page.evaluate(() => window.recipientMoves)).toEqual(moves);
   expect(errors).toEqual([]);
+});
+
+test("chat photos share a chronological gallery across history pages", async ({
+  page,
+}, info) => {
+  const oldPhoto = "chat-gallery-old.jpg",
+    firstPhoto = "chat-gallery-first.jpg",
+    middlePhoto = "chat-gallery-middle.jpg",
+    secondInMessage = "chat-gallery-also.jpg",
+    repeatedPhoto = "chat-gallery-shared.jpg";
+  galleryPhotos = {
+    20: [oldPhoto],
+    21: [firstPhoto],
+    22: [middlePhoto, secondInMessage],
+    23: [repeatedPhoto],
+    24: [repeatedPhoto],
+  };
+  sentMessages = ["Перше повідомлення з фото", "Повторне фото"];
+  sourceFiles.clear();
+  let releaseHistory;
+  historyGate = new Promise((resolve) => {
+    releaseHistory = resolve;
+  });
+  try {
+    const errors = await login(page, false);
+    await page.getByRole("button", { name: "Інше", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Повідомлення", exact: true })
+      .click();
+    await page.locator(".other-conversation").first().click();
+    const repeated = page
+      .locator("[data-message-key='24']")
+      .getByRole("button", { name: "Відкрити фото: " + repeatedPhoto });
+    await repeated.click();
+    const gallery = page.getByRole("dialog", { name: "Перегляд фотографій" }),
+      counter = gallery.locator(".gallery-counter"),
+      pages = gallery.locator(".gallery-page"),
+      scroller = gallery.locator(".gallery-scroller");
+    await expect(counter).toHaveText("5 / 5");
+    await expect
+      .poll(() =>
+        pages
+          .last()
+          .locator("img")
+          .evaluate((node) => node.naturalWidth),
+      )
+      .toBe(1536);
+    expect(sourceFiles.get("/sample/" + repeatedPhoto)).toBe(1);
+    expect(sourceFiles.has("/sample/" + oldPhoto)).toBe(false);
+    expect(
+      await pages
+        .first()
+        .locator("img")
+        .evaluate((node) => node.naturalWidth),
+    ).toBeLessThan(1536);
+    const names = [
+      firstPhoto,
+      middlePhoto,
+      secondInMessage,
+      repeatedPhoto,
+      repeatedPhoto,
+    ];
+    expect(
+      await pages
+        .locator("img")
+        .evaluateAll((nodes) => nodes.map((node) => node.alt)),
+    ).toEqual(names);
+    const moveLeft = async (label) => {
+      await page.keyboard.press("ArrowLeft");
+      await expect(counter).toHaveText(label);
+    };
+    for (const position of [4, 3, 2, 1]) await moveLeft(`${position} / 5`);
+    await expect(
+      gallery.getByRole("button", { name: "Попередні фото" }),
+    ).toBeDisabled();
+    await capture(page, info, "messenger-gallery-older-loading");
+    releaseHistory();
+    await expect(counter).toHaveText("2 / 6");
+    await expect(pages.first().locator("img")).toHaveAttribute("alt", oldPhoto);
+    await expect
+      .poll(() =>
+        scroller.evaluate((node) =>
+          Math.round(node.scrollLeft / node.clientWidth),
+        ),
+      )
+      .toBe(1);
+    if (info.project.name === "chromium-phone") {
+      const touch = await page.context().newCDPSession(page);
+      const bounds = await scroller.boundingBox(),
+        startX = Math.round(bounds.width * 0.22),
+        y = Math.round(bounds.y + bounds.height * 0.5);
+      await touch.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: startX, y }],
+      });
+      for (let step = 1; step <= 8; step++)
+        await touch.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [{ x: startX + step * 25, y }],
+        });
+      await touch.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      });
+      await touch.detach();
+      await expect(counter).toHaveText("1 / 6");
+    } else await moveLeft("1 / 6");
+    await expect
+      .poll(() =>
+        pages
+          .first()
+          .locator("img")
+          .evaluate((node) => node.naturalWidth),
+      )
+      .toBe(1536);
+    await capture(page, info, "messenger-conversation-gallery");
+    await gallery.getByRole("button", { name: "Закрити фото" }).click();
+    await repeated.click();
+    await expect(counter).toHaveText("6 / 6");
+    expect(sourceFiles.get("/sample/" + repeatedPhoto)).toBe(1);
+    expect(errors).toEqual([]);
+  } finally {
+    releaseHistory?.();
+    historyGate = galleryPhotos = undefined;
+    sentMessages = [];
+  }
 });
 
 test("modern messenger reconciles server writes without remounting the conversation", async ({

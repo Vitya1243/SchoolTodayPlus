@@ -408,7 +408,7 @@ export function renderMessenger(
     );
     older.setAttribute("role", "status");
     older.hidden = true;
-    let loadingHistory = false;
+    let loadingHistory;
     let all = [...(model.messages || [])],
       live = model,
       moreId = model.loadMoreId,
@@ -878,9 +878,59 @@ export function renderMessenger(
           ? [node]
           : mediaNodes(node.children),
       );
+    const photosIn = (message) =>
+      mediaNodes(message.content.tree)
+        .filter((item) => item.type === "image" || item.mediaType === "image")
+        .map((item) => ({
+          ...item,
+          mediaType: "image",
+          label: item.label || item.alt || "Фото",
+        }));
+    const galleryMessages = () =>
+      ordered().filter(
+        ({ key }) => !pendingDeletion.has(key) && !deleted.has(key),
+      );
+    function photoGallery(key, photoIndex) {
+      const messages = galleryMessages(),
+        files = [];
+      let index = -1,
+        oldest;
+      for (const message of messages) {
+        const photos = photosIn(message);
+        if (!photos.length) continue;
+        oldest ??= message.key;
+        if (message.key === key && photoIndex < photos.length)
+          index = files.length + photoIndex;
+        files.push(...photos);
+      }
+      if (index < 0 || !files[index]) return null;
+      return {
+        files,
+        index,
+        earlier: {
+          available: () => root.isConnected && !!moreId,
+          async load() {
+            await loadOlder();
+            if (!root.isConnected) return [];
+            const current = galleryMessages(),
+              boundary = current.findIndex((message) => message.key === oldest);
+            if (boundary <= 0) return [];
+            const previous = [];
+            for (const message of current.slice(0, boundary)) {
+              const photos = photosIn(message);
+              if (!photos.length) continue;
+              if (!previous.length) oldest = message.key;
+              previous.push(...photos);
+            }
+            return previous;
+          },
+        },
+      };
+    }
     function messageBody(message, filesOnly = false) {
       const content = message.content;
       const attachments = mediaNodes(content.tree);
+      let photoIndex = 0;
       const view = preview(
         filesOnly ? { ...content, tree: attachments } : content,
         {
@@ -895,24 +945,14 @@ export function renderMessenger(
           attachment:
             actions.attachment &&
             ((file) => {
-              const photos = attachments
-                .filter(
-                  (item) => item.mediaType === "image" || item.type === "image",
-                )
-                .map((item) => ({
-                  ...item,
-                  mediaType: "image",
-                  label: item.label || item.alt || "Фото",
-                }));
-              const tile = actions.attachment(
-                file,
-                file.mediaType === "image" ? photos : undefined,
-                { chatPhoto: file.mediaType === "image" },
-              );
-              if (file.mediaType === "image") {
-                if (photoObserver) photoObserver.observe(tile);
-                else tile.prepareThumbnail?.(60, "image");
-              }
+              if (file.mediaType !== "image") return actions.attachment(file);
+              const index = photoIndex++;
+              const tile = actions.attachment(file, undefined, {
+                chatPhoto: true,
+                photoGallery: () => photoGallery(message.key, index),
+              });
+              if (photoObserver) photoObserver.observe(tile);
+              else tile.prepareThumbnail?.(60, "image");
               return tile;
             }),
         },
@@ -1624,41 +1664,48 @@ export function renderMessenger(
           selected.delete(key);
       updateSelection();
     }
-    async function loadOlder() {
-      if (!moreId || loadingHistory) return;
-      loadingHistory = true;
+    function loadOlder() {
+      if (loadingHistory) return loadingHistory;
+      if (!moreId) return;
       older.hidden = false;
       const sourcePage = moreId;
-
-      try {
-        const next = await actions.readResource(moreId);
-        if (model.threadId && next.threadId && next.threadId !== model.threadId)
-          throw Error("Невідповідна розмова");
-        const ids = new Set(all.map((m) => m.key));
-        const previous = (next.messages || []).filter(
-          (message) => !ids.has(message.key) && !deleted.has(message.key),
-        );
-        for (const message of previous)
-          historyPages.set(message.key, sourcePage);
-        const anchor = [...stream.children].find(
-          (node) =>
-            node.getBoundingClientRect().bottom >
-            history.getBoundingClientRect().top,
-        );
-        const top = anchor?.getBoundingClientRect().top;
-        all.push(...previous);
-        moreId = next.loadMoreId === sourcePage ? null : next.loadMoreId;
-        older.hidden = true;
-        draw();
-        if (anchor?.isConnected)
-          history.scrollTop += anchor.getBoundingClientRect().top - top;
-      } catch {
-        note.textContent =
-          "Не вдалося завантажити попередні повідомлення. Спробуй ще раз.";
-      } finally {
-        loadingHistory = false;
-        older.hidden = true;
-      }
+      loadingHistory = actions
+        .readResource(sourcePage)
+        .then((next) => {
+          if (
+            model.threadId &&
+            next.threadId &&
+            next.threadId !== model.threadId
+          )
+            throw Error("Невідповідна розмова");
+          const ids = new Set(all.map((m) => m.key));
+          const previous = (next.messages || []).filter(
+            (message) => !ids.has(message.key) && !deleted.has(message.key),
+          );
+          for (const message of previous)
+            historyPages.set(message.key, sourcePage);
+          const anchor = [...stream.children].find(
+            (node) =>
+              node.getBoundingClientRect().bottom >
+              history.getBoundingClientRect().top,
+          );
+          const top = anchor?.getBoundingClientRect().top;
+          all.push(...previous);
+          moreId = next.loadMoreId === sourcePage ? null : next.loadMoreId;
+          older.hidden = true;
+          draw();
+          if (anchor?.isConnected)
+            history.scrollTop += anchor.getBoundingClientRect().top - top;
+        })
+        .catch(() => {
+          note.textContent =
+            "Не вдалося завантажити попередні повідомлення. Спробуй ще раз.";
+        })
+        .finally(() => {
+          loadingHistory = null;
+          older.hidden = true;
+        });
+      return loadingHistory;
     }
     function drawFiles() {
       fileList.replaceChildren();

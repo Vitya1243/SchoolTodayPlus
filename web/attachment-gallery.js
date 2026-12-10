@@ -12,6 +12,7 @@ export function openAttachmentGallery({
   onClose,
   touch = false,
   presentation,
+  earlier,
   errorText = () => "Не вдалося завантажити фото. Перевір з’єднання.",
 }) {
   const dialog = el(
@@ -33,9 +34,9 @@ export function openAttachmentGallery({
       async () => {
         const at = current;
         try {
-          const entry =
-            prepared.get(at) || (await load(photos[at], 100, "gallery"));
-          if (alive()) save(entry, photos[at]);
+          const photo = photoAt(at);
+          const entry = prepared.get(at) || (await load(photo, 100, "gallery"));
+          if (alive()) save(entry, photo);
         } catch {
           status.textContent = "Не вдалося завантажити оригінал.";
         }
@@ -101,14 +102,29 @@ export function openAttachmentGallery({
   }
   const status = el("p", "", "attachment-status gallery-status");
   status.setAttribute("role", "status");
-  let current = Math.max(0, Math.min(index, photos.length - 1)),
+  const earlierButton =
+    earlier && button("Попередні фото", () => loadEarlier(), "text-button");
+  if (earlierButton) {
+    earlierButton.hidden = true;
+    header.insertBefore(earlierButton, zoom);
+  }
+  // Older pages get negative indexes. Existing photo loads, zoom and the
+  // selection keep their identity when more of the conversation is discovered.
+  let first = 0,
+    current = Math.max(0, Math.min(index, photos.length - 1)),
     closed = false,
     raf = null,
     zoomed = false,
-    preloadVersion = 0;
+    preloadVersion = 0,
+    loadingEarlier = false,
+    attemptedEarlier;
+  const photoAt = (at) => photos[at - first],
+    last = () => first + photos.length - 1,
+    scrollOffset = (at) => (at - first) * scroller.clientWidth;
   const prepared = new Map(),
-    preparing = new Map();
-  const smallGallery = photos.length <= 10;
+    preparing = new Map(),
+    pages = new Map();
+  const smallGallery = !earlier && photos.length <= 10;
   const limits = { count: 12, bytes: 64_000_000, pixels: 40_000_000 };
   const alive = () => !closed && active();
   let dragAnimation = null,
@@ -198,37 +214,75 @@ export function openAttachmentGallery({
       })
       .catch(() => {});
   }
-  const pages = photos.map((photo, i) => {
+  function createPage(photo, at) {
     const page = el("div", undefined, "gallery-page"),
       image = el("img");
     page.setAttribute("role", "group");
-    page.setAttribute("aria-label", `${i + 1} з ${photos.length}`);
-    image.alt = photo.label || `Фото ${i + 1}`;
+    image.alt = photo.label || "Фото";
     image.decoding = "async";
     image.draggable = false;
     const small = thumbnail(photo);
     if (small) image.src = small;
     else image.hidden = true;
     page.append(image);
-    scroller.append(page);
     page.addEventListener("dblclick", (event) => {
       event.preventDefault();
-      if (i === current) toggleZoom();
+      if (at === current) toggleZoom();
     });
-    return { page, image, original: null };
-  });
+    pages.set(at, { page, image });
+    return page;
+  }
+  for (const [at, photo] of photos.entries())
+    scroller.append(createPage(photo, at));
+  function updatePageLabels() {
+    for (const [at, { page }] of pages)
+      page.setAttribute("aria-label", `${at - first + 1} з ${photos.length}`);
+  }
+  updatePageLabels();
+  function updateCounter() {
+    counter.textContent = `${current - first + 1} / ${photos.length}`;
+    if (earlierButton)
+      earlierButton.hidden = current !== first || !earlier.available();
+  }
+  async function loadEarlier() {
+    if (loadingEarlier || !earlier?.available()) return;
+    loadingEarlier = true;
+    earlierButton.disabled = true;
+    earlierButton.setAttribute("aria-busy", "true");
+    try {
+      const previous = await earlier.load();
+      if (!alive() || !previous.length) return;
+      const width = scroller.clientWidth,
+        left = scroller.scrollLeft,
+        newPages = document.createDocumentFragment();
+      first -= previous.length;
+      photos.unshift(...previous);
+      previous.forEach((photo, i) =>
+        newPages.append(createPage(photo, first + i)),
+      );
+      scroller.prepend(newPages);
+      scroller.scrollLeft = left + previous.length * width;
+      updatePageLabels();
+      if (current === first + previous.length) preload(current);
+    } finally {
+      loadingEarlier = false;
+      earlierButton.disabled = false;
+      earlierButton.removeAttribute("aria-busy");
+      if (alive()) updateCounter();
+    }
+  }
   function toggleZoom() {
     zoomed = !zoomed;
     scroller.classList.toggle("gallery-zoomed", zoomed);
-    pages[current].page.classList.toggle("photo-zoomed", zoomed);
+    pages.get(current).page.classList.toggle("photo-zoomed", zoomed);
     zoom.setAttribute("aria-pressed", String(zoomed));
     zoom.setAttribute(
       "aria-label",
       zoomed ? "Зменшити фото" : "Збільшити фото",
     );
     if (!zoomed) {
-      pages[current].page.scrollTo(0, 0);
-      scroller.scrollLeft = current * scroller.clientWidth;
+      pages.get(current).page.scrollTo(0, 0);
+      scroller.scrollLeft = scrollOffset(current);
     }
   }
   function resetZoom() {
@@ -238,14 +292,14 @@ export function openAttachmentGallery({
     const entry = prepared.get(at);
     if (!entry) return;
     prepared.delete(at);
-    pages[at].original = null;
-    const small = thumbnail(photos[at]);
+    const { image } = pages.get(at);
+    const small = thumbnail(photoAt(at));
     if (small) {
-      pages[at].image.src = small;
-      pages[at].image.hidden = false;
+      image.src = small;
+      image.hidden = false;
     } else {
-      pages[at].image.removeAttribute("src");
-      pages[at].image.hidden = true;
+      image.removeAttribute("src");
+      image.hidden = true;
     }
     URL.revokeObjectURL(entry.url);
   }
@@ -277,12 +331,13 @@ export function openAttachmentGallery({
     if (preparing.has(at)) {
       // Promote a queued neighbour when it becomes the selected photo. The
       // underlying byte queue is singleflight, so this does not fetch twice.
-      if (priority >= 90) load(photos[at], priority, "gallery").catch(() => {});
+      if (priority >= 90)
+        load(photoAt(at), priority, "gallery").catch(() => {});
       return preparing.get(at);
     }
     const task = (async () => {
       const source = await load(
-        photos[at],
+        photoAt(at),
         priority,
         priority >= 90 ? "gallery" : "gallery-neighbor",
       );
@@ -309,53 +364,57 @@ export function openAttachmentGallery({
         pixels: probe.naturalWidth * probe.naturalHeight,
       };
       prepared.set(at, entry);
-      pages[at].original = url;
-      pages[at].image.src = url;
-      pages[at].image.hidden = false;
+      const { image } = pages.get(at);
+      image.src = url;
+      image.hidden = false;
       trim();
       return entry;
     })().finally(() => preparing.delete(at));
     preparing.set(at, task);
     return task;
   }
+  async function preload(at) {
+    const upcoming = smallGallery
+      ? photos
+          .map((_, i) => i)
+          .filter((i) => i !== at)
+          .sort((a, b) => Math.abs(a - at) - Math.abs(b - at))
+      : [at + 1, at - 1].filter((i) => photoAt(i));
+    const token = ++preloadVersion;
+    // One background decode at a time; selection keeps the foreground slot.
+    for (const i of upcoming) {
+      if (!alive() || token !== preloadVersion || current !== at) return;
+      const entry = await ensure(i).catch(() => null);
+      if (entry && !prepared.has(i)) return;
+    }
+  }
   function select(next) {
-    next = Math.max(0, Math.min(next, photos.length - 1));
+    next = Math.max(first, Math.min(next, last()));
     if (next !== current) {
       resetZoom();
       current = next;
     }
-    counter.textContent = `${current + 1} / ${photos.length}`;
+    updateCounter();
     const at = current;
+    if (at === first && attemptedEarlier !== at && earlier?.available()) {
+      attemptedEarlier = at;
+      void loadEarlier();
+    }
     status.textContent = prepared.has(at) ? "" : "Завантаження оригіналу…";
     ensure(at, 100)
       .then((entry) => {
         if (!alive() || current !== at || !entry) return;
         dialog.dataset.url = entry.url;
         status.textContent = "";
-        const upcoming = smallGallery
-          ? photos
-              .map((_, i) => i)
-              .filter((i) => i !== at)
-              .sort((a, b) => Math.abs(a - at) - Math.abs(b - at))
-          : [at + 1, at - 1].filter((i) => photos[i]);
-        const token = ++preloadVersion;
-        (async () => {
-          // One background decode at a time; selecting a photo still has the
-          // foreground request slot. Stop speculative work when a limit is hit.
-          for (const i of upcoming) {
-            if (!alive() || token !== preloadVersion) return;
-            const preparedEntry = await ensure(i).catch(() => null);
-            if (preparedEntry && !prepared.has(i)) return;
-          }
-        })().catch(() => {});
+        void preload(at);
       })
       .catch((error) => {
         if (alive() && current === at)
           status.textContent =
-            (thumbnail(photos[at]) ? "Показано мініатюру. " : "") +
+            (thumbnail(photoAt(at)) ? "Показано мініатюру. " : "") +
             errorText(error);
       });
-    pages[at].image.onerror = () => {
+    pages.get(at).image.onerror = () => {
       if (alive() && current === at)
         status.textContent =
           "Не вдалося показати фото. Можна завантажити оригінал.";
@@ -367,7 +426,8 @@ export function openAttachmentGallery({
       if (zoomed || raf !== null) return;
       raf = requestAnimationFrame(() => {
         raf = null;
-        const next = Math.round(scroller.scrollLeft / scroller.clientWidth);
+        const next =
+          first + Math.round(scroller.scrollLeft / scroller.clientWidth);
         if (next !== current) select(next);
       });
     },
@@ -378,21 +438,18 @@ export function openAttachmentGallery({
       event.preventDefault();
       resetZoom();
       scroller.scrollTo({
-        left:
+        left: scrollOffset(
           Math.max(
-            0,
-            Math.min(
-              current + (event.key === "ArrowRight" ? 1 : -1),
-              photos.length - 1,
-            ),
-          ) * scroller.clientWidth,
+            first,
+            Math.min(current + (event.key === "ArrowRight" ? 1 : -1), last()),
+          ),
+        ),
         behavior: "smooth",
       });
     }
   });
   const resize = () => {
-    if (alive() && !zoomed)
-      scroller.scrollLeft = current * scroller.clientWidth;
+    if (alive() && !zoomed) scroller.scrollLeft = scrollOffset(current);
   };
   window.addEventListener("resize", resize);
   dialog.addEventListener(
@@ -422,7 +479,7 @@ export function openAttachmentGallery({
   dialog.showModal();
   animatePhoto(false);
   if (touch) dialog.focus({ preventScroll: true });
-  scroller.scrollLeft = current * scroller.clientWidth;
+  scroller.scrollLeft = scrollOffset(current);
   select(current);
   return dialog;
 }

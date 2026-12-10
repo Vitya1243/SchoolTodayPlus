@@ -313,7 +313,9 @@ export function createAttachments({
     const dialog = openAttachmentGallery({
       photos,
       touch: input.touch(),
-      index: photos.findIndex((f) => fileKey(f) === fileKey(file)),
+      index:
+        record.index ?? photos.findIndex((f) => fileKey(f) === fileKey(file)),
+      earlier: record.earlier,
       load,
       save,
       errorText: failureText,
@@ -336,7 +338,7 @@ export function createAttachments({
   function renderFile(
     file,
     record = { files: [file] },
-    { chatPhoto = false } = {},
+    { chatPhoto = false, photoGallery } = {},
   ) {
     const root = el(
         "span",
@@ -411,7 +413,7 @@ export function createAttachments({
       e.stopPropagation();
       if (!active(scope, epoch)) return;
       if (file.mediaType === "image") {
-        gallery(record, file);
+        gallery(photoGallery?.() ?? record, file);
         return;
       }
       let tab =
