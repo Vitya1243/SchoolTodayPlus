@@ -120,6 +120,7 @@
   z-index: 0;
 }
 :root[data-liquid] .other-ui .chat-input-line {
+  padding: 4px 6px;
   border-radius: 25px;
   box-shadow:
     var(--liquid-rim),
@@ -225,6 +226,10 @@
   box-shadow: inset 0 1px 0 var(--liquid-paper-light);
 }
 :root[data-liquid] .other-ui .chat-input-line textarea {
+  align-self: center;
+  min-height: 34px;
+  padding: 6px 11px;
+  border-radius: 16px;
   background-color: color-mix(in srgb, var(--surface) 58%, transparent);
 }
 :root[data-liquid] #login :is(.login-field input, .login-submit) {

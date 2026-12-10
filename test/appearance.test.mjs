@@ -34,6 +34,37 @@ test("a rounded glass map leaves the centre and exterior clear and masks corners
   assert.ok(coverage(sheet, 4, 95) > 128);
 });
 
+test("continuous glass carries coverage through the centre and joins opposing rays smoothly", () => {
+  for (const [profile, height, radius, rim, depth] of [
+    ["dock", 56, 28, 27, 49],
+    ["diary", 132, 16, 23, 41],
+    ["composer", 48, 24, 23, 41],
+  ]) {
+    const image = lensPixels(390, height, radius, rim, depth, profile);
+    const sample = (x, y) => {
+      const i = (y * image.columns + x) * 4;
+      return [...image.pixels.subarray(i, i + 3)];
+    };
+    assert.deepEqual(sample(0, 0), [128, 128, 0]);
+    const x = 195;
+    const centre = height / 2;
+    assert.equal(sample(x, centre)[2], 255, profile);
+    assert.ok(sample(x, 6)[1] > 165, profile);
+    let previous = sample(x, 7)[1];
+    for (let y = 8; y < height - 7; y++) {
+      const [, shift, coverage] = sample(x, y);
+      assert.equal(coverage, 255, profile);
+      assert.ok(previous >= shift && previous - shift <= 6, profile);
+      assert.ok(
+        Math.abs(shift + sample(x, height - 1 - y)[1] - 256) <= 1,
+        profile,
+      );
+      previous = shift;
+    }
+    if (profile === "dock") assert.ok(sample(x, centre - 6)[1] > 133);
+  }
+});
+
 test("diary density applies before paint, persists, validates and resets independently of account data", () => {
   const s = boot();
   assert.equal(s.api.diaryScale(), 85);

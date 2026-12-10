@@ -478,8 +478,14 @@ test.describe("Liquid Glass at high pixel density", () => {
       const header = view.querySelector(".diary-top").getBoundingClientRect();
       view.style.minHeight = innerHeight + 180 + "px";
       for (const [index, top] of [nav.top - 40, header.top - 30].entries()) {
-        const strip = document.createElement("div");
-        strip.className = "lesson-card liquid-test-scene";
+        // These samples have no card or component classes. The first is an
+        // ordinary button, which the old WebKit scene allowlist missed.
+        const strip = document.createElement(index ? "div" : "button");
+        strip.className = "liquid-test-scene";
+        if (!index) {
+          strip.type = "button";
+          strip.textContent = "Кнопка під склом";
+        }
         const edge = (offset) =>
           `calc(${nav.top - top + 14 + offset}px + var(--probe-shift, 0px))`;
         const bands = index ? "#073250 0 40px, #fbb45c 40px 76px, " : "";
@@ -493,7 +499,7 @@ test.describe("Liquid Glass at high pixel density", () => {
           height: nav.bottom - top + 30 + "px",
           border: "0",
           borderRadius: "0",
-          background: `linear-gradient(to bottom, ${bands}#073250 0 ${edge(0)}, #fbb45c ${edge(0)} ${edge(26)}, #073250 ${edge(26)})`,
+          background: `linear-gradient(to bottom, ${bands}#073250 0 ${edge(0)}, #fbb45c ${edge(0)} ${edge(9)}, #073250 ${edge(9)} ${edge(17)}, #fbb45c ${edge(17)} ${edge(26)}, #073250 ${edge(26)})`,
         });
         view.append(strip);
       }
@@ -593,6 +599,41 @@ test.describe("Liquid Glass at high pixel density", () => {
       return difference(await pixels(before, clip), await pixels(after, clip));
     }
     expect(await opticalDifference()).toBeGreaterThan(0.065);
+    const innerPanelDifference = async (lens, region) => {
+      const painted = await frame();
+      await bypass(lens, true);
+      const flat = await frame();
+      await bypass(lens, false);
+      return difference(
+        await pixels(painted, region),
+        await pixels(flat, region),
+        8,
+      );
+    };
+    const dockBox = await nav.boundingBox();
+    expect(
+      await innerPanelDifference(nav, {
+        left: Math.ceil(dockBox.x + 28),
+        top: Math.round(dockBox.y + dockBox.height / 2 - 7),
+        width: Math.floor(dockBox.width / 2 - 35),
+        height: 14,
+      }),
+      "the button refracts within the dock’s centre band",
+    ).toBeGreaterThan(0.006);
+    await expect(diaryBar).toHaveAttribute(
+      "data-liquid-filter",
+      native ? "backdrop" : "pane",
+    );
+    const diaryBox = await diaryBar.boundingBox();
+    expect(
+      await innerPanelDifference(diaryBar, {
+        left: Math.ceil(diaryBox.x + diaryBox.width * 0.56),
+        top: Math.ceil(diaryBox.y + 7),
+        width: Math.floor(diaryBox.width * 0.35),
+        height: 44,
+      }),
+      "the diary lens refracts unclassified content",
+    ).toBeGreaterThan(0.008);
     await capture(page, info, "liquid-glass-refraction");
     const material = await navStyle();
     // Switch directions on consecutive frames. The lens definition belongs
@@ -721,6 +762,19 @@ test.describe("Liquid Glass at high pixel density", () => {
     const composer = page.locator(".chat-input-line");
     const input = composer.getByRole("textbox");
     await expect(input).toBeVisible();
+    const inputFits = () =>
+      input.evaluate((field) => {
+        const line = field.parentElement.getBoundingClientRect();
+        const control = field.getBoundingClientRect();
+        return Math.min(
+          control.left - line.left,
+          line.right - control.right,
+          control.top - line.top,
+          line.bottom - control.bottom,
+        );
+      });
+    await expect.poll(inputFits).toBeGreaterThanOrEqual(4);
+    expect((await input.boundingBox()).height).toBeLessThan(39);
     await expect(composer).not.toHaveCSS("backdrop-filter", "none");
     await composer.evaluate(async (node) => {
       const animations = [];
@@ -905,6 +959,7 @@ test.describe("Liquid Glass at high pixel density", () => {
     await expect.poll(distanceFromControls).toBeCloseTo(8, 0);
     await input.fill("Кілька\nрядків\nдля\nперевірки поля");
     await expect.poll(distanceFromControls).toBeCloseTo(8, 0);
+    await expect.poll(inputFits).toBeGreaterThanOrEqual(4);
     await page.evaluate(() => {
       const viewport = window.visualViewport;
       Object.defineProperty(viewport, "height", {

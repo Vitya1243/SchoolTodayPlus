@@ -3,6 +3,7 @@ import {
   glassMirror,
   glassSources,
   updateGlassMirror,
+  visiblePiece,
 } from "./liquid-mirror.js";
 
 const namespace = "http://www.w3.org/2000/svg";
@@ -157,41 +158,24 @@ function canvasImage(image) {
   return new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
 }
 
-function lensImages(lens, radius, strong, native) {
+function lensImages(lens, radius, profile, native) {
   const image = lensPixels(
     lens.width,
     lens.height,
     radius,
-    strong ? 27 : 23,
-    strong ? 49 : 41,
+    profile === "dock" ? 27 : 23,
+    profile === "dock" ? 49 : 41,
+    profile,
   );
   const rays = canvasImage(image);
   if (native) return Promise.all([rays]);
-  // Blue already encodes the exact coverage of the curved bevel. Mask after
-  // displacement so the flat centre and the panel silhouette remain intact.
+  // Apply the same optical coverage after displacement in WebKit.
   const pixels = new Uint8ClampedArray(image.pixels.length);
   for (let i = 0; i < pixels.length; i += 4) {
     pixels.fill(255, i, i + 3);
     pixels[i + 3] = image.pixels[i + 2];
   }
   return Promise.all([rays, canvasImage({ ...image, pixels })]);
-}
-
-function visiblePiece(node, chat, chatBox) {
-  const box = node.getBoundingClientRect();
-  if (!box.width || !box.height) return null;
-  const clip =
-    chatBox && chat.contains(node)
-      ? {
-          left: Math.max(box.left, chatBox.left),
-          right: Math.min(box.right, chatBox.right),
-          top: Math.max(box.top, chatBox.top),
-          bottom: Math.min(box.bottom, chatBox.bottom),
-        }
-      : box;
-  return clip.left < clip.right && clip.top < clip.bottom
-    ? { node, box, clip }
-    : null;
 }
 
 export function installLiquidGlass() {
@@ -227,6 +211,7 @@ export function installLiquidGlass() {
 
 function mount(native) {
   const view = document.getElementById("view");
+  const shell = view.closest(".app-shell");
   const viewport = window.visualViewport;
   const defs = svg("defs", {});
   const bank = svg(
@@ -240,7 +225,7 @@ function mount(native) {
     nearby = new Set(),
     revisions = new WeakMap();
   let targets = [],
-    sources = new Set(),
+    sources = new Map(),
     chat = null,
     frame = 0,
     dirty = true,
@@ -261,12 +246,12 @@ function mount(native) {
         { rootMargin: "150px" },
       );
 
-  function mapFor(lens, radius, strong) {
-    const key = [lens.width, lens.height, radius, strong].join("/");
+  function mapFor(lens, radius, profile) {
+    const key = [lens.width, lens.height, radius, profile].join("/");
     if (assets.has(key)) return assets.get(key);
     const entry = {};
     assets.set(key, entry);
-    lensImages(lens, radius, strong, native)
+    lensImages(lens, radius, profile, native)
       .then(async (blobs) => {
         if (blobs.some((blob) => !blob) || stopped || assets.get(key) !== entry)
           return;
@@ -312,13 +297,17 @@ function mount(native) {
     targets = next;
     if (!intersect) return;
     chat = view.querySelector(".chat-history");
-    const fresh = new Set(glassSources(view));
-    for (const node of sources) {
+    const fresh = glassSources(
+      shell,
+      shell.querySelectorAll(primarySelector + ", dialog"),
+    );
+    for (const node of sources.keys()) {
       if (fresh.has(node)) continue;
       intersect.unobserve(node);
       nearby.delete(node);
     }
-    for (const node of fresh) if (!sources.has(node)) intersect.observe(node);
+    for (const node of fresh.keys())
+      if (!sources.has(node)) intersect.observe(node);
     sources = fresh;
   }
 
@@ -329,12 +318,14 @@ function mount(native) {
     }
     const active = new Set(),
       liveAssets = new Set();
-    const chatBox = chat?.getBoundingClientRect();
+    const bounds = new Map();
     const pieces = native
       ? []
       : [...nearby]
-          .filter((node) => node.isConnected)
-          .map((node) => visiblePiece(node, chat, chatBox))
+          .map((node) => sources.get(node))
+          .filter((source) => source?.node.isConnected)
+          .sort((a, b) => a.z - b.z || a.order - b.order)
+          .map((source) => visiblePiece(source, bounds))
           .filter(Boolean);
     // Read all geometry first. Writes on panes cannot affect the source layout.
     const lenses = targets
@@ -363,7 +354,15 @@ function mount(native) {
       })
       .filter(Boolean);
     for (const { node, size, box, tint, radius } of lenses) {
-      const asset = mapFor(size, radius, node.id === "navigation");
+      const profile =
+        node.id === "navigation"
+          ? "dock"
+          : node.matches(".diary-top")
+            ? "diary"
+            : node.matches(".chat-input-line")
+              ? "composer"
+              : undefined;
+      const asset = mapFor(size, radius, profile);
       liveAssets.add(asset);
       if (!asset.urls) continue;
       let pane = panes.get(node);
@@ -397,7 +396,7 @@ function mount(native) {
           pane.layer.style.setProperty("--liquid-pane-tint", tint);
           pane.tint = tint;
         }
-        updateGlassMirror(pane, view, pieces, box, revisions);
+        updateGlassMirror(pane, shell, pieces, box, revisions);
       }
       active.add(node);
     }
@@ -474,13 +473,21 @@ function mount(native) {
   const changes = new MutationObserver((records) => {
     for (const record of records) {
       if (record.target.closest?.(".liquid-pane")) continue;
+      if (
+        record.type === "childList" &&
+        [...record.addedNodes, ...record.removedNodes].every((node) =>
+          node.matches?.(".liquid-pane"),
+        )
+      )
+        continue;
       if (!native) invalidate(record.target);
-      if (record.type === "childList") dirty = true;
+      if (record.type === "childList" || record.attributeName === "hidden")
+        dirty = true;
       schedule();
     }
   });
   changes.observe(
-    view,
+    native ? view : shell,
     native
       ? { childList: true, subtree: true }
       : {
@@ -488,7 +495,17 @@ function mount(native) {
           characterData: true,
           subtree: true,
           attributes: true,
-          attributeFilter: ["class", "style", "src", "hidden", "aria-checked"],
+          attributeFilter: [
+            "class",
+            "style",
+            "src",
+            "hidden",
+            "checked",
+            "disabled",
+            "aria-checked",
+            "aria-pressed",
+            "aria-selected",
+          ],
         },
   );
   const dialogs = new MutationObserver(reset);
@@ -506,7 +523,9 @@ function mount(native) {
     schedule();
   };
   if (!native) {
-    view.addEventListener("load", mediaLoaded, true);
+    shell.addEventListener("load", mediaLoaded, true);
+    shell.addEventListener("input", mediaLoaded, true);
+    shell.addEventListener("change", mediaLoaded, true);
     document.addEventListener("scroll", schedule, {
       passive: true,
       capture: true,
@@ -528,7 +547,9 @@ function mount(native) {
       changes.disconnect();
       dialogs.disconnect();
       drag.disconnect();
-      view.removeEventListener("load", mediaLoaded, true);
+      shell.removeEventListener("load", mediaLoaded, true);
+      shell.removeEventListener("input", mediaLoaded, true);
+      shell.removeEventListener("change", mediaLoaded, true);
       document.removeEventListener("scroll", schedule, true);
       viewport?.removeEventListener("resize", schedule);
       if (!native) viewport?.removeEventListener("scroll", schedule);

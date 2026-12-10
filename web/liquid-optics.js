@@ -1,6 +1,5 @@
 // Trace a normally incident ray through a rounded glass rim. Red and green
-// encode its movement. Blue is coverage, used to preserve the original scene
-// at the silhouette and in the flat centre of the lens.
+// encode its movement. Blue is coverage of the optical surface.
 export const displacement = 96;
 
 function smoothstep(value) {
@@ -8,7 +7,27 @@ function smoothstep(value) {
   return t * t * (3 - 2 * t);
 }
 
-export function lensPixels(width, height, radius, rim, depth) {
+function traceRay(distance, rim, depth) {
+  if (distance >= rim) return 0;
+  const t = 1 - Math.max(0, distance) / rim;
+  const slope = t / Math.sqrt(Math.max(0.03, 1 - t * t));
+  const incidence = Math.atan(slope);
+  const transmission = Math.asin(Math.sin(incidence) / 1.46);
+  return depth * Math.tan(incidence - transmission);
+}
+
+function surfaceRay(distance, rim, depth, reach, innerDepth) {
+  // The bevel joins a much shallower curve. Both carry a displacement
+  // through the same index of refraction and go smoothly to zero.
+  return (
+    (traceRay(distance, rim, depth) * smoothstep((rim - distance) / 6) +
+      traceRay(distance, reach, innerDepth) *
+        smoothstep((reach - distance) / 8)) *
+    smoothstep((distance - 1) / 5)
+  );
+}
+
+export function lensPixels(width, height, radius, rim, depth, profile) {
   const resolution = Math.min(1, 512 / Math.max(width, height)),
     columns = Math.max(1, Math.round(width * resolution)),
     rows = Math.max(1, Math.round(height * resolution));
@@ -18,6 +37,20 @@ export function lensPixels(width, height, radius, rim, depth) {
   const corners = (Array.isArray(radius) ? radius : Array(4).fill(radius)).map(
     (corner) => Math.min(corner, halfX, halfY),
   );
+  const reach =
+    profile === "diary"
+      ? Math.max(rim, height * 0.61)
+      : Math.max(rim, height * 0.84);
+  const innerDepth = profile === "dock" ? 8 : 6;
+  const ray = (d) => surfaceRay(d, rim, depth, reach, innerDepth);
+  const axis = (count, span) =>
+    Array.from({ length: count }, (_, i) => {
+      const d = ((i + 0.5) * span) / count;
+      return ray(d) - ray(span - d);
+    });
+  const axisX = profile && axis(columns, width);
+  const axisY = profile && axis(rows, height);
+  const units = 255 / displacement;
 
   for (let y = 0; y < rows; y++) {
     const py = ((y + 0.5) * height) / rows - halfY;
@@ -33,13 +66,18 @@ export function lensPixels(width, height, radius, rim, depth) {
       let bendX = 0,
         bendY = 0,
         weight = 0;
-      if (distance > 1 && distance < rim) {
-        const t = 1 - distance / rim,
-          slope = t / Math.sqrt(Math.max(0.03, 1 - t * t)),
-          incidence = Math.atan(slope),
-          transmission = Math.asin(Math.sin(incidence) / 1.46),
-          shift =
-            (depth * Math.tan(incidence - transmission) * 255) / displacement,
+      if (profile && distance > 0) {
+        // Superpose the two sides of each axis. Their rays meet continuously
+        // at the centre and don't flip abruptly across equal-distance lines.
+        const arc = smoothstep(ox / 8) * smoothstep(oy / 8);
+        const radial = arc ? (arc * ray(distance)) / length : 0;
+        bendX = (axisX[x] * (1 - arc) - radial * ox * Math.sign(px)) * units;
+        bendY = (axisY[y] * (1 - arc) - radial * oy * Math.sign(py)) * units;
+        // Clip only the silhouette. The ray field itself controls the taper,
+        // so the centre has no second, unwarped image blended over the scene.
+        weight = smoothstep(distance / 2);
+      } else if (distance > 1 && distance < rim) {
+        const shift = (traceRay(distance, rim, depth) * 255) / displacement,
           nx = length ? ox / length : Number(qx > qy),
           ny = length ? oy / length : Number(qy >= qx);
         bendX = nx * shift * -Math.sign(px);

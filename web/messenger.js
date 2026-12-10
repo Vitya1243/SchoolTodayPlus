@@ -1880,8 +1880,7 @@ export function renderMessenger(
         (!entry.value.trim() && !files.length) ||
         actions.canSend?.() === false;
       entry.style.height = "auto";
-      entry.style.height =
-        Math.min(112, Math.max(40, entry.scrollHeight)) + "px";
+      entry.style.height = Math.min(112, entry.scrollHeight) + "px";
     }
     async function sendMessage(retry) {
       if (sending) return;
