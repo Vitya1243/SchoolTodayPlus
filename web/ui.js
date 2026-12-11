@@ -1,4 +1,5 @@
 import { isHiddenSection } from "./other-availability.js";
+import { capsuleGesture } from "./nav-gesture.js";
 export const labels = {
   daybook: "Щоденник",
   diary: "Успішність",
@@ -195,9 +196,10 @@ export function updateBottomNav(nav, sections, current) {
       id !== "other" && !sections?.some((s) => s.id === id && s.available);
   }
 }
-function bindNavigationTap(nav, activate) {
+function bindNavigationTap(nav, lens, activate) {
   let pointerTouch = false;
   let pressed = null;
+  const capsule = capsuleGesture(nav, lens, activate);
   // Touch presses may navigate before the browser applies :active.
   const press = (button) => {
     if (pressed === button) return;
@@ -215,12 +217,16 @@ function bindNavigationTap(nav, activate) {
   nav.addEventListener(
     "pointerdown",
     (e) => {
-      if (e.isPrimary === false || e.button !== 0) return;
+      if (e.isPrimary === false) {
+        capsule.cancel();
+        return;
+      }
+      if (e.button !== 0) return;
       const b = target(e);
       if (!b) return;
       pointerTouch = e.pointerType === "touch";
       if (pointerTouch) press(b);
-      start(b);
+      if (!capsule.begin(e, b)) start(b);
     },
     { passive: true },
   );
@@ -245,8 +251,16 @@ function bindNavigationTap(nav, activate) {
     pointerTouch = false;
     press(null);
   };
-  for (const event of ["pointerup", "pointercancel", "touchend", "touchcancel"])
+  for (const event of ["touchend", "touchcancel"])
     nav.addEventListener(event, release, { passive: true });
+  nav.addEventListener("pointerup", (e) => {
+    release(e);
+    capsule.finish(e);
+  });
+  nav.addEventListener("pointercancel", (e) => {
+    release(e);
+    capsule.finish(e, true);
+  });
   nav.addEventListener("click", (e) => {
     const b = target(e);
     if (!b) return;
@@ -261,6 +275,8 @@ function bindNavigationTap(nav, activate) {
 }
 export function bottomNav(sections, actions, current) {
   const nav = el("nav", undefined, "bottom-nav");
+  const lens = el("div", undefined, "nav-lens");
+  lens.setAttribute("aria-hidden", "true");
   nav.setAttribute("aria-label", "Основні розділи");
   for (const id of ["daybook", "diary", "other", "profile"]) {
     const b = button("");
@@ -269,7 +285,8 @@ export function bottomNav(sections, actions, current) {
     b.setAttribute("aria-label", labels[id]);
     nav.append(b);
   }
-  bindNavigationTap(nav, (id) => (actions.tab || actions.section)(id));
+  nav.append(lens);
+  bindNavigationTap(nav, lens, (id) => (actions.tab || actions.section)(id));
   updateBottomNav(nav, sections, current);
   return nav;
 }

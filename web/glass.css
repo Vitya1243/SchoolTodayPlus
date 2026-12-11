@@ -13,7 +13,7 @@
 @property --liquid-spread {
   syntax: "<number>";
   inherits: true;
-  initial-value: 0.55;
+  initial-value: 0.42;
 }
 :root[data-liquid] {
   --liquid-opacity: var(--glass-opacity, 70%);
@@ -85,7 +85,7 @@
     var(--liquid-touch) var(--liquid-halo, 0%),
     transparent
   );
-  --liquid-reach: var(--liquid-spread, 0.55);
+  --liquid-reach: var(--liquid-spread, 0.42);
   --liquid-glow: radial-gradient(
     ellipse farthest-corner at var(--liquid-light-x, 50%)
       var(--liquid-light-y, 50%),
@@ -216,6 +216,27 @@
 }
 :root[data-liquid] .bottom-nav button:not(.active) {
   color: color-mix(in srgb, var(--nav-muted) 35%, var(--ink));
+}
+:root[data-liquid] .nav-lens {
+  --liquid-base: color-mix(
+    in srgb,
+    var(--surface) calc(var(--liquid-opacity) * 0.34),
+    transparent
+  );
+  --liquid-lighting: linear-gradient(
+    168deg,
+    color-mix(in srgb, var(--liquid-edge-light) 38%, transparent),
+    transparent 34%
+  );
+  background: var(--liquid-base);
+  box-shadow:
+    var(--liquid-rim),
+    inset 0 -2px 6px var(--liquid-edge-shade),
+    0 4px 13px var(--liquid-shadow);
+}
+:root[data-liquid]
+  .nav-lens[data-liquid-filter="pane"]:has(.liquid-pane:not([hidden])) {
+  background: transparent;
 }
 
 :root[data-liquid]

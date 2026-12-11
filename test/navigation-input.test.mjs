@@ -56,15 +56,16 @@ function fixture(run) {
     window.happyDOM.abort();
   }
 }
-test("navigation activates on pointerdown before release, deduplicates touchstart/click, and has no cooldown", () =>
+test("navigation activates inactive tabs on pointerdown and deduplicates both touch event streams", () =>
   fixture(({ buttons: [a, b, c], calls, pointer, touch, click }) => {
     for (const el of [b, c, a, b, a]) {
       const n = calls.length;
       pointer(el);
-      assert.equal(calls.length, n + 1);
+      const held = el.classList.contains("active");
+      assert.equal(calls.length, n + (held ? 0 : 1));
       assert.equal(el.classList.contains("touch-pressed"), true);
       touch(el);
-      assert.equal(calls.length, n + 1);
+      assert.equal(calls.length, n + (held ? 0 : 1));
       pointer(el, "pointerup");
       assert.equal(el.classList.contains("touch-pressed"), false);
       touch(el, "touchend", 0);
@@ -151,7 +152,7 @@ test("unsupported tabs, non-primary pointers and right-clicks do not activate; a
     pointer(a);
     pointer(a, "pointercancel");
     touch(a);
-    assert.deepEqual(calls, ["daybook", "daybook"]);
+    assert.deepEqual(calls, ["daybook"]);
     touch(doc.body);
-    assert.equal(calls.length, 2);
+    assert.equal(calls.length, 1);
   }));

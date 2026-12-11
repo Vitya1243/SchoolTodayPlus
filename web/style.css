@@ -220,10 +220,10 @@ b {
   position: absolute;
   inset: -4px 0;
 }
-.bottom-nav button:first-child::after {
+.bottom-nav button:first-of-type::after {
   left: -8px;
 }
-.bottom-nav button:last-child::after {
+.bottom-nav button:last-of-type::after {
   right: -8px;
 }
 .bottom-nav button.active {
@@ -2364,9 +2364,9 @@ textarea {
   z-index: 0;
   top: 4px;
   bottom: 4px;
-  left: 4px;
-  width: calc((100% - 8px) / var(--tab-count, 4));
-  border-radius: 999px;
+  left: var(--nav-pill-side);
+  width: var(--nav-pill-width);
+  border-radius: var(--nav-pill-radius);
   background: var(--nav-active-bg);
   transform: translateX(calc(var(--active-tab, 0) * 100%));
   transition: transform 290ms cubic-bezier(0.22, 0.8, 0.25, 1);
@@ -2382,10 +2382,10 @@ textarea {
   background: transparent;
   color: var(--nav-active-ink);
 }
-#navigation[data-style="floating"] .bottom-nav button:first-child::after {
+#navigation[data-style="floating"] .bottom-nav button:first-of-type::after {
   left: -4px;
 }
-#navigation[data-style="floating"] .bottom-nav button:last-child::after {
+#navigation[data-style="floating"] .bottom-nav button:last-of-type::after {
   right: -4px;
 }
 .navigation-style-setting,
@@ -7047,9 +7047,9 @@ html.chat-screen::before {
 #navigation[data-style="regular"] .bottom-nav::before {
   content: "";
   position: absolute;
-  inset: 4px auto 4px 8px;
-  width: calc((100% - 16px) / var(--tab-count, 4));
-  border-radius: 9px;
+  inset: 4px auto 4px var(--nav-pill-side);
+  width: var(--nav-pill-width);
+  border-radius: var(--nav-pill-radius);
   pointer-events: none;
   background: var(--mint-soft);
   transform: translateX(calc(var(--active-tab, 0) * 100%));
@@ -7059,6 +7059,77 @@ html.chat-screen::before {
 }
 #navigation[data-style] .bottom-nav::before {
   transition: transform 410ms cubic-bezier(0.29, 0.1, 0.25, 1);
+}
+.bottom-nav {
+  --nav-pill-side: 8px;
+  --nav-pill-radius: 9px;
+  --nav-pill-width: calc(
+    (100% - 2 * var(--nav-pill-side)) / var(--tab-count, 4)
+  );
+  --nav-lens-outset-x: 7px;
+  --nav-lens-outset-y: 5px;
+}
+#navigation[data-style="floating"] .bottom-nav {
+  --nav-pill-side: 4px;
+  --nav-pill-radius: 999px;
+}
+.bottom-nav > button {
+  z-index: 1;
+}
+#navigation[data-style] .bottom-nav button.active {
+  touch-action: pan-y pinch-zoom;
+  -webkit-touch-callout: none;
+}
+.nav-lens {
+  position: absolute;
+  z-index: 0;
+  pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+  inset: calc(4px - var(--nav-lens-outset-y)) auto
+    calc(4px - var(--nav-lens-outset-y))
+    calc(var(--nav-pill-side) - var(--nav-lens-outset-x));
+  width: calc(var(--nav-pill-width) + 2 * var(--nav-lens-outset-x));
+  border-radius: 999px;
+  background: var(--nav-active-bg);
+  clip-path: inset(
+    var(--nav-lens-outset-y) var(--nav-lens-outset-x) round
+      var(--nav-pill-radius)
+  );
+  translate: var(--nav-lens-x, 0px) 0;
+  transition: clip-path 250ms cubic-bezier(0.18, 0.72, 0.2, 1);
+}
+#navigation[data-style] .bottom-nav[data-nav-gesture="dragging"]::before {
+  opacity: 0;
+  transition: none;
+}
+.bottom-nav[data-nav-gesture] .nav-lens {
+  visibility: visible;
+}
+.bottom-nav[data-nav-gesture="dragging"] .nav-lens {
+  opacity: 1;
+  clip-path: inset(0 round 999px);
+}
+.bottom-nav[data-nav-gesture="settling"] .nav-lens {
+  transition:
+    translate 320ms cubic-bezier(0.22, 0.76, 0.26, 1),
+    clip-path 320ms cubic-bezier(0.21, 0.57, 0.25, 1),
+    opacity 100ms 220ms ease-out;
+}
+#navigation[data-style] .bottom-nav[data-nav-gesture="settling"]::before {
+  transition: opacity 100ms 220ms ease-out;
+}
+#navigation[data-style] .bottom-nav[data-nav-gesture="dragging"] button {
+  transform: none;
+  background-color: transparent;
+}
+#navigation[data-style]
+  .bottom-nav[data-nav-gesture="dragging"]
+  button.active:not(.nav-drag-target) {
+  color: var(--nav-muted);
+}
+#navigation[data-style] .bottom-nav button.nav-drag-target {
+  color: var(--nav-active-ink);
 }
 .bottom-nav button .icon {
   transition:
@@ -7073,6 +7144,17 @@ html.chat-screen::before {
   transition-duration: 365ms, 85ms;
   transition-timing-function:
     cubic-bezier(0.28, 0.38, 0.26, 1.09), cubic-bezier(0.18, 0.72, 0.28, 1);
+}
+.bottom-nav[data-nav-gesture="dragging"] button .icon {
+  scale: none;
+}
+.bottom-nav[data-nav-gesture="dragging"]
+  button.active:not(.nav-drag-target)
+  .icon {
+  transform: none;
+}
+.bottom-nav[data-nav-gesture="dragging"] button.nav-drag-target .icon {
+  transform: translateY(-2px) scale(1.09);
 }
 
 .homework-part {
@@ -7208,6 +7290,8 @@ html.chat-screen::before {
   .date-strip[data-selection] .date-button,
   .date-strip[data-selection] .date-button strong,
   #navigation[data-style] .bottom-nav::before,
+  #navigation[data-style] .bottom-nav[data-nav-gesture="settling"]::before,
+  .bottom-nav[data-nav-gesture] .nav-lens,
   .bottom-nav button .icon,
   .homework-part,
   .homework-direction,
@@ -7215,6 +7299,12 @@ html.chat-screen::before {
   .performance-view .subject-row,
   .performance-view .subject-row .icon {
     transition: none;
+  }
+  .bottom-nav[data-nav-gesture="dragging"] .nav-lens {
+    clip-path: inset(
+      var(--nav-lens-outset-y) var(--nav-lens-outset-x) round
+        var(--nav-pill-radius)
+    );
   }
   .bottom-nav button:is(:active, .touch-pressed):not(:disabled) .icon {
     scale: none;

@@ -10,6 +10,8 @@ const namespace = "http://www.w3.org/2000/svg";
 const modalSelector =
   "dialog[open]:not(.attachment-viewer, .lab-overlay:not(.lab-sheet))";
 const primarySelector = "#navigation, .diary-top, .chat-input-line";
+const capsuleSelector = ".nav-lens";
+const opticalSelector = primarySelector + ", " + capsuleSelector;
 const rowSelector =
   ".subject-row, .grade-entry, .menu-row, .setting-row, .other-conversation, .chat-person, " +
   ".theme-mode-setting, .navigation-style-setting, .diary-scale-setting, .liquid-control, " +
@@ -215,7 +217,7 @@ function lightOnContact() {
       [
         {
           offset: 0,
-          "--liquid-spread": 0.55,
+          "--liquid-spread": 0.42,
           "--liquid-core": "0%",
           "--liquid-halo": "0%",
           easing: "cubic-bezier(0.2, 0.62, 0.35, 1)",
@@ -352,7 +354,7 @@ export function installLiquidGlass() {
         blur: parseFloat(root.style.getPropertyValue("--glass-blur") || "1.2"),
       };
       if (controls) controls.update(tuning);
-      else if (native || mirror) controls = mount(native, tuning);
+      else if (native || mirror) controls = mount(native, mirror, tuning);
     }
   }
   for (const query of media) query.addEventListener("change", sync);
@@ -361,7 +363,7 @@ export function installLiquidGlass() {
   sync();
 }
 
-function mount(native, tuning) {
+function mount(native, mirror, tuning) {
   const view = document.getElementById("view");
   const shell = view.closest(".app-shell");
   const viewport = window.visualViewport;
@@ -387,11 +389,11 @@ function mount(native, tuning) {
     scrollPosition,
     touchingPage = false,
     motionUntil = 0,
-    motionGeometry;
+    motionGeometry,
+    capsuleActive = false;
   const resize = new ResizeObserver(schedule);
-  const intersect = native
-    ? null
-    : new IntersectionObserver(
+  const intersect = mirror
+    ? new IntersectionObserver(
         (entries) => {
           for (const { target, isIntersecting } of entries) {
             if (isIntersecting && sources.has(target)) nearby.add(target);
@@ -400,14 +402,15 @@ function mount(native, tuning) {
           schedule();
         },
         { rootMargin: "150px" },
-      );
+      )
+    : null;
 
-  function mapFor(lens, radius, profile) {
-    const key = [lens.width, lens.height, radius, profile].join("/");
+  function mapFor(lens, radius, profile, backdrop) {
+    const key = [lens.width, lens.height, radius, profile, backdrop].join("/");
     if (assets.has(key)) return assets.get(key);
     const entry = {};
     assets.set(key, entry);
-    lensImages(lens, radius, profile, native)
+    lensImages(lens, radius, profile, backdrop)
       .then(async (blobs) => {
         if (blobs.some((blob) => !blob) || stopped || assets.get(key) !== entry)
           return;
@@ -445,7 +448,11 @@ function mount(native, tuning) {
       ? front.matches(modalSelector)
         ? [front]
         : []
-      : [...document.querySelectorAll(primarySelector)];
+      : [
+          ...document.querySelectorAll(
+            mirror ? opticalSelector : primarySelector,
+          ),
+        ];
     for (const target of targets)
       if (!next.includes(target)) resize.unobserve(target);
     for (const target of next)
@@ -454,10 +461,13 @@ function mount(native, tuning) {
     if (!intersect) return;
     chat = view.querySelector(".chat-history");
     chatContent = chat?.querySelector(".chat-stream");
-    const fresh = glassSources(
-      shell,
-      shell.querySelectorAll(primarySelector + ", dialog"),
-    );
+    const fresh =
+      !native || capsuleActive
+        ? glassSources(
+            shell,
+            shell.querySelectorAll(opticalSelector + ", dialog"),
+          )
+        : new Map();
     for (const node of sources.keys()) {
       if (fresh.has(node)) continue;
       intersect.unobserve(node);
@@ -476,28 +486,37 @@ function mount(native, tuning) {
     const active = new Set(),
       liveAssets = new Set();
     const bounds = new Map();
-    const pieces = native
-      ? []
-      : [...nearby]
+    const pieces = sources.size
+      ? [...nearby]
           .map((node) => sources.get(node))
           .filter((source) => source?.node.isConnected)
           .sort((a, b) => a.z - b.z || a.order - b.order)
           .map((source) => visiblePiece(source, bounds))
-          .filter(Boolean);
+          .filter(Boolean)
+      : [];
     // Read all geometry first. Writes on panes cannot affect the source layout.
     const lenses = targets
       .map((node) => {
+        const capsule = node.matches(capsuleSelector);
+        const backdrop = native && !capsule;
         const style = getComputedStyle(node);
-        const width = native ? node.offsetWidth : node.clientWidth;
-        const height = native ? node.offsetHeight : node.clientHeight;
-        if (width < 24 || height < 24 || style.visibility !== "visible")
+        const width = backdrop ? node.offsetWidth : node.clientWidth;
+        const height = backdrop ? node.offsetHeight : node.clientHeight;
+        if (
+          width < 24 ||
+          height < 24 ||
+          (!capsule && style.visibility !== "visible")
+        )
           return null;
         const radius = ["TopLeft", "TopRight", "BottomRight", "BottomLeft"].map(
           (corner) => parseFloat(style["border" + corner + "Radius"]) || 0,
         );
-        const bounds = !native && node.getBoundingClientRect();
+        const visible = style.visibility === "visible";
+        const bounds = !backdrop && visible && node.getBoundingClientRect();
         return {
           node,
+          backdrop,
+          visible,
           size: { width, height },
           box: bounds && {
             left: bounds.left + node.clientLeft,
@@ -509,7 +528,7 @@ function mount(native, tuning) {
         };
       })
       .filter(Boolean);
-    for (const { node, size, box, radius } of lenses) {
+    for (const { node, size, box, radius, backdrop, visible } of lenses) {
       const profile =
         node.id === "navigation"
           ? "dock"
@@ -519,13 +538,15 @@ function mount(native, tuning) {
               ? "composer"
               : node.id === "lesson-sheet"
                 ? "sheet"
-                : undefined;
-      const asset = mapFor(size, radius, profile);
+                : node.matches(capsuleSelector)
+                  ? "capsule"
+                  : undefined;
+      const asset = mapFor(size, radius, profile, backdrop);
       liveAssets.add(asset);
-      if (!asset.urls) continue;
+      if (!asset.urls || !visible) continue;
       let pane = panes.get(node);
       if (!pane) {
-        pane = native ? {} : glassMirror(node, svg);
+        pane = backdrop ? {} : glassMirror(node, svg);
         panes.set(node, pane);
       }
       if (
@@ -535,7 +556,7 @@ function mount(native, tuning) {
       ) {
         const [rays, mask] = asset.urls;
         const id = "st-liquid-" + ++filterId;
-        const filter = native
+        const filter = backdrop
           ? lensFilter(id, size, rays, tuning)
           : paneFilter(id, size, rays, tuning);
         const filterUrl = `url("#${id}")`;
@@ -553,7 +574,7 @@ function mount(native, tuning) {
         }
         pane.filter?.remove();
         pane.filter = filter;
-        node.dataset.liquidFilter = native ? "backdrop" : "pane";
+        node.dataset.liquidFilter = backdrop ? "backdrop" : "pane";
         pane.asset = asset;
         pane.tuning = tuning;
       }
@@ -624,7 +645,8 @@ function mount(native, tuning) {
 
   function tick(now) {
     frame = 0;
-    if (!native) {
+    const trackingScene = !native || capsuleActive;
+    if (trackingScene) {
       const position = [
         window.scrollX,
         window.scrollY,
@@ -643,12 +665,12 @@ function mount(native, tuning) {
       repaint = false;
       paint();
       if (
-        !native &&
+        trackingScene &&
         (targets.some((node) => moving(node)) || moving(view, true))
       )
         repaint = true;
     }
-    if (!native && panes.size) frame = requestAnimationFrame(tick);
+    if (trackingScene && panes.size) frame = requestAnimationFrame(tick);
   }
 
   function schedule() {
@@ -682,7 +704,7 @@ function mount(native, tuning) {
         )
       )
         continue;
-      if (!native) invalidate(record.target);
+      if (!native || capsuleActive) invalidate(record.target);
       if (record.type === "childList" || record.attributeName === "hidden")
         dirty = true;
       schedule();
@@ -725,6 +747,14 @@ function mount(native, tuning) {
     invalidate(event.target);
     schedule();
   };
+  const capsuleChanged = (event) => {
+    const active = mirror && event.target.hasAttribute("data-nav-gesture");
+    if (capsuleActive !== active) {
+      capsuleActive = active;
+      reset();
+    } else schedule();
+  };
+  shell.addEventListener("vtoday-nav-lens-change", capsuleChanged);
   const motionEvents = { capture: true, passive: true };
   const touchEvents = ["touchstart", "touchmove", "touchend", "touchcancel"];
   if (!native) {
@@ -755,6 +785,7 @@ function mount(native, tuning) {
       changes.disconnect();
       dialogs.disconnect();
       drag.disconnect();
+      shell.removeEventListener("vtoday-nav-lens-change", capsuleChanged);
       shell.removeEventListener("load", mediaLoaded, true);
       shell.removeEventListener("input", mediaLoaded, true);
       shell.removeEventListener("change", mediaLoaded, true);

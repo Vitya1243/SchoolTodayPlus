@@ -423,6 +423,164 @@ test.describe("Liquid Glass at high pixel density", () => {
       await use(viewport.width < 500 ? 3 : viewport.width < 1000 ? 2 : 1);
     },
   });
+  test("Liquid Glass capsule follows a held tab and settles at the dropped tab", async ({
+    page,
+    browserName,
+    hasTouch,
+  }, info) => {
+    const errors = await login(page, false);
+    const tabs = page.getByRole("navigation", { name: "Основні розділи" });
+    const lens = tabs.locator(".nav-lens");
+    const diary = tabs.getByRole("button", { name: "Щоденник" });
+    const performance = tabs.getByRole("button", { name: "Успішність" });
+    const other = tabs.getByRole("button", { name: "Інше" });
+    const profile = tabs.getByRole("button", { name: "Профіль" });
+    await expect(page.locator(".daybook-view")).toBeVisible();
+    if (info.project.name.endsWith("desktop"))
+      await page.evaluate(() =>
+        window.vTodayAppearance.setNavigationStyle("regular"),
+      );
+    await page.evaluate(() => {
+      window.vTodayAppearance.setLiquidGlass(true);
+      const nav = document.getElementById("navigation").getBoundingClientRect();
+      const backdrop = document.createElement("div");
+      backdrop.className = "capsule-test-backdrop";
+      Object.assign(backdrop.style, {
+        position: "absolute",
+        pointerEvents: "none",
+        top: scrollY + nav.top - 17 + "px",
+        left: nav.left + "px",
+        width: nav.width + "px",
+        height: nav.height + 22 + "px",
+        color: "white",
+        padding: "4px",
+        background:
+          "repeating-linear-gradient(125deg, #356171 0 9px, #d3a567 9px 15px, #254460 15px 23px)",
+      });
+      backdrop.textContent = "SchoolToday+";
+      document.querySelector(".daybook-view").append(backdrop);
+    });
+    const center = async (locator) => {
+      const box = await locator.boundingBox();
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    };
+    const origin = await center(diary);
+    const middle = await center(performance);
+    const target = await center(other);
+    const beyond = await center(profile);
+    const historyLength = await page.evaluate(() => history.length);
+    const cdp =
+      hasTouch && browserName === "chromium"
+        ? await page.context().newCDPSession(page)
+        : null;
+    async function point(type, x, y) {
+      if (cdp) {
+        await cdp.send("Input.dispatchTouchEvent", {
+          type,
+          touchPoints: ["touchCancel", "touchEnd"].includes(type)
+            ? []
+            : [{ x, y }],
+        });
+      } else if (type === "touchStart") {
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+      } else if (type === "touchMove") await page.mouse.move(x, y);
+      else await page.mouse.up();
+    }
+    await page.screenshot({
+      path: info.outputPath("capsule-at-rest.png"),
+      scale: "css",
+    });
+    await point("touchStart", origin.x, origin.y);
+    await expect(tabs).toHaveAttribute("data-nav-gesture", "dragging");
+    await expect(lens).toHaveAttribute("data-liquid-filter", "pane");
+    await expect(lens.locator(".liquid-pane")).toBeVisible();
+    await point("touchMove", middle.x + 9, origin.y);
+    await expect
+      .poll(async () => Math.abs((await center(lens)).x - (middle.x + 9)))
+      .toBeLessThan(2);
+    await expect(performance).toHaveClass(/nav-drag-target/);
+    await expect(diary).toHaveAttribute("aria-current", "page");
+    await point("touchMove", beyond.x - 7, origin.y);
+    await expect(profile).toHaveClass(/nav-drag-target/);
+    await point("touchMove", target.x + 12, origin.y);
+    await expect(other).toHaveClass(/nav-drag-target/);
+    await expect
+      .poll(async () => Math.abs((await center(lens)).x - (target.x + 12)))
+      .toBeLessThan(2);
+    const region = await lens.boundingBox();
+    const shot = await page.screenshot({
+      path: info.outputPath("capsule-tracking.png"),
+      scale: "css",
+    });
+    const displacement = lens.locator("feDisplacementMap");
+    const scale = await displacement.getAttribute("scale");
+    expect(Number(scale)).toBeGreaterThan(0);
+    await displacement.evaluate((node) => node.setAttribute("scale", "0"));
+    const flat = await page.screenshot({ scale: "css" });
+    await displacement.evaluate(
+      (node, scale) => node.setAttribute("scale", scale),
+      scale,
+    );
+    const pixels = (image) =>
+      sharp(image)
+        .extract({
+          left: Math.ceil(region.x + 15),
+          top: Math.ceil(region.y + 4),
+          width: Math.floor(region.width - 30),
+          height: Math.floor(region.height - 9),
+        })
+        .removeAlpha()
+        .raw()
+        .toBuffer();
+    const [warped, straight] = await Promise.all([pixels(shot), pixels(flat)]);
+    const changed =
+      warped.reduce(
+        (sum, value, index) =>
+          sum + Number(Math.abs(value - straight[index]) >= 10),
+        0,
+      ) / warped.length;
+    expect(changed).toBeGreaterThan(0.035);
+    await expect(page.locator(".capsule-test-backdrop")).toHaveCSS(
+      "filter",
+      "none",
+    );
+    await point("touchEnd", target.x + 12, origin.y);
+    await expect(other).toHaveAttribute("aria-current", "page");
+    await expect(tabs).not.toHaveAttribute("data-nav-gesture", /.+/);
+    await expect(lens).not.toHaveAttribute("data-liquid-filter", /.+/);
+    await expect(page.locator(".other-view")).toBeVisible();
+    expect(await page.evaluate(() => history.length)).toBe(historyLength);
+
+    // A cancelled drag restores the current tab and cannot trigger a tap.
+    const last = await center(other);
+    await point("touchStart", last.x, last.y);
+    await expect(tabs).toHaveAttribute("data-nav-gesture", "dragging");
+    await point("touchMove", middle.x, last.y);
+    if (cdp) await point("touchCancel");
+    else {
+      await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+      await page.mouse.up();
+    }
+    await expect(tabs).not.toHaveAttribute("data-nav-gesture", /.+/);
+    await expect(other).toHaveAttribute("aria-current", "page");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.evaluate(() => window.vTodayAppearance.setLiquidGlass(false));
+    await point("touchStart", last.x, last.y);
+    await point("touchMove", middle.x, last.y);
+    await expect(tabs).toHaveAttribute("data-nav-gesture", "dragging");
+    await expect(lens.locator(".liquid-pane")).toHaveCount(0);
+    await point("touchEnd", middle.x, last.y);
+    await expect(performance).toHaveAttribute("aria-current", "page");
+    await expect(tabs).not.toHaveAttribute("data-nav-gesture", /.+/);
+    await diary.press("Enter");
+    await expect(diary).toHaveAttribute("aria-current", "page");
+    if (hasTouch) await profile.tap();
+    else await profile.click();
+    await expect(profile).toHaveAttribute("aria-current", "page");
+    expect(errors).toEqual([]);
+  });
+
   test("Liquid Glass touch light stays on the pressed list row", async ({
     page,
     colorScheme,
@@ -939,7 +1097,7 @@ test.describe("Liquid Glass at high pixel density", () => {
     const initial = await pulse(0);
     const early = await pulse(18);
     const peak = await pulse(122);
-    expect(initial).toEqual([0, 0, 0.55]);
+    expect(initial).toEqual([0, 0, 0.42]);
     expect(peak[0]).toBeGreaterThan(early[0] + 15);
     expect(peak[0]).toBeLessThan(50);
     expect(peak[0] - peak[1]).toBeLessThan(15);
