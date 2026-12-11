@@ -879,13 +879,23 @@ test.describe("Liquid Glass at high pixel density", () => {
           );
           tape.style.top =
             node.getBoundingClientRect().top + scrollY - 40 + "px";
-          const bound = scrollY;
           const delta = end === "top" ? 32 : -32;
           const animation = view.animate(
             [{ translate: "0 0" }, { translate: `0 ${delta}px` }],
             { duration: 1000, fill: "both" },
           );
           animation.pause();
+          animation.currentTime = 0;
+          await animation.ready;
+          // The zero translation establishes a containing block for the
+          // absolute probe. Align its resting position after that change.
+          tape.style.top =
+            parseFloat(tape.style.top) +
+            node.getBoundingClientRect().top -
+            40 -
+            tape.getBoundingClientRect().top +
+            "px";
+          const bound = scrollY;
           document.dispatchEvent(new Event("touchstart"));
           const samples = [];
           for (const time of [0, 750, 375, 125, 0]) {
