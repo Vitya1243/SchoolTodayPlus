@@ -745,11 +745,41 @@ test.describe("Liquid Glass at high pixel density", () => {
     await page.mouse.move(dockBox.x + 50, dockBox.y + dockBox.height * 0.55);
     await page.mouse.down();
     await expect(nav).toHaveAttribute("data-liquid-pressed", "");
-    await expect.poll(() => colorAlpha("--liquid-contact")).toBeGreaterThan(20);
-    await capture(page, info, "liquid-glass-touch-light");
+    const pulse = (time) =>
+      nav.evaluate((node, ms) => {
+        const animation = node
+          .getAnimations()
+          .find(({ id }) => id === "liquid-touch");
+        animation.pause();
+        animation.currentTime = ms;
+        const computed = getComputedStyle(node);
+        return ["--liquid-core", "--liquid-halo", "--liquid-spread"].map(
+          (property) => parseFloat(computed.getPropertyValue(property)),
+        );
+      }, time);
+    const early = await pulse(35);
+    const peak = await pulse(235);
+    expect(peak[0]).toBeGreaterThan(early[0] + 45);
+    expect(peak[2]).toBeGreaterThan(early[2] + 0.2);
     await page.mouse.move(dockBox.x + 50, dockBox.y - 15);
     await page.mouse.up();
     await expect(nav).not.toHaveAttribute("data-liquid-pressed", "");
+    const wider = await pulse(410);
+    expect(wider[2]).toBeGreaterThan(peak[2]);
+    expect(wider[1]).toBeGreaterThan(peak[1]);
+    await page.screenshot({
+      path: info.outputPath("liquid-glass-touch-light.png"),
+    });
+    const tail = await pulse(665);
+    expect(tail[0]).toBe(0);
+    expect(tail[1]).toBeGreaterThan(5);
+    expect(tail[2]).toBeGreaterThan(wider[2]);
+    await nav.evaluate((node) =>
+      node
+        .getAnimations()
+        .find(({ id }) => id === "liquid-touch")
+        .finish(),
+    );
     await expect.poll(() => colorAlpha("--liquid-contact")).toBe(0);
     await page.emulateMedia({ reducedMotion: "reduce" });
     const material = await navStyle();
@@ -810,6 +840,71 @@ test.describe("Liquid Glass at high pixel density", () => {
     await page
       .locator(".daybook-view")
       .evaluate((node) => node.style.removeProperty("min-height"));
+    const nested = page.locator("#glass-nested-probe");
+    await page.locator(".daybook-view").evaluate((view) => {
+      const spacer = document.createElement("div");
+      spacer.style.height = innerHeight + "px";
+      const lesson = document.createElement("article");
+      lesson.id = "glass-nested-probe";
+      lesson.className = "lesson-card";
+      lesson.innerHTML = `
+        <div class="lesson-heading"><h3>Навчальний приклад</h3><button class="grade-chip grade-link">11</button></div>
+        <div class="lesson-homework homework-split">
+          <section class="homework-part homework-completed">
+            <h4>ДЗ на поточний урок</h4><button class="homework-toggle" aria-label="Приклад"></button>
+            <p>Текст завдання для оптичної перевірки.</p>
+          </section>
+          <section class="homework-part"><h4>ДЗ на наступний урок</h4><p>Наступна вправа.</p></section>
+        </div>
+        <div><span class="glass-transformed-probe" style="display:inline-block;width:120px;height:36px;transform:translateX(7px)">Позначка</span></div>`;
+      view.append(lesson, spacer);
+      for (const leaf of lesson.querySelectorAll(
+        ".grade-link, .homework-part, .homework-toggle, .glass-transformed-probe",
+      )) {
+        leaf.style.background =
+          "repeating-linear-gradient(168deg, #003835 0 6px, #faca6b 6px 12px, #2544a9 12px 21px)";
+      }
+    });
+    for (const selector of [
+      ".grade-link",
+      ".homework-part",
+      ".homework-toggle",
+      ".glass-transformed-probe",
+    ]) {
+      const leaf = nested.locator(selector).first();
+      await leaf.evaluate(async (node) => {
+        const lens = document.querySelector(".diary-top");
+        for (let i = 0; i < 3; i++) {
+          window.scrollBy(
+            0,
+            node.getBoundingClientRect().top -
+              lens.getBoundingClientRect().top -
+              12,
+          );
+          await new Promise(requestAnimationFrame);
+        }
+      });
+      const target = await leaf.boundingBox();
+      const lens = await diaryBar.boundingBox();
+      expect(target.y - lens.y, selector).toBeGreaterThanOrEqual(8);
+      expect(target.y - lens.y, selector).toBeLessThan(20);
+      const region = {
+        left: Math.ceil(target.x + 5),
+        top: Math.ceil(target.y + 5),
+        width: Math.floor(target.width - 10),
+        height: Math.floor(Math.min(target.height - 10, 20)),
+      };
+      expect(
+        await innerPanelDifference(diaryBar, region),
+        selector + " refracts as part of the lesson",
+      ).toBeGreaterThan(0.035);
+    }
+    await capture(page, info, "liquid-glass-nested-diary");
+    await nested.evaluate((node) => {
+      node.nextElementSibling.remove();
+      node.remove();
+    });
+    await page.evaluate(() => window.scrollTo(0, 0));
     for (const theme of ["light", "dark"]) {
       await page.evaluate(
         (name) => window.vTodayAppearance.setMode(name),
@@ -827,15 +922,41 @@ test.describe("Liquid Glass at high pixel density", () => {
     await expect(sheet).toHaveCSS("border-bottom-left-radius", "0px");
     await expect(sheet).not.toHaveAttribute("data-motion", /.+/);
     await assertDisplacement(sheet);
-    const sheetAlpha = await sheet.evaluate((node) => {
-      const canvas = document.createElement("canvas");
-      const context = canvas.getContext("2d");
-      context.fillStyle = getComputedStyle(node).backgroundColor;
-      context.fillRect(0, 0, 1, 1);
-      return context.getImageData(0, 0, 1, 1).data[3] / 255;
+    await expect(sheet.locator(".lesson-card")).toHaveCSS(
+      "background-color",
+      "rgba(0, 0, 0, 0)",
+    );
+    for (const theme of ["dark", "light"]) {
+      await page.evaluate(
+        (name) => window.vTodayAppearance.setMode(name),
+        theme,
+      );
+      for (const opacity of [0, 40, 70, 100]) {
+        await page.evaluate(
+          (value) => window.vTodayAppearance.setGlassTuning("opacity", value),
+          opacity,
+        );
+        const alpha = await page.evaluate(() =>
+          ["#navigation", ".diary-top", "#lesson-sheet"].map((selector) => {
+            const canvas = document.createElement("canvas");
+            const context = canvas.getContext("2d");
+            context.fillStyle = getComputedStyle(
+              document.querySelector(selector),
+            ).backgroundColor;
+            context.fillRect(0, 0, 1, 1);
+            return context.getImageData(0, 0, 1, 1).data[3];
+          }),
+        );
+        for (const result of alpha)
+          expect(Math.abs(result - opacity * 2.55)).toBeLessThanOrEqual(1);
+        if (opacity === 70)
+          await capture(page, info, "liquid-glass-lesson-" + theme + "-70");
+      }
+    }
+    await page.evaluate(() => {
+      window.vTodayAppearance.setMode("dark");
+      window.vTodayAppearance.resetGlassTuning();
     });
-    expect(sheetAlpha).toBeGreaterThan(0.7);
-    expect(sheetAlpha).toBeLessThan(0.8);
     await capture(page, info, "liquid-glass-lesson");
     await sheet.getByRole("button", { name: "Закрити урок" }).click();
     await expect(sheet).toBeHidden();

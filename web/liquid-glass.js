@@ -16,7 +16,8 @@ const lightSelector =
   modalSelector +
   ", .wall-reaction-picker, .chat-new-message, .chat-selection, .chat-reply-bar, " +
   ".profile-photo-tools, .chat-contact-tabs, .accent-option, .other-month-day, .wall-reaction-chip, " +
-  ".lesson-card, .subject-list, .profile-identity, .menu-list, .other-conversations, .other-book, .other-record";
+  ".daybook-view .lesson-card, .subject-summary, .subject-list, .grade-entry, .profile-identity, " +
+  ".menu-list, .other-conversations, .wall-post, .other-book, .other-record, .managed-session, .lab-course-group, .lab-material-body";
 const preferences = [
   "(prefers-reduced-transparency: reduce)",
   "(prefers-contrast: more)",
@@ -160,15 +161,19 @@ function paneFilter(id, { width, height }, url, { refraction, blur }) {
 }
 
 function lightOnContact() {
-  let pressed, releaseTimer;
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  const glows = new Map();
+  let pressed;
   function clear() {
-    clearTimeout(releaseTimer);
     pressed?.node.removeAttribute("data-liquid-pressed");
     pressed = null;
+    for (const animation of glows.values()) animation.cancel();
+    glows.clear();
   }
   function start(event) {
     if (!event.isPrimary || event.button !== 0) return;
-    clear();
+    pressed?.node.removeAttribute("data-liquid-pressed");
+    pressed = null;
     const node = event.target.closest?.(lightSelector);
     if (!node) return;
     const { left, top, width, height } = node.getBoundingClientRect();
@@ -185,28 +190,81 @@ function lightOnContact() {
       percent(event.clientY - top, height),
     );
     node.setAttribute("data-liquid-pressed", "");
-    pressed = { node, id: event.pointerId, time: performance.now() };
+    pressed = { node, id: event.pointerId };
+    glows.get(node)?.cancel();
+    if (reducedMotion.matches) return;
+    // Expand throughout the pulse. The core fades first so the expanded
+    // halo briefly carries the light instead of shrinking back into the tap.
+    const animation = node.animate(
+      [
+        {
+          offset: 0,
+          "--liquid-spread": 0.16,
+          "--liquid-core": "0%",
+          "--liquid-halo": "0%",
+          easing: "ease-out",
+        },
+        {
+          offset: 0.27,
+          "--liquid-spread": 0.57,
+          "--liquid-core": "88%",
+          "--liquid-halo": "31%",
+          easing: "ease-in-out",
+        },
+        {
+          offset: 0.48,
+          "--liquid-spread": 0.88,
+          "--liquid-core": "44%",
+          "--liquid-halo": "38%",
+          easing: "ease-out",
+        },
+        {
+          offset: 0.72,
+          "--liquid-spread": 1.08,
+          "--liquid-core": "0%",
+          "--liquid-halo": "18%",
+          easing: "ease-out",
+        },
+        {
+          offset: 1,
+          "--liquid-spread": 1.18,
+          "--liquid-core": "0%",
+          "--liquid-halo": "0%",
+        },
+      ],
+      { duration: 860 },
+    );
+    animation.id = "liquid-touch";
+    glows.set(node, animation);
+    animation.onfinish = () => {
+      if (glows.get(node) === animation) glows.delete(node);
+    };
   }
   function end(event) {
     if (pressed?.id !== event.pointerId) return;
-    if (event.type === "pointercancel") clear();
-    else
-      releaseTimer = setTimeout(
-        clear,
-        Math.max(0, 95 - (performance.now() - pressed.time)),
-      );
+    const animation = glows.get(pressed.node);
+    if (event.type === "pointercancel" && animation) {
+      if (animation.currentTime < 65) {
+        animation.cancel();
+        glows.delete(pressed.node);
+      } else animation.updatePlaybackRate(1.8);
+    }
+    pressed.node.removeAttribute("data-liquid-pressed");
+    pressed = null;
   }
   const passiveCapture = { passive: true, capture: true };
   document.addEventListener("pointerdown", start, passiveCapture);
   document.addEventListener("pointerup", end, passiveCapture);
   document.addEventListener("pointercancel", end, passiveCapture);
   window.addEventListener("blur", clear);
+  reducedMotion.addEventListener("change", clear);
   return () => {
     clear();
     document.removeEventListener("pointerdown", start, true);
     document.removeEventListener("pointerup", end, true);
     document.removeEventListener("pointercancel", end, true);
     window.removeEventListener("blur", clear);
+    reducedMotion.removeEventListener("change", clear);
   };
 }
 
@@ -428,12 +486,11 @@ function mount(native, tuning) {
             right: bounds.left + node.clientLeft + width,
             bottom: bounds.top + node.clientTop + height,
           },
-          tint: style.backgroundColor,
           radius,
         };
       })
       .filter(Boolean);
-    for (const { node, size, box, tint, radius } of lenses) {
+    for (const { node, size, box, radius } of lenses) {
       const profile =
         node.id === "navigation"
           ? "dock"
@@ -441,7 +498,9 @@ function mount(native, tuning) {
             ? "diary"
             : node.matches(".chat-input-line")
               ? "composer"
-              : undefined;
+              : node.id === "lesson-sheet"
+                ? "sheet"
+                : undefined;
       const asset = mapFor(size, radius, profile);
       liveAssets.add(asset);
       if (!asset.urls) continue;
@@ -479,13 +538,7 @@ function mount(native, tuning) {
         pane.asset = asset;
         pane.tuning = tuning;
       }
-      if (pane.layer) {
-        if (pane.tint !== tint) {
-          pane.layer.style.setProperty("--liquid-pane-tint", tint);
-          pane.tint = tint;
-        }
-        updateGlassMirror(pane, shell, pieces, box, revisions);
-      }
+      if (pane.layer) updateGlassMirror(pane, shell, pieces, box, revisions);
       active.add(node);
     }
     for (const [node, pane] of panes)
@@ -504,6 +557,7 @@ function mount(native, tuning) {
       .some(
         (animation) =>
           animation.playState === "running" &&
+          animation.id !== "liquid-touch" &&
           animation.effect?.getTiming().iterations !== Infinity,
       );
   }

@@ -65,6 +65,19 @@ test("continuous glass carries coverage through the centre and joins opposing ra
   }
 });
 
+test("the lesson lens has continuous coverage without a rectangular inner mask", () => {
+  const map = lensPixels(390, 300, [18, 18, 0, 0], 23, 41, "sheet");
+  const sample = (x, y, channel = 2) =>
+    map.pixels[(y * map.columns + x) * 4 + channel];
+  assert.equal(sample(1, 1), 0);
+  assert.equal(sample(5, 290), 255);
+  for (let y = 3; y < 297; y++) assert.equal(sample(195, y), 255);
+  assert.ok(sample(195, 8, 1) > 145);
+  assert.ok(sample(8, 150, 0) > 145);
+  assert.equal(sample(195, 150, 0), 128);
+  assert.equal(sample(195, 150, 1), 128);
+});
+
 test("diary density applies before paint, persists, validates and resets independently of account data", () => {
   const s = boot();
   assert.equal(s.api.diaryScale(), 85);

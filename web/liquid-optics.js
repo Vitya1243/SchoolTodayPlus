@@ -40,7 +40,9 @@ export function lensPixels(width, height, radius, rim, depth, profile) {
   const reach =
     profile === "diary"
       ? Math.max(rim, height * 0.61)
-      : Math.max(rim, height * 0.84);
+      : profile === "sheet"
+        ? rim + 18
+        : Math.max(rim, height * 0.84);
   const innerDepth = profile === "dock" ? 8 : 6;
   const ray = (d) => surfaceRay(d, rim, depth, reach, innerDepth);
   const axis = (count, span) =>

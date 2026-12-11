@@ -3,6 +3,7 @@
 const ignored =
   "dialog, script, style, link, meta, template, source, .liquid-pane";
 const media = "img, iframe, object, embed, video, audio";
+const pixel = (value) => value + "px";
 const clipOverflow = /^(auto|scroll|hidden|clip)$/;
 let sceneStyles;
 let layerStyles;
@@ -58,8 +59,140 @@ function picture(original, copy) {
   return bitmap;
 }
 
-function mirror({ node, surface }, root) {
+function cloneContext(inert, node, replica, root) {
+  for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+    const wrapper = inert.importNode(parent, false);
+    wrapper.classList.add("optics-context");
+    wrapper.append(replica);
+    replica = wrapper;
+    if (parent === root) break;
+  }
+  return replica;
+}
+
+function clippingParents(node, style, parents) {
+  const x = clipOverflow.test(style.overflowX);
+  const y = clipOverflow.test(style.overflowY);
+  return x || y ? [...parents, { node, x, y }] : parents;
+}
+
+// Grid overlays keep every piece in the foreignObject's paint pass, including
+// offset descendants that WebKit would otherwise composite above the SVG.
+function placePiece(piece, content, { box, clip }, origin) {
+  Object.assign(piece.style, {
+    marginLeft: pixel(clip.left - origin.left),
+    marginTop: pixel(clip.top - origin.top),
+    width: pixel(clip.right - clip.left),
+    height: pixel(clip.bottom - clip.top),
+    overflow:
+      clip.left > box.left ||
+      clip.top > box.top ||
+      clip.right < box.right ||
+      clip.bottom < box.bottom
+        ? "hidden"
+        : "",
+  });
+  Object.assign(content.style, {
+    marginLeft: pixel(box.left - clip.left),
+    marginTop: pixel(box.top - clip.top),
+    width: pixel(box.width),
+    height: pixel(box.height),
+  });
+}
+
+function mirror({ node, surface }, root, box) {
   const inert = document.createElement("template").content.ownerDocument;
+  const position = document.createElement("div");
+  position.className = "optics-position";
+  const overlays = [];
+  const bounds = new Map();
+
+  function paintOverlay(child, copy, clips, style, outOfFlow) {
+    const geometry = visiblePiece({ node: child, clips }, bounds);
+    if (!geometry) {
+      copy.remove();
+      return;
+    }
+    const placeholder = inert.importNode(child, false);
+    placeholder.style.setProperty("position", "static", "important");
+    if (outOfFlow)
+      placeholder.style.setProperty("display", "none", "important");
+    else {
+      for (const [property, value] of [
+        ["visibility", "hidden"],
+        ["box-sizing", "border-box"],
+        ["width", pixel(child.offsetWidth)],
+        ["height", pixel(child.offsetHeight)],
+      ])
+        placeholder.style.setProperty(property, value, "important");
+    }
+    copy.replaceWith(placeholder);
+
+    const overlay = document.createElement("div");
+    const content = document.createElement("div");
+    overlay.className = "optics-overlay";
+    placePiece(overlay, content, geometry, box);
+    overlays.push(overlay);
+    const painted = cloneContents(child, copy, clips, style);
+    painted.classList.add("optics-copy");
+    content.append(cloneContext(inert, child, painted, root));
+    overlay.append(content);
+  }
+
+  function cloneContents(
+    original,
+    replica,
+    clips,
+    style = getComputedStyle(original),
+  ) {
+    if (original.matches("img")) return picture(original, replica);
+    if (!(original instanceof HTMLElement)) return replica;
+    const childClips = clippingParents(original, style, clips);
+    const copies = [...replica.children];
+    for (const [index, child] of [...original.children].entries()) {
+      const copy = copies[index];
+      if (
+        child.matches(ignored) ||
+        (child.matches(media) && !child.matches("img"))
+      ) {
+        copy.remove();
+        continue;
+      }
+      if (!(child instanceof HTMLElement)) continue;
+      const style = getComputedStyle(child);
+      if (style.display === "none" || style.visibility === "hidden") continue;
+      const outOfFlow =
+        style.position === "absolute" || style.position === "fixed";
+      const hasOffset =
+        style.position === "relative" &&
+        ["top", "right", "bottom", "left"].some((side) =>
+          parseFloat(style[side]),
+        );
+      const transformed = [
+        style.transform,
+        style.translate,
+        style.scale,
+        style.rotate,
+      ].some((value) => value && value !== "none");
+      // WebKit paints positioned descendants outside the SVG filter. Keep
+      // ordinary relative boxes in flow and paint offset boxes as grid items.
+      if (
+        outOfFlow ||
+        style.position === "sticky" ||
+        hasOffset ||
+        transformed
+      ) {
+        paintOverlay(child, copy, childClips, style, outOfFlow);
+        continue;
+      }
+      if (style.position === "relative")
+        copy.style.setProperty("position", "static", "important");
+      const painted = cloneContents(child, copy, childClips, style);
+      if (painted !== copy) copy.replaceWith(painted);
+    }
+    return replica;
+  }
+
   let replica = inert.importNode(node, !surface);
   if (surface) {
     for (const child of node.childNodes)
@@ -67,30 +200,14 @@ function mirror({ node, surface }, root) {
         replica.append(inert.importNode(child, true));
     // Flex/grid tracks of an empty wrapper must not reflow its own paint.
     replica.classList.add("optics-surface");
-  } else if (node.matches("img")) {
-    replica = picture(node, replica);
-  } else {
-    const originals = [...node.querySelectorAll(media)];
-    for (const [i, item] of [...replica.querySelectorAll(media)].entries()) {
-      if (item.matches("img")) item.replaceWith(picture(originals[i], item));
-      else item.remove();
-    }
-    for (const item of replica.querySelectorAll(ignored)) item.remove();
-  }
+  } else replica = cloneContents(node, replica, []);
   replica.classList.add("optics-copy");
-  let context = replica;
-  for (let parent = node.parentElement; parent; parent = parent.parentElement) {
-    const wrapper = inert.importNode(parent, false);
-    wrapper.classList.add("optics-context");
-    wrapper.append(context);
-    context = wrapper;
-    if (parent === root) break;
-  }
+  const flow = document.createElement("div");
+  flow.className = "optics-flow";
+  flow.append(cloneContext(inert, node, replica, root));
+  position.append(flow, ...overlays);
   const piece = document.createElement("div");
   piece.className = "optics-piece";
-  const position = document.createElement("div");
-  position.className = "optics-position";
-  position.append(context);
   piece.append(position);
   return { piece, position };
 }
@@ -98,15 +215,18 @@ function mirror({ node, surface }, root) {
 const layerCss = `
   .optics-scene { display:grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     width:100%; height:100%; overflow:hidden; background:var(--bg) }
-  .optics-piece { grid-area:1 / 1; place-self:start; }
+  .optics-piece, .optics-overlay, .optics-flow { grid-area:1 / 1; }
+  .optics-piece, .optics-overlay { place-self:start; }
+  .optics-position { display:grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+  .optics-overlay { display:flow-root; }
   .optics-context { display:contents !important }
   .optics-copy { box-sizing:border-box !important; content-visibility:visible !important;
     margin:0 !important; width:100% !important; height:100% !important;
     position:static !important; inset:auto !important; z-index:auto !important;
-    transform:none !important; translate:none !important }
+    transform:none !important; translate:none !important; scale:none !important; rotate:none !important }
   .optics-copy, .optics-copy *, .optics-copy::before, .optics-copy::after,
   .optics-copy *::before, .optics-copy *::after {
-    animation:none !important; transition:none !important }
+    animation:none !important; transition:none !important; will-change:auto !important }
   .optics-surface { display:block !important }
 `;
 
@@ -189,9 +309,7 @@ export function glassSources(root, hosts) {
         });
     }
     if (!split) return;
-    const x = clipOverflow.test(style.overflowX),
-      y = clipOverflow.test(style.overflowY);
-    const childClips = box && (x || y) ? [...clips, { node, x, y }] : clips;
+    const childClips = box ? clippingParents(node, style, clips) : clips;
     for (const child of node.children) visit(child, childClips);
   }
   for (const child of root.children) visit(child, []);
@@ -251,14 +369,21 @@ export function updateGlassMirror(state, root, pieces, lens, revisions) {
     const { node } = source;
     visible.add(node);
     const revision = revisions.get(node);
+    const size = Math.round(box.width) + "/" + Math.round(box.height);
     let record = state.pieces.get(node);
     if (
       !record ||
       record.revision !== revision ||
+      record.size !== size ||
       record.surface !== source.surface
     ) {
       record?.piece.remove();
-      record = { ...mirror(source, root), revision, surface: source.surface };
+      record = {
+        ...mirror(source, root, box),
+        revision,
+        size,
+        surface: source.surface,
+      };
       state.pieces.set(node, record);
     }
     const next = previous ? previous.nextSibling : state.scene.firstChild;
@@ -276,28 +401,7 @@ export function updateGlassMirror(state, root, pieces, lens, revisions) {
     ].join("/");
     if (placement === record.placement) continue;
     record.placement = placement;
-    const px = (value) => value + "px";
-    // Grid overlays keep this scene in the foreignObject's paint pass.
-    // Out-of-flow positioning can bypass the SVG filter in WebKit.
-    Object.assign(record.piece.style, {
-      marginLeft: px(clip.left - lens.left),
-      marginTop: px(clip.top - lens.top),
-      width: px(clip.right - clip.left),
-      height: px(clip.bottom - clip.top),
-      overflow:
-        clip.left > box.left ||
-        clip.top > box.top ||
-        clip.right < box.right ||
-        clip.bottom < box.bottom
-          ? "hidden"
-          : "",
-    });
-    Object.assign(record.position.style, {
-      marginLeft: px(box.left - clip.left),
-      marginTop: px(box.top - clip.top),
-      width: px(box.width),
-      height: px(box.height),
-    });
+    placePiece(record.piece, record.position, { box, clip }, lens);
   }
   for (const [node, record] of state.pieces) {
     if (visible.has(node)) continue;
