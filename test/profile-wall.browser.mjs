@@ -427,7 +427,7 @@ test.describe("Liquid Glass at high pixel density", () => {
     page,
     browserName,
   }, info) => {
-    test.setTimeout(150_000);
+    test.setTimeout(180_000);
     await page.clock.setFixedTime(new Date("2026-10-12T12:00:00Z"));
     await page.emulateMedia({ reducedMotion: "reduce" });
     const errors = await login(page, false);
@@ -473,10 +473,54 @@ test.describe("Liquid Glass at high pixel density", () => {
       name: "Liquid Glass",
       exact: true,
     });
+    const controls = page.locator("#liquid-glass-controls");
+    const [refraction, blur, opacity, highlights] = [
+      "Інтенсивність заломлення",
+      "Інтенсивність розмиття",
+      "Непрозорість скла",
+      "Інтенсивність відблисків",
+    ].map((name) => controls.getByRole("slider", { name }));
+    const resetGlass = controls.getByRole("button", {
+      name: "Скинути параметри скла",
+    });
     await expect(setting).not.toBeChecked();
+    await expect(controls).toHaveAttribute("inert", "");
+    await expect(controls.getByRole("slider")).toHaveCount(0);
     await setting.press("Space");
     await expect(setting).toBeChecked();
     await expect(root).toHaveAttribute("data-liquid", "");
+    await expect(controls.getByRole("slider")).toHaveCount(4);
+    await expect(refraction).toHaveValue("75");
+    await expect(blur).toHaveValue("40");
+    await expect(opacity).toHaveValue("40");
+    await expect(highlights).toHaveValue("65");
+    await refraction.press("Home");
+    await blur.fill("50");
+    await highlights.press("Home");
+    await opacity.press("Home");
+    await expect(refraction).toHaveValue("0");
+    await expect(highlights).toHaveValue("0");
+    await expect(nav).toHaveCSS("backdrop-filter", "blur(4px)");
+    await expect(page.locator(".liquid-definitions")).toHaveCount(0);
+    const colorAlpha = (token) =>
+      nav.evaluate((node, property) => {
+        const canvas = document.createElement("canvas");
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = getComputedStyle(node)
+          .getPropertyValue(property)
+          .trim();
+        ctx.fillRect(0, 0, 1, 1);
+        return ctx.getImageData(0, 0, 1, 1).data[3];
+      }, token);
+    expect(await colorAlpha("background-color")).toBe(0);
+    expect(await colorAlpha("--liquid-light")).toBe(0);
+    await opacity.press("End");
+    await expect.poll(() => colorAlpha("background-color")).toBe(255);
+    await resetGlass.click();
+    await expect(setting).toBeChecked();
+    await expect(refraction).toHaveValue("75");
+    await expect(blur).toHaveValue("40");
+    await capture(page, info, "liquid-glass-controls");
     await tabs.getByRole("button", { name: "Щоденник" }).click();
     await expect(
       page.locator(".daybook-view .lesson-card").first(),
@@ -539,7 +583,6 @@ test.describe("Liquid Glass at high pixel density", () => {
           node.querySelector(":scope > .liquid-pane") || node
         ).style.getPropertyValue("--liquid-optical-filter"),
       );
-    const navFilter = await panelFilter(nav);
     const assertDisplacement = async (lens) =>
       expect
         .poll(() =>
@@ -580,13 +623,13 @@ test.describe("Liquid Glass at high pixel density", () => {
     const bypass = (lens, disabled) =>
       lens.evaluate(
         (node, { native, disabled }) => {
-          if (native)
-            node.style.backdropFilter = disabled ? "blur(0.65px)" : "";
+          const soft = "blur(var(--glass-blur, 3.2px))";
+          if (native) node.style.backdropFilter = disabled ? soft : "";
           else
             // Keep the sampled content and mask in the same position. Only
             // the mathematical displacement can change these pixels.
-            node.querySelector(".liquid-pane-renderer").style.filter = disabled
-              ? "none"
+            node.querySelector(".liquid-pane-sample").style.filter = disabled
+              ? soft
               : "";
         },
         { native, disabled },
@@ -674,6 +717,41 @@ test.describe("Liquid Glass at high pixel density", () => {
       "the diary lens refracts unclassified content",
     ).toBeGreaterThan(0.008);
     await capture(page, info, "liquid-glass-refraction");
+    const softened = await frame();
+    const softFilter = await panelFilter(nav);
+    await page.evaluate(() =>
+      window.vTodayAppearance.setGlassTuning("blur", 0),
+    );
+    await expect.poll(() => panelFilter(nav)).not.toBe(softFilter);
+    const crispFilter = await panelFilter(nav);
+    const sharpFrame = await frame();
+    const blurSample = {
+      left: Math.ceil(dockBox.x + 30),
+      top: Math.ceil(dockBox.y + 6),
+      width: Math.floor(dockBox.width - 60),
+      height: 39,
+    };
+    expect(
+      difference(
+        await pixels(softened, blurSample),
+        await pixels(sharpFrame, blurSample),
+        8,
+      ),
+    ).toBeGreaterThan(0.014);
+    await page.evaluate(() => window.vTodayAppearance.resetGlassTuning());
+    await expect.poll(() => panelFilter(nav)).not.toBe(crispFilter);
+    const navFilter = await panelFilter(nav);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.mouse.move(dockBox.x + 50, dockBox.y + dockBox.height * 0.55);
+    await page.mouse.down();
+    await expect(nav).toHaveAttribute("data-liquid-pressed", "");
+    await expect.poll(() => colorAlpha("--liquid-contact")).toBeGreaterThan(20);
+    await capture(page, info, "liquid-glass-touch-light");
+    await page.mouse.move(dockBox.x + 50, dockBox.y - 15);
+    await page.mouse.up();
+    await expect(nav).not.toHaveAttribute("data-liquid-pressed", "");
+    await expect.poll(() => colorAlpha("--liquid-contact")).toBe(0);
+    await page.emulateMedia({ reducedMotion: "reduce" });
     const material = await navStyle();
     // Switch directions on consecutive frames. The lens definition belongs
     // to the panel and stays at the same URL throughout the scroll.
@@ -1068,10 +1146,20 @@ test.describe("Liquid Glass at high pixel density", () => {
     galleryPhotos = undefined;
     await openAppearance();
     await expect(setting).toBeChecked();
+    await refraction.fill("55");
+    await blur.fill("58");
+    await opacity.fill("61");
+    await highlights.fill("30");
     await page.reload();
     await expect(root).toHaveAttribute("data-liquid", "");
     await openAppearance();
     await expect(setting).toBeChecked();
+    await expect(refraction).toHaveValue("55");
+    await expect(blur).toHaveValue("58");
+    await expect(opacity).toHaveValue("61");
+    await expect(highlights).toHaveValue("30");
+    await resetGlass.click();
+    await expect(highlights).toHaveValue("65");
     await page.emulateMedia({ contrast: "more", reducedMotion: "reduce" });
     await expect(root).not.toHaveAttribute("data-liquid", "");
     await expect(page.locator(".liquid-definitions")).toHaveCount(0);

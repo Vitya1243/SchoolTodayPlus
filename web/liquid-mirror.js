@@ -96,12 +96,13 @@ function mirror({ node, surface }, root) {
 }
 
 const layerCss = `
-  .optics-scene { position:absolute; inset:0; overflow:hidden; background:var(--bg) }
-  .optics-piece, .optics-position { position:absolute }
+  .optics-scene { display:grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    width:100%; height:100%; overflow:hidden; background:var(--bg) }
+  .optics-piece { grid-area:1 / 1; place-self:start; }
   .optics-context { display:contents !important }
   .optics-copy { box-sizing:border-box !important; content-visibility:visible !important;
     margin:0 !important; width:100% !important; height:100% !important;
-    position:relative !important; inset:auto !important; z-index:auto !important;
+    position:static !important; inset:auto !important; z-index:auto !important;
     transform:none !important; translate:none !important }
   .optics-copy, .optics-copy *, .optics-copy::before, .optics-copy::after,
   .optics-copy *::before, .optics-copy *::after {
@@ -109,7 +110,7 @@ const layerCss = `
   .optics-surface { display:block !important }
 `;
 
-export function glassMirror(target) {
+export function glassMirror(target, svg) {
   const layer = document.createElement("div");
   layer.className = "liquid-pane";
   layer.inert = true;
@@ -117,7 +118,14 @@ export function glassMirror(target) {
   const renderer = document.createElement("div");
   renderer.className = "liquid-pane-renderer";
   const shadow = renderer.attachShadow({ mode: "closed" });
-  layer.append(renderer);
+  const defs = svg("defs", {});
+  const sceneObject = svg("foreignObject", { width: "100%", height: "100%" });
+  sceneObject.append(renderer);
+  // Filtering the SVG group keeps displacement and blur on the same
+  // surface in WebKit. CSS URL filters on the HTML host can lose its paint
+  // when the browser composites that host as part of a sticky glass panel.
+  const sample = svg("g", { class: "liquid-pane-sample" }, sceneObject);
+  layer.append(svg("svg", { class: "liquid-pane-svg" }, defs, sample));
   if (!layerStyles) {
     layerStyles = new CSSStyleSheet();
     layerStyles.replaceSync(layerCss);
@@ -127,7 +135,7 @@ export function glassMirror(target) {
   scene.className = "optics-scene";
   shadow.append(scene);
   target.prepend(layer);
-  return { layer, scene, pieces: new Map() };
+  return { layer, defs, sample, scene, pieces: new Map() };
 }
 
 function paintedWrapper(node, style) {
@@ -269,11 +277,11 @@ export function updateGlassMirror(state, root, pieces, lens, revisions) {
     if (placement === record.placement) continue;
     record.placement = placement;
     const px = (value) => value + "px";
-    // Position inside the filter with ordinary layout. Promoted GPU layers in
-    // a sampled subtree can bypass SVG filters in WebKit.
+    // Grid overlays keep this scene in the foreignObject's paint pass.
+    // Out-of-flow positioning can bypass the SVG filter in WebKit.
     Object.assign(record.piece.style, {
-      left: px(clip.left - lens.left),
-      top: px(clip.top - lens.top),
+      marginLeft: px(clip.left - lens.left),
+      marginTop: px(clip.top - lens.top),
       width: px(clip.right - clip.left),
       height: px(clip.bottom - clip.top),
       overflow:
@@ -285,8 +293,8 @@ export function updateGlassMirror(state, root, pieces, lens, revisions) {
           : "",
     });
     Object.assign(record.position.style, {
-      left: px(box.left - clip.left),
-      top: px(box.top - clip.top),
+      marginLeft: px(box.left - clip.left),
+      marginTop: px(box.top - clip.top),
       width: px(box.width),
       height: px(box.height),
     });

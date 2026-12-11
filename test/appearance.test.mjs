@@ -300,6 +300,45 @@ test("glass follows cross-tab/bfcache updates and remains usable when persistenc
   assert.equal(denied.root.dataset.glass, "on");
 });
 
+test("glass tuning accepts zero, restores per-field defaults and resets independently", () => {
+  const key = "vtoday-liquid-glass-tuning-v1";
+  const s = boot({ glass: "optics", stored: "dark" });
+  const standard = JSON.stringify(s.api.glassTuning());
+  assert.equal(s.api.setGlassTuning("refraction", 0), true);
+  assert.equal(s.api.setGlassTuning("highlights", 0), true);
+  assert.equal(s.api.setGlassTuning("opacity", 100), true);
+  assert.equal(s.api.setGlassTuning("blur", 50), true);
+  assert.equal(s.styles.get("--glass-blur"), "4px");
+  assert.equal(s.styles.get("--glass-highlights"), "0%");
+  assert.equal(s.api.setGlassTuning("blur", 101), false);
+  assert.equal(s.api.setGlassTuning("blur", 2.5), false);
+  assert.equal(s.api.setGlassTuning("__proto__", 10), false);
+  const reopened = boot();
+  reopened.data.set(key, s.data.get(key));
+  reopened.listeners.pageshow();
+  assert.equal(reopened.api.glassTuning().refraction, 0);
+  assert.equal(reopened.api.glassTuning().highlights, 0);
+  assert.equal(reopened.api.glassTuning().opacity, 100);
+  assert.equal(reopened.api.glassTuning().blur, 50);
+  reopened.data.set(key, '{"blur":"25","highlights":0,"refraction":-1}');
+  reopened.listeners.storage({ key });
+  assert.equal(reopened.api.glassTuning().blur, 40);
+  assert.equal(reopened.api.glassTuning().highlights, 0);
+  assert.equal(reopened.api.glassTuning().refraction, 75);
+  assert.equal(s.api.resetGlassTuning(), true);
+  assert.equal(JSON.stringify(s.api.glassTuning()), standard);
+  assert.equal(s.api.liquidGlass(), true);
+  assert.equal(s.api.mode(), "dark");
+  s.api.setGlassTuning("opacity", 0);
+  s.api.reset();
+  assert.equal(s.data.get(key), standard);
+  assert.equal(s.api.liquidGlass(), false);
+  const denied = boot({ writeBlocked: true });
+  assert.equal(denied.api.setGlassTuning("blur", 0), false);
+  denied.listeners.pageshow();
+  assert.equal(denied.api.glassTuning().blur, 0);
+});
+
 const themes = readFileSync(
   new URL("../web/themes.css", import.meta.url),
   "utf8",

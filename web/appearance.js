@@ -235,6 +235,28 @@
   };
   const root = document.documentElement;
   const media = window.matchMedia?.("(prefers-color-scheme: dark)");
+  const glassDefaults = Object.freeze({
+    refraction: 75,
+    blur: 40,
+    opacity: 40,
+    highlights: 65,
+  });
+  const percent = (value) =>
+    Number.isInteger(value) && value >= 0 && value <= 100;
+  const readGlassTuning = (stored) => {
+    try {
+      if (!stored || stored.length > 256) return glassDefaults;
+      const data = JSON.parse(stored);
+      return Object.fromEntries(
+        Object.entries(glassDefaults).map(([key, fallback]) => [
+          key,
+          percent(data?.[key]) ? data[key] : fallback,
+        ]),
+      );
+    } catch {
+      return glassDefaults;
+    }
+  };
   // Register future appearance preferences here: reset covers the full registry,
   // never prefix-deletes localStorage or touches account/offline/Push data.
   const preferences = {
@@ -271,6 +293,11 @@
       // The retired experimental value ("on") does not opt anyone into new optics.
       normalize: (v) => (["optics", "off"].includes(v) ? v : null),
     },
+    glassTuning: {
+      key: "vtoday-liquid-glass-tuning-v1",
+      default: glassDefaults,
+      normalize: readGlassTuning,
+    },
     diaryScale: {
       key: "vtoday-diary-scale-v1",
       default: "85",
@@ -299,7 +326,9 @@
                     name === "darkBackground" ? "dark" : "light"
                   ],
               })
-            : values[name];
+            : name === "glassTuning"
+              ? JSON.stringify(values.glassTuning)
+              : values[name];
       localStorage.setItem(preferences[name].key, stored);
       volatile.delete(name);
       return true;
@@ -380,6 +409,18 @@
       .querySelector('meta[name="apple-mobile-web-app-status-bar-style"]')
       ?.setAttribute("content", theme === "dark" ? "black" : "default");
   }
+  function applyGlassTuning() {
+    for (const name of ["blur", "opacity", "highlights"]) {
+      const value = values.glassTuning[name];
+      const token = "--glass-" + name;
+      if (value === glassDefaults[name]) root.style.removeProperty(token);
+      else
+        root.style.setProperty(
+          token,
+          name === "blur" ? value * 0.08 + "px" : value + "%",
+        );
+    }
+  }
   const apply = () => {
     const { mode, accent, navigation } = values;
     const theme =
@@ -388,6 +429,7 @@
     root.dataset.theme = theme;
     root.dataset.accent = accent;
     root.dataset.glass = values.glass === "optics" ? "on" : "off";
+    applyGlassTuning();
     root.style.setProperty("--diary-scale", Number(values.diaryScale) / 100);
     for (const name of appliedTokens) root.style.removeProperty("--" + name);
     const bg = backgroundColor(
@@ -494,6 +536,22 @@
       return saved;
     },
     liquidGlass: () => values.glass === "optics",
+    glassTuning: () => ({ ...values.glassTuning }),
+    setGlassTuning(name, value) {
+      if (!Object.hasOwn(glassDefaults, name) || !percent(value)) return false;
+      values.glassTuning = { ...values.glassTuning, [name]: value };
+      const saved = save("glassTuning");
+      applyGlassTuning();
+      window.dispatchEvent(new Event("vtoday-glass-change"));
+      return saved;
+    },
+    resetGlassTuning() {
+      values.glassTuning = glassDefaults;
+      const saved = save("glassTuning");
+      applyGlassTuning();
+      window.dispatchEvent(new Event("vtoday-glass-change"));
+      return saved;
+    },
     setLiquidGlass(value) {
       if (typeof value !== "boolean") return false;
       values.glass = value ? "optics" : "off";

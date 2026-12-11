@@ -237,6 +237,7 @@ function accentPicker(root) {
     if (navigationSelect) navigationSelect.value = navigationStyle();
     const glassSwitch = root.querySelector('input[name="liquidGlass"]');
     if (glassSwitch) glassSwitch.checked = appearance.liquidGlass();
+    root.refreshGlass?.();
     root.refreshBackground?.();
   };
   root.refreshAppearance();
@@ -246,6 +247,11 @@ function accentPicker(root) {
       document
         .querySelectorAll('[data-settings="settings-appearance"]')
         .forEach((view) => view.refreshAppearance?.());
+    });
+    window.addEventListener("vtoday-glass-change", () => {
+      document
+        .querySelectorAll('[data-settings="settings-appearance"]')
+        .forEach((view) => view.refreshGlass?.());
     });
     appearanceWindows.add(window);
   }
@@ -344,6 +350,75 @@ function backgroundPicker(root, previousField) {
     editor.style.setProperty("--custom-color", color);
   };
   root.refreshBackground();
+}
+function glassControls(root, glassSwitch, status) {
+  const appearance = window.vTodayAppearance;
+  const controls = el("div", undefined, "liquid-controls");
+  const content = el("div", undefined, "liquid-controls-content");
+  const sliders = [];
+  controls.id = "liquid-glass-controls";
+  controls.setAttribute("role", "group");
+  controls.setAttribute("aria-label", "Параметри Liquid Glass");
+  glassSwitch.setAttribute("aria-controls", controls.id);
+  for (const [name, title] of [
+    ["refraction", "Інтенсивність заломлення"],
+    ["blur", "Інтенсивність розмиття"],
+    ["opacity", "Непрозорість скла"],
+    ["highlights", "Інтенсивність відблисків"],
+  ]) {
+    const label = el("label", undefined, "liquid-control");
+    const range = el("input");
+    const value = el("span", "", "liquid-control-value");
+    range.type = "range";
+    range.min = "0";
+    range.max = "100";
+    range.step = "1";
+    range.name = name;
+    value.setAttribute("aria-hidden", "true");
+    let saved;
+    range.addEventListener("input", () => {
+      saved = appearance.setGlassTuning(name, range.valueAsNumber);
+    });
+    range.addEventListener("change", () => {
+      status.textContent = saved
+        ? "Параметри скла збережено."
+        : "Параметри застосовано до закриття застосунку.";
+    });
+    label.append(el("span", title), value, range);
+    content.append(label);
+    sliders.push({ name, range, value });
+  }
+  content.append(
+    button(
+      "Скинути параметри скла",
+      () => {
+        status.textContent = appearance.resetGlassTuning()
+          ? "Стандартні параметри скла відновлено."
+          : "Стандартні параметри застосовано до закриття застосунку.";
+      },
+      "secondary-button liquid-controls-reset",
+    ),
+  );
+  root.refreshGlass = () => {
+    const open = appearance.liquidGlass();
+    const tuning = appearance.glassTuning();
+    controls.classList.toggle("open", open);
+    controls.inert = !open;
+    controls.setAttribute("aria-hidden", String(!open));
+    for (const { name, range, value } of sliders) {
+      const selected = String(tuning[name]);
+      const label = selected + "%";
+      if (range.value !== selected) range.value = selected;
+      if (value.textContent !== label) {
+        value.textContent = label;
+        range.setAttribute("aria-valuetext", label);
+        range.style.setProperty("--liquid-control-progress", label);
+      }
+    }
+  };
+  controls.append(content);
+  root.refreshGlass();
+  return controls;
 }
 function resetAppearanceButton(root, actions) {
   const section = el("div", undefined, "appearance-reset-section");
@@ -541,7 +616,11 @@ export function renderSettings(id, actions) {
         ? "Збережено на цьому пристрої."
         : "Застосовано. Браузер заборонив збереження — вибір діятиме до закриття застосунку.";
     });
-    root.append(glassLabel, glassStatus);
+    root.append(
+      glassLabel,
+      glassControls(root, glassSwitch, glassStatus),
+      glassStatus,
+    );
     resetAppearanceButton(root, actions);
   } else if (id === "settings-calendar") {
     const scaleLabel = el("label", undefined, "diary-scale-setting"),

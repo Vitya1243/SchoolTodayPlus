@@ -7,11 +7,16 @@ import {
 } from "./liquid-mirror.js";
 
 const namespace = "http://www.w3.org/2000/svg";
-// Keep the full ray-map precision and soften only the sampled displacement.
-const renderedDisplacement = displacement * 0.75;
 const modalSelector =
   "dialog[open]:not(.attachment-viewer, .lab-overlay:not(.lab-sheet))";
 const primarySelector = "#navigation, .diary-top, .chat-input-line";
+const lightSelector =
+  primarySelector +
+  ", " +
+  modalSelector +
+  ", .wall-reaction-picker, .chat-new-message, .chat-selection, .chat-reply-bar, " +
+  ".profile-photo-tools, .chat-contact-tabs, .accent-option, .other-month-day, .wall-reaction-chip, " +
+  ".lesson-card, .subject-list, .profile-identity, .menu-list, .other-conversations, .other-book, .other-record";
 const preferences = [
   "(prefers-reduced-transparency: reduce)",
   "(prefers-contrast: more)",
@@ -27,7 +32,7 @@ function svg(name, attrs, ...children) {
   return node;
 }
 
-function lensFilter(id, lens, url) {
+function lensFilter(id, lens, url, { refraction, blur }) {
   const { width, height } = lens;
   const span = Math.min(width, height);
   const region = { x: 0, y: 0, width: 1, height: 1 };
@@ -48,12 +53,6 @@ function lensFilter(id, lens, url) {
       primitiveUnits: "objectBoundingBox",
       "color-interpolation-filters": "sRGB",
     },
-    svg("feGaussianBlur", {
-      in: "SourceGraphic",
-      stdDeviation: `${0.65 / width} ${0.65 / height}`,
-      edgeMode: "duplicate",
-      result: "soft",
-    }),
     svg("feFlood", {
       ...region,
       "flood-color": "#808080",
@@ -79,9 +78,9 @@ function lensFilter(id, lens, url) {
     ),
     svg("feDisplacementMap", {
       ...region,
-      in: "soft",
+      in: "SourceGraphic",
       in2: "optics",
-      scale: renderedDisplacement / span,
+      scale: refraction / span,
       xChannelSelector: "R",
       yChannelSelector: "G",
       result: "bent",
@@ -101,7 +100,7 @@ function lensFilter(id, lens, url) {
       result: "refraction",
     }),
     svg("feComposite", {
-      in: "soft",
+      in: "SourceGraphic",
       in2: "rim",
       operator: "out",
       result: "centre",
@@ -112,11 +111,18 @@ function lensFilter(id, lens, url) {
       operator: "arithmetic",
       k2: 1,
       k3: 1,
+      result: "sample",
+    }),
+    svg("feGaussianBlur", {
+      ...region,
+      in: "sample",
+      stdDeviation: `${blur / width} ${blur / height}`,
+      edgeMode: "duplicate",
     }),
   );
 }
 
-function paneFilter(id, { width, height }, url) {
+function paneFilter(id, { width, height }, url, { refraction, blur }) {
   const region = { x: 0, y: 0, width, height };
   // Pixel units are important here. The SVG displacement must use the
   // physical distance encoded in the map, even for a wide, shallow lens.
@@ -141,9 +147,67 @@ function paneFilter(id, { width, height }, url) {
       in2: "rays",
       xChannelSelector: "R",
       yChannelSelector: "G",
-      scale: renderedDisplacement,
+      scale: refraction,
+      result: "bent",
+    }),
+    svg("feGaussianBlur", {
+      ...region,
+      in: "bent",
+      stdDeviation: blur,
+      edgeMode: "duplicate",
     }),
   );
+}
+
+function lightOnContact() {
+  let pressed, releaseTimer;
+  function clear() {
+    clearTimeout(releaseTimer);
+    pressed?.node.removeAttribute("data-liquid-pressed");
+    pressed = null;
+  }
+  function start(event) {
+    if (!event.isPrimary || event.button !== 0) return;
+    clear();
+    const node = event.target.closest?.(lightSelector);
+    if (!node) return;
+    const { left, top, width, height } = node.getBoundingClientRect();
+    if (!width || !height) return;
+    const percent = (position, size) =>
+      Math.min(100, Math.max(0, (position / size) * 100)) + "%";
+    node.setAttribute("data-liquid-light", "");
+    node.style.setProperty(
+      "--liquid-light-x",
+      percent(event.clientX - left, width),
+    );
+    node.style.setProperty(
+      "--liquid-light-y",
+      percent(event.clientY - top, height),
+    );
+    node.setAttribute("data-liquid-pressed", "");
+    pressed = { node, id: event.pointerId, time: performance.now() };
+  }
+  function end(event) {
+    if (pressed?.id !== event.pointerId) return;
+    if (event.type === "pointercancel") clear();
+    else
+      releaseTimer = setTimeout(
+        clear,
+        Math.max(0, 95 - (performance.now() - pressed.time)),
+      );
+  }
+  const passiveCapture = { passive: true, capture: true };
+  document.addEventListener("pointerdown", start, passiveCapture);
+  document.addEventListener("pointerup", end, passiveCapture);
+  document.addEventListener("pointercancel", end, passiveCapture);
+  window.addEventListener("blur", clear);
+  return () => {
+    clear();
+    document.removeEventListener("pointerdown", start, true);
+    document.removeEventListener("pointerup", end, true);
+    document.removeEventListener("pointercancel", end, true);
+    window.removeEventListener("blur", clear);
+  };
 }
 
 function canvasImage(image) {
@@ -194,24 +258,38 @@ export function installLiquidGlass() {
     typeof IntersectionObserver === "function" &&
     (CSS.supports("mask-image", "url(#liquid)") ||
       CSS.supports("-webkit-mask-image", "url(#liquid)"));
-  let controls;
+  let controls, stopLighting;
 
   function sync() {
     const enabled =
       root.dataset.glass === "on" && !media.some((query) => query.matches);
     root.toggleAttribute("data-liquid", enabled);
-    if (!enabled) {
+    if (enabled) stopLighting ||= lightOnContact();
+    else {
+      stopLighting?.();
+      stopLighting = null;
+    }
+    const refraction =
+      window.vTodayAppearance?.glassTuning?.().refraction ?? 75;
+    if (!enabled || !refraction) {
       controls?.stop();
       controls = null;
-    } else if (controls) controls.schedule();
-    else if (native || mirror) controls = mount(native);
+    } else {
+      const tuning = {
+        refraction: (displacement * refraction) / 100,
+        blur: parseFloat(root.style.getPropertyValue("--glass-blur") || "3.2"),
+      };
+      if (controls) controls.update(tuning);
+      else if (native || mirror) controls = mount(native, tuning);
+    }
   }
   for (const query of media) query.addEventListener("change", sync);
   window.addEventListener("vtoday-appearance-change", sync);
+  window.addEventListener("vtoday-glass-change", sync);
   sync();
 }
 
-function mount(native) {
+function mount(native, tuning) {
   const view = document.getElementById("view");
   const shell = view.closest(".app-shell");
   const viewport = window.visualViewport;
@@ -369,29 +447,37 @@ function mount(native) {
       if (!asset.urls) continue;
       let pane = panes.get(node);
       if (!pane) {
-        pane = native ? {} : glassMirror(node);
+        pane = native ? {} : glassMirror(node, svg);
         panes.set(node, pane);
       }
-      if (asset !== pane.asset) {
+      if (
+        asset !== pane.asset ||
+        tuning.refraction !== pane.tuning?.refraction ||
+        tuning.blur !== pane.tuning?.blur
+      ) {
         const [rays, mask] = asset.urls;
         const id = "st-liquid-" + ++filterId;
         const filter = native
-          ? lensFilter(id, size, rays)
-          : paneFilter(id, size, rays);
-        defs.append(filter);
+          ? lensFilter(id, size, rays, tuning)
+          : paneFilter(id, size, rays, tuning);
+        const filterUrl = `url("#${id}")`;
+        (pane.defs || defs).append(filter);
         (pane.layer || node).style.setProperty(
           "--liquid-optical-filter",
-          `url("#${id}")`,
+          filterUrl,
         );
-        if (pane.layer)
+        if (pane.layer) {
+          pane.sample.setAttribute("filter", filterUrl);
           pane.layer.style.setProperty(
             "--liquid-optical-mask",
             `url("${mask}")`,
           );
+        }
         pane.filter?.remove();
         pane.filter = filter;
         node.dataset.liquidFilter = native ? "backdrop" : "pane";
         pane.asset = asset;
+        pane.tuning = tuning;
       }
       if (pane.layer) {
         if (pane.tint !== tint) {
@@ -455,17 +541,6 @@ function mount(native) {
     schedule();
   }
 
-  function reflect(event) {
-    const node = event.target.closest(primarySelector + ", " + modalSelector);
-    if (!node) return;
-    const box = node.getBoundingClientRect();
-    if (box.width)
-      node.style.setProperty(
-        "--liquid-light-x",
-        `${((event.clientX - box.left) / box.width) * 100}%`,
-      );
-  }
-
   function invalidate(target) {
     for (const node of nearby) {
       if (node.contains(target) || target.contains(node))
@@ -507,6 +582,7 @@ function mount(native) {
             "aria-checked",
             "aria-pressed",
             "aria-selected",
+            "data-liquid-pressed",
           ],
         },
   );
@@ -537,10 +613,13 @@ function mount(native) {
   if (!native) viewport?.addEventListener("scroll", schedule);
   window.addEventListener("resize", schedule);
   window.addEventListener("pageshow", reset);
-  document.addEventListener("pointerdown", reflect, { passive: true });
   schedule();
   return {
-    schedule,
+    update(next) {
+      if (next.refraction !== tuning.refraction || next.blur !== tuning.blur)
+        tuning = next;
+      schedule();
+    },
     stop() {
       stopped = true;
       cancelAnimationFrame(frame);
@@ -557,7 +636,6 @@ function mount(native) {
       if (!native) viewport?.removeEventListener("scroll", schedule);
       window.removeEventListener("resize", schedule);
       window.removeEventListener("pageshow", reset);
-      document.removeEventListener("pointerdown", reflect);
       for (const [node, pane] of panes) release(node, pane);
       for (const entry of assets.values())
         entry.urls?.forEach((url) => URL.revokeObjectURL(url));
