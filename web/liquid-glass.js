@@ -7,6 +7,8 @@ import {
 } from "./liquid-mirror.js";
 
 const namespace = "http://www.w3.org/2000/svg";
+// Keep the full ray-map precision and soften only the sampled displacement.
+const renderedDisplacement = displacement * 0.75;
 const modalSelector =
   "dialog[open]:not(.attachment-viewer, .lab-overlay:not(.lab-sheet))";
 const primarySelector = "#navigation, .diary-top, .chat-input-line";
@@ -79,7 +81,7 @@ function lensFilter(id, lens, url) {
       ...region,
       in: "soft",
       in2: "optics",
-      scale: displacement / span,
+      scale: renderedDisplacement / span,
       xChannelSelector: "R",
       yChannelSelector: "G",
       result: "bent",
@@ -139,7 +141,7 @@ function paneFilter(id, { width, height }, url) {
       in2: "rays",
       xChannelSelector: "R",
       yChannelSelector: "G",
-      scale: displacement,
+      scale: renderedDisplacement,
     }),
   );
 }

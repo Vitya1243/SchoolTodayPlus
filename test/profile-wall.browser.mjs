@@ -434,6 +434,19 @@ test.describe("Liquid Glass at high pixel density", () => {
     const tabs = page.getByRole("navigation", { name: "Основні розділи" });
     const nav = page.locator("#navigation");
     const root = page.locator("html");
+    const diaryBar = page.locator(".diary-top");
+    const diaryBounds = () =>
+      diaryBar.evaluate((panel) =>
+        [
+          panel,
+          ...panel.querySelectorAll(
+            ".diary-toolbar, .week-viewport, .diary-meta",
+          ),
+        ].map((element) => {
+          const { left, right } = element.getBoundingClientRect();
+          return [left, right];
+        }),
+      );
     const openAppearance = async () => {
       await tabs.getByRole("button", { name: "Профіль" }).click();
       await page
@@ -454,6 +467,7 @@ test.describe("Liquid Glass at high pixel density", () => {
         ];
       });
     const original = await navStyle();
+    const diaryBefore = await diaryBounds();
     await openAppearance();
     const setting = page.getByRole("switch", {
       name: "Liquid Glass",
@@ -467,9 +481,12 @@ test.describe("Liquid Glass at high pixel density", () => {
     await expect(
       page.locator(".daybook-view .lesson-card").first(),
     ).toBeVisible();
-    const diaryBar = page.locator(".diary-top");
     await expect(diaryBar).toHaveCSS("border-top-left-radius", "16px");
     await expect(diaryBar).toHaveCSS("background-clip", "padding-box");
+    const [widerBar, ...diaryContent] = await diaryBounds();
+    expect(widerBar[0]).toBeCloseTo(diaryBefore[0][0] - 8, 1);
+    expect(widerBar[1]).toBeCloseTo(diaryBefore[0][1] + 8, 1);
+    expect(diaryContent).toEqual(diaryBefore.slice(1));
     const tapes = page.locator(".liquid-test-scene");
     // Two differently sized pieces of live DOM. One spans both glass panels
     // and is wider in area than the old device-pixel budget allowed.
@@ -523,6 +540,28 @@ test.describe("Liquid Glass at high pixel density", () => {
         ).style.getPropertyValue("--liquid-optical-filter"),
       );
     const navFilter = await panelFilter(nav);
+    const assertDisplacement = async (lens) =>
+      expect
+        .poll(() =>
+          lens.evaluate((node) => {
+            const pane = node.querySelector(":scope > .liquid-pane");
+            const value = (pane || node).style.getPropertyValue(
+              "--liquid-optical-filter",
+            );
+            const id = value.match(/#([\w-]+)/)?.[1];
+            const filter = id && document.getElementById(id);
+            if (!filter) return 0;
+            const scale = Number(
+              filter.querySelector("feDisplacementMap").getAttribute("scale"),
+            );
+            return pane
+              ? scale
+              : scale * Math.min(node.offsetWidth, node.offsetHeight);
+          }),
+        )
+        .toBeCloseTo(72, 2);
+    await assertDisplacement(nav);
+    await assertDisplacement(diaryBar);
     const frame = async () => {
       await page.evaluate(async () => {
         await new Promise(requestAnimationFrame);
@@ -709,6 +748,7 @@ test.describe("Liquid Glass at high pixel density", () => {
     await expect(sheet).toHaveCSS("border-top-left-radius", "18px");
     await expect(sheet).toHaveCSS("border-bottom-left-radius", "0px");
     await expect(sheet).not.toHaveAttribute("data-motion", /.+/);
+    await assertDisplacement(sheet);
     const sheetAlpha = await sheet.evaluate((node) => {
       const canvas = document.createElement("canvas");
       const context = canvas.getContext("2d");
@@ -750,6 +790,36 @@ test.describe("Liquid Glass at high pixel density", () => {
       )
       .toBeLessThan(0.1);
     await capture(page, info, "liquid-glass-custom");
+    await page.getByRole("button", { name: /Алгебра/ }).click();
+    const grades = page.locator(".grade-list");
+    const firstGrade = grades.locator(".grade-entry").first();
+    const lastGrade = grades.locator(".grade-entry").last();
+    await expect(firstGrade).toBeVisible();
+    const contentRadius = await grades.evaluate((card) => {
+      const style = getComputedStyle(card);
+      return (
+        parseFloat(style.borderTopLeftRadius) -
+        parseFloat(style.borderTopWidth) +
+        "px"
+      );
+    });
+    await expect(firstGrade).toHaveCSS("border-top-left-radius", contentRadius);
+    await expect(firstGrade).toHaveCSS(
+      "border-top-right-radius",
+      contentRadius,
+    );
+    await expect(lastGrade).toHaveCSS(
+      "border-bottom-left-radius",
+      contentRadius,
+    );
+    await expect(lastGrade).toHaveCSS(
+      "border-bottom-right-radius",
+      contentRadius,
+    );
+    await capture(page, info, "liquid-glass-grades-dark");
+    await page.evaluate(() => window.vTodayAppearance.setMode("light"));
+    await capture(page, info, "liquid-glass-grades-light");
+    await page.evaluate(() => window.vTodayAppearance.setMode("dark"));
     await tabs.getByRole("button", { name: "Інше" }).click();
     await page
       .getByRole("button", { name: "Повідомлення", exact: true })
@@ -830,6 +900,7 @@ test.describe("Liquid Glass at high pixel density", () => {
       )
       .toBe(true);
     const lenses = [composer, nav];
+    await assertDisplacement(composer);
     for (const lens of lenses) {
       await expect(lens).toHaveAttribute(
         "data-liquid-filter",
