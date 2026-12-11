@@ -13,7 +13,7 @@
 @property --liquid-spread {
   syntax: "<number>";
   inherits: true;
-  initial-value: 0.16;
+  initial-value: 0.4;
 }
 :root[data-liquid] {
   --liquid-opacity: var(--glass-opacity, 40%);
@@ -86,8 +86,8 @@
     transparent
   );
   --liquid-glow: radial-gradient(
-    ellipse calc(58% * var(--liquid-spread, 0.16))
-      calc(128% * var(--liquid-spread, 0.16)) at var(--liquid-light-x, 50%)
+    ellipse calc(58% * var(--liquid-spread, 0.4))
+      calc(128% * var(--liquid-spread, 0.4)) at var(--liquid-light-x, 50%)
       var(--liquid-light-y, 50%),
     var(--liquid-contact),
     var(--liquid-bloom) 36%,

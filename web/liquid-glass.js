@@ -199,7 +199,7 @@ function lightOnContact() {
       [
         {
           offset: 0,
-          "--liquid-spread": 0.16,
+          "--liquid-spread": 0.4,
           "--liquid-core": "0%",
           "--liquid-halo": "0%",
           easing: "ease-out",
@@ -232,7 +232,7 @@ function lightOnContact() {
           "--liquid-halo": "0%",
         },
       ],
-      { duration: 860 },
+      { duration: 450 },
     );
     animation.id = "liquid-touch";
     glows.set(node, animation);
@@ -244,7 +244,7 @@ function lightOnContact() {
     if (pressed?.id !== event.pointerId) return;
     const animation = glows.get(pressed.node);
     if (event.type === "pointercancel" && animation) {
-      if (animation.currentTime < 65) {
+      if (animation.currentTime < 35) {
         animation.cancel();
         glows.delete(pressed.node);
       } else animation.updatePlaybackRate(1.8);
@@ -365,11 +365,15 @@ function mount(native, tuning) {
   let targets = [],
     sources = new Map(),
     chat = null,
+    chatContent = null,
     frame = 0,
     dirty = true,
     repaint = true,
     stopped = false,
-    scrollPosition;
+    scrollPosition,
+    touchingPage = false,
+    motionUntil = 0,
+    motionGeometry;
   const resize = new ResizeObserver(schedule);
   const intersect = native
     ? null
@@ -435,6 +439,7 @@ function mount(native, tuning) {
     targets = next;
     if (!intersect) return;
     chat = view.querySelector(".chat-history");
+    chatContent = chat?.querySelector(".chat-stream");
     const fresh = glassSources(
       shell,
       shell.querySelectorAll(primarySelector + ", dialog"),
@@ -562,16 +567,63 @@ function mount(native, tuning) {
       );
   }
 
-  function tick() {
+  function watchMotion(now) {
+    motionUntil = now + 750;
+  }
+
+  function touchMotion(event) {
+    touchingPage =
+      event.type === "touchstart" ||
+      event.type === "touchmove" ||
+      Boolean(event.touches?.length);
+    watchMotion(performance.now());
+  }
+
+  function endTouchMotion() {
+    touchingPage = false;
+  }
+
+  function motionFrame(now) {
+    if (!touchingPage && now >= motionUntil) {
+      motionGeometry = undefined;
+      return;
+    }
+    // WebKit can update the visual viewport or layer geometry while the
+    // document's scroll position is still at its limit. Read the positions
+    // the browser exposes in the same coordinate space as the mirror.
+    const positions = [
+      viewport?.pageLeft,
+      viewport?.pageTop,
+      viewport?.offsetLeft,
+    ];
+    for (const node of [view, chatContent, ...targets]) {
+      if (!node) continue;
+      const { left, top } = node.getBoundingClientRect();
+      positions.push(left, top);
+    }
+    const geometry = positions.join("/");
+    if (geometry === motionGeometry) return;
+    motionGeometry = geometry;
+    repaint = true;
+    watchMotion(now);
+  }
+
+  function tick(now) {
     frame = 0;
     if (!native) {
       const position = [
+        window.scrollX,
         window.scrollY,
+        chat?.scrollLeft,
         chat?.scrollTop,
         viewport?.offsetTop,
       ].join("/");
-      if (position !== scrollPosition) repaint = true;
-      scrollPosition = position;
+      if (position !== scrollPosition) {
+        repaint = true;
+        scrollPosition = position;
+        motionGeometry = undefined;
+        watchMotion(now);
+      } else motionFrame(now);
     }
     if (repaint) {
       repaint = false;
@@ -588,6 +640,11 @@ function mount(native, tuning) {
   function schedule() {
     repaint = true;
     if (!stopped && !frame) frame = requestAnimationFrame(tick);
+  }
+
+  function scrollMotion() {
+    watchMotion(performance.now());
+    schedule();
   }
 
   function reset() {
@@ -654,17 +711,19 @@ function mount(native, tuning) {
     invalidate(event.target);
     schedule();
   };
+  const motionEvents = { capture: true, passive: true };
+  const touchEvents = ["touchstart", "touchmove", "touchend", "touchcancel"];
   if (!native) {
     shell.addEventListener("load", mediaLoaded, true);
     shell.addEventListener("input", mediaLoaded, true);
     shell.addEventListener("change", mediaLoaded, true);
-    document.addEventListener("scroll", schedule, {
-      passive: true,
-      capture: true,
-    });
+    document.addEventListener("scroll", scrollMotion, motionEvents);
+    for (const type of touchEvents)
+      document.addEventListener(type, touchMotion, motionEvents);
+    window.addEventListener("blur", endTouchMotion);
   }
   viewport?.addEventListener("resize", schedule);
-  if (!native) viewport?.addEventListener("scroll", schedule);
+  if (!native) viewport?.addEventListener("scroll", scrollMotion, motionEvents);
   window.addEventListener("resize", schedule);
   window.addEventListener("pageshow", reset);
   schedule();
@@ -685,9 +744,14 @@ function mount(native, tuning) {
       shell.removeEventListener("load", mediaLoaded, true);
       shell.removeEventListener("input", mediaLoaded, true);
       shell.removeEventListener("change", mediaLoaded, true);
-      document.removeEventListener("scroll", schedule, true);
       viewport?.removeEventListener("resize", schedule);
-      if (!native) viewport?.removeEventListener("scroll", schedule);
+      if (!native) {
+        document.removeEventListener("scroll", scrollMotion, true);
+        viewport?.removeEventListener("scroll", scrollMotion, true);
+        for (const type of touchEvents)
+          document.removeEventListener(type, touchMotion, true);
+        window.removeEventListener("blur", endTouchMotion);
+      }
       window.removeEventListener("resize", schedule);
       window.removeEventListener("pageshow", reset);
       for (const [node, pane] of panes) release(node, pane);

@@ -428,6 +428,18 @@ test.describe("Liquid Glass at high pixel density", () => {
     browserName,
   }, info) => {
     test.setTimeout(180_000);
+    if (browserName === "webkit") {
+      await page.addInitScript(() => {
+        const attach = Element.prototype.attachShadow;
+        window.glassTestRoots = new WeakMap();
+        Element.prototype.attachShadow = function (options) {
+          const root = attach.call(this, options);
+          if (this.classList.contains("liquid-pane-renderer"))
+            window.glassTestRoots.set(this, root);
+          return root;
+        };
+      });
+    }
     await page.clock.setFixedTime(new Date("2026-10-12T12:00:00Z"));
     await page.emulateMedia({ reducedMotion: "reduce" });
     const errors = await login(page, false);
@@ -742,6 +754,18 @@ test.describe("Liquid Glass at high pixel density", () => {
     await expect.poll(() => panelFilter(nav)).not.toBe(crispFilter);
     const navFilter = await panelFilter(nav);
     await page.emulateMedia({ reducedMotion: "no-preference" });
+    await nav.evaluate((node) => {
+      node.addEventListener(
+        "pointerdown",
+        () => {
+          node
+            .getAnimations()
+            .find(({ id }) => id === "liquid-touch")
+            ?.pause();
+        },
+        { once: true },
+      );
+    });
     await page.mouse.move(dockBox.x + 50, dockBox.y + dockBox.height * 0.55);
     await page.mouse.down();
     await expect(nav).toHaveAttribute("data-liquid-pressed", "");
@@ -750,6 +774,8 @@ test.describe("Liquid Glass at high pixel density", () => {
         const animation = node
           .getAnimations()
           .find(({ id }) => id === "liquid-touch");
+        if (animation.effect.getTiming().duration !== 450)
+          throw new Error("Unexpected contact glow duration");
         animation.pause();
         animation.currentTime = ms;
         const computed = getComputedStyle(node);
@@ -757,20 +783,22 @@ test.describe("Liquid Glass at high pixel density", () => {
           (property) => parseFloat(computed.getPropertyValue(property)),
         );
       }, time);
-    const early = await pulse(35);
-    const peak = await pulse(235);
+    const initial = await pulse(0);
+    const early = await pulse(18);
+    const peak = await pulse(122);
+    expect(initial).toEqual([0, 0, 0.4]);
     expect(peak[0]).toBeGreaterThan(early[0] + 45);
-    expect(peak[2]).toBeGreaterThan(early[2] + 0.2);
+    expect(peak[2]).toBeGreaterThan(early[2] + 0.1);
     await page.mouse.move(dockBox.x + 50, dockBox.y - 15);
     await page.mouse.up();
     await expect(nav).not.toHaveAttribute("data-liquid-pressed", "");
-    const wider = await pulse(410);
+    const wider = await pulse(216);
     expect(wider[2]).toBeGreaterThan(peak[2]);
     expect(wider[1]).toBeGreaterThan(peak[1]);
     await page.screenshot({
       path: info.outputPath("liquid-glass-touch-light.png"),
     });
-    const tail = await pulse(665);
+    const tail = await pulse(348);
     expect(tail[0]).toBe(0);
     expect(tail[1]).toBeGreaterThan(5);
     expect(tail[2]).toBeGreaterThan(wider[2]);
@@ -836,6 +864,66 @@ test.describe("Liquid Glass at high pixel density", () => {
     ).toBe(0);
     await bypass(nav, false);
     await nav.evaluate((node) => node.style.removeProperty("translate"));
+    if (!native) {
+      // Emulate positions exposed by the browser during elastic motion.
+      // Paused WAAPI changes geometry without DOM mutations or scroll events.
+      for (const edge of ["top", "bottom"]) {
+        const positions = await nav.evaluate(async (node, end) => {
+          const view = document.getElementById("view");
+          const tape = view.querySelector("button.liquid-test-scene");
+          const renderer = node.querySelector(".liquid-pane-renderer");
+          const scene = window.glassTestRoots.get(renderer);
+          window.scrollTo(
+            0,
+            end === "top" ? 0 : document.scrollingElement.scrollHeight,
+          );
+          tape.style.top =
+            node.getBoundingClientRect().top + scrollY - 40 + "px";
+          const bound = scrollY;
+          const delta = end === "top" ? 32 : -32;
+          const animation = view.animate(
+            [{ translate: "0 0" }, { translate: `0 ${delta}px` }],
+            { duration: 1000, fill: "both" },
+          );
+          animation.pause();
+          document.dispatchEvent(new Event("touchstart"));
+          const samples = [];
+          for (const time of [0, 750, 375, 125, 0]) {
+            animation.currentTime = time;
+            let sample;
+            for (let i = 0; i < 5; i++) {
+              await new Promise(requestAnimationFrame);
+              const mirror = scene.querySelector("button.liquid-test-scene");
+              const copied = mirror
+                ? parseFloat(mirror.closest(".optics-piece").style.marginTop) +
+                  parseFloat(mirror.closest(".optics-position").style.marginTop)
+                : null;
+              const actual =
+                tape.getBoundingClientRect().top -
+                node.getBoundingClientRect().top -
+                node.clientTop;
+              sample = { copied, actual, scroll: scrollY, bound };
+              if (copied !== null && Math.abs(copied - actual) < 0.6) break;
+            }
+            samples.push(sample);
+            if (time === 750) document.dispatchEvent(new Event("touchend"));
+          }
+          animation.cancel();
+          return samples;
+        }, edge);
+        expect(positions[1].actual - positions[0].actual).toBeCloseTo(
+          edge === "top" ? 24 : -24,
+          0,
+        );
+        for (const { copied, actual, scroll, bound } of positions) {
+          expect(scroll, edge).toBe(bound);
+          expect(copied, edge).not.toBeNull();
+          expect(Math.abs(copied - actual), edge).toBeLessThan(0.6);
+        }
+        expect(await panelFilter(nav)).toBe(navFilter);
+      }
+      await page.evaluate(() => window.scrollTo(0, 0));
+    }
     await tapes.evaluateAll((nodes) => nodes.forEach((node) => node.remove()));
     await page
       .locator(".daybook-view")
