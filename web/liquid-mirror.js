@@ -229,10 +229,14 @@ const layerCss = `
     animation:none !important; transition:none !important; will-change:auto !important }
   .optics-surface { display:block !important }
   #navigation.optics-surface { -webkit-backdrop-filter:none !important;
-    backdrop-filter:none !important }
+    backdrop-filter:none !important; border-color:transparent !important;
+    box-shadow:none !important }
+  .bottom-nav.optics-context::before, .bottom-nav.optics-context::after {
+    content:none !important }
+  .bottom-nav.optics-context .optics-copy > .icon { visibility:hidden !important }
 `;
 
-export function glassMirror(target, svg) {
+export function glassMirror(target, svg, dock) {
   const layer = document.createElement("div");
   layer.className = "liquid-pane";
   layer.inert = true;
@@ -247,6 +251,23 @@ export function glassMirror(target, svg) {
   // surface in WebKit. CSS URL filters on the HTML host can lose its paint
   // when the browser composites that host as part of a sticky glass panel.
   const sample = svg("g", { class: "liquid-pane-sample" }, sceneObject);
+  // SVG within the HTML foreignObject can get its own WebKit paint layer.
+  // The dock outline and glyph paths belong directly to the filtered group.
+  let dockVectors;
+  if (dock) {
+    const group = svg("g", { class: "liquid-dock-vectors" });
+    const edge = svg("rect", { class: "liquid-dock-edge" });
+    const icons = [...dock.querySelectorAll(".bottom-nav button > svg")].map(
+      (source) => {
+        const node = source.cloneNode(true);
+        node.setAttribute("class", "liquid-dock-glyph");
+        return { source, node };
+      },
+    );
+    group.append(edge, ...icons.map(({ node }) => node));
+    sample.append(group);
+    dockVectors = { edge, icons };
+  }
   layer.append(svg("svg", { class: "liquid-pane-svg" }, defs, sample));
   if (!layerStyles) {
     layerStyles = new CSSStyleSheet();
@@ -257,7 +278,48 @@ export function glassMirror(target, svg) {
   scene.className = "optics-scene";
   shadow.append(scene);
   target.prepend(layer);
-  return { layer, defs, sample, scene, pieces: new Map() };
+  return { layer, defs, sample, scene, pieces: new Map(), dockVectors };
+}
+
+export function updateDockVectors(state, dock, lens) {
+  const { edge, icons } = state.dockVectors;
+  const box = dock.getBoundingClientRect();
+  const layout = [
+    {
+      node: edge,
+      values: {
+        x: box.left - lens.left + 0.55,
+        y: box.top - lens.top + 0.55,
+        width: Math.max(0, box.width - 1.1),
+        height: Math.max(0, box.height - 1.1),
+        rx: Math.min(
+          parseFloat(getComputedStyle(dock).borderTopLeftRadius) || 0,
+          box.height / 2 - 0.55,
+        ),
+      },
+    },
+    ...icons.map(({ source, node }) => {
+      const { left, top, width, height } = source.getBoundingClientRect();
+      const style = getComputedStyle(source);
+      return {
+        node,
+        values: {
+          x: left - lens.left,
+          y: top - lens.top,
+          width,
+          height,
+          color: style.color,
+          "stroke-width": style.strokeWidth,
+        },
+      };
+    }),
+  ];
+  for (const { node, values } of layout) {
+    for (const [name, value] of Object.entries(values)) {
+      if (node.getAttribute(name) !== String(value))
+        node.setAttribute(name, value);
+    }
+  }
 }
 
 function paintedWrapper(node, style) {

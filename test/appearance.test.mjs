@@ -96,8 +96,12 @@ test("the moving capsule disperses light only in its bevel", () => {
   assert.deepEqual(inner, [inner[1], inner[1], inner[1]]);
   const top = rays(60, 6);
   const bottom = rays(60, rows - 7);
-  assert.ok(top[0] < top[1] && top[1] < top[2]);
+  assert.ok(top[0] > top[1] && top[1] > top[2]);
   assert.ok(top.every((ray, i) => Math.abs(ray + bottom[i] - 256) <= 1));
+  // At the dock contours the top ray samples up and the bottom samples down,
+  // bringing their displayed positions closer together within the lifted lens.
+  assert.ok(rays(60, 10)[1] < 116);
+  assert.ok(rays(60, rows - 11)[1] > 140);
   assert.equal(lensPixels(120, 77, 39, 23, 41, "dock").spectrum, undefined);
 });
 

@@ -217,27 +217,36 @@
 :root[data-liquid] .bottom-nav button:not(.active) {
   color: color-mix(in srgb, var(--nav-muted) 35%, var(--ink));
 }
-:root[data-liquid] .nav-lens {
+:root[data-liquid] .nav-lens[data-liquid-filter="pane"] {
   --liquid-base: color-mix(
     in srgb,
-    var(--surface) calc(var(--liquid-opacity) * 0.34),
+    var(--surface) calc(var(--liquid-opacity) * 0.23),
     transparent
   );
   --liquid-lighting: linear-gradient(
     168deg,
-    color-mix(in srgb, var(--liquid-edge-light) 38%, transparent),
-    transparent 34%
+    color-mix(in srgb, var(--liquid-edge-light) 20%, transparent),
+    transparent 32%
   );
-  background: var(--liquid-base);
-  box-shadow:
-    var(--liquid-rim),
-    inset 0 -2px 6px var(--liquid-edge-shade),
-    0 4px 13px var(--liquid-shadow);
 }
 :root[data-liquid]
-  .nav-lens[data-liquid-filter="pane"]:has(.liquid-pane:not([hidden])) {
-  z-index: 2;
-  background: transparent;
+  .nav-lens[data-liquid-filter="pane"]:has(
+    > .liquid-pane:not([hidden])
+  )::before {
+  content: "";
+  position: absolute;
+  inset: var(--nav-lens-inset-top) var(--nav-lens-inset-x)
+    var(--nav-lens-inset-bottom);
+  border-radius: var(--nav-lens-radius);
+  box-shadow:
+    inset 0 0 0 0.75px color-mix(in srgb, var(--ink) 23%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--liquid-edge-light) 68%, transparent),
+    inset 0 -1px 0 var(--liquid-edge-shade);
+}
+.liquid-dock-edge {
+  fill: none;
+  stroke: color-mix(in srgb, var(--ink) 26%, transparent);
+  stroke-width: 1.1;
 }
 
 :root[data-liquid]

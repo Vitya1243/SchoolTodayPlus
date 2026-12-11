@@ -2,6 +2,7 @@ import { displacement, lensPixels } from "./liquid-optics.js";
 import {
   glassMirror,
   glassSources,
+  updateDockVectors,
   updateGlassMirror,
   visiblePiece,
 } from "./liquid-mirror.js";
@@ -590,6 +591,7 @@ function mount(native, mirror, tuning) {
           node,
           backdrop,
           visible,
+          lift: capsule ? Number(style.opacity) : null,
           size: { width, height },
           box: bounds && {
             left: bounds.left + node.clientLeft,
@@ -601,7 +603,7 @@ function mount(native, mirror, tuning) {
         };
       })
       .filter(Boolean);
-    for (const { node, size, box, radius, backdrop, visible } of lenses) {
+    for (const { node, size, box, radius, backdrop, visible, lift } of lenses) {
       const profile =
         node.id === "navigation"
           ? "dock"
@@ -619,7 +621,9 @@ function mount(native, mirror, tuning) {
       if (!asset.urls || !visible) continue;
       let pane = panes.get(node);
       if (!pane) {
-        pane = backdrop ? {} : glassMirror(node, svg);
+        pane = backdrop
+          ? {}
+          : glassMirror(node, svg, profile === "capsule" ? dock : null);
         panes.set(node, pane);
       }
       if (
@@ -631,7 +635,16 @@ function mount(native, mirror, tuning) {
         const id = "st-liquid-" + ++filterId;
         const filter = backdrop
           ? lensFilter(id, size, rays, tuning)
-          : paneFilter(id, size, rays, tuning, red, blue);
+          : paneFilter(
+              id,
+              size,
+              rays,
+              profile === "capsule"
+                ? { ...tuning, blur: tuning.blur * 0.72 }
+                : tuning,
+              red,
+              blue,
+            );
         const filterUrl = `url("#${id}")`;
         (pane.defs || defs).append(filter);
         (pane.layer || node).style.setProperty(
@@ -647,9 +660,20 @@ function mount(native, mirror, tuning) {
         }
         pane.filter?.remove();
         pane.filter = filter;
+        pane.rayPower = undefined;
         node.dataset.liquidFilter = backdrop ? "backdrop" : "pane";
         pane.asset = asset;
         pane.tuning = tuning;
+      }
+      if (lift !== null) {
+        // Flatten the lens as it seats so the live and optical glyphs line up
+        // before the optical image disappears.
+        const power = tuning.refraction * lift * lift;
+        if (power !== pane.rayPower) {
+          for (const ray of pane.filter.querySelectorAll("feDisplacementMap"))
+            ray.setAttribute("scale", power);
+          pane.rayPower = power;
+        }
       }
       if (pane.layer)
         updateGlassMirror(
@@ -659,6 +683,7 @@ function mount(native, mirror, tuning) {
           box,
           revisions,
         );
+      if (pane.dockVectors) updateDockVectors(pane, dock, box);
       active.add(node);
     }
     for (const [node, pane] of panes)
@@ -746,7 +771,9 @@ function mount(native, mirror, tuning) {
       paint();
       if (
         trackingScene &&
-        (targets.some((node) => moving(node)) || moving(view, true))
+        (targets.some((node) => moving(node)) ||
+          (capsuleActive && dock && moving(dock, true)) ||
+          moving(view, true))
       )
         repaint = true;
     }

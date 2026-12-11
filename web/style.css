@@ -7060,20 +7060,43 @@ html.chat-screen::before {
 #navigation[data-style] .bottom-nav::before {
   transition: transform 410ms cubic-bezier(0.29, 0.1, 0.25, 1);
 }
+@property --nav-lens-lift {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
 .bottom-nav {
   --nav-pill-side: 8px;
   --nav-pill-radius: 9px;
   --nav-pill-width: calc(
     (100% - 2 * var(--nav-pill-side)) / var(--tab-count, 4)
   );
-  --nav-lens-outset-x: 7px;
-  --nav-lens-outset-top: 16px;
-  --nav-lens-outset-bottom: min(11px, calc(4px + env(safe-area-inset-bottom)));
+  --nav-lens-outset-x: clamp(9px, 3.2vw, 16px);
+  --nav-lens-outset-top: 10px;
+  --nav-lens-outset-bottom: min(9px, calc(4px + env(safe-area-inset-bottom)));
+  --nav-lens-raised-radius: 42px;
+  --nav-lens-inset-x: calc(
+    var(--nav-lens-outset-x) * (1 - var(--nav-lens-lift))
+  );
+  --nav-lens-inset-top: calc(
+    var(--nav-lens-outset-top) * (1 - var(--nav-lens-lift))
+  );
+  --nav-lens-inset-bottom: calc(
+    var(--nav-lens-outset-bottom) * (1 - var(--nav-lens-lift))
+  );
+  --nav-lens-radius: calc(
+    var(--nav-pill-radius) +
+      (var(--nav-lens-raised-radius) - var(--nav-pill-radius)) *
+      var(--nav-lens-lift)
+  );
+  --nav-lens-travel: 320ms cubic-bezier(0.22, 0.76, 0.26, 1);
+  transition: --nav-lens-lift 255ms cubic-bezier(0.26, 0.65, 0.24, 1);
 }
 #navigation[data-style="floating"] .bottom-nav {
   --nav-pill-side: 4px;
   --nav-pill-radius: 999px;
-  --nav-lens-outset-bottom: 11px;
+  --nav-lens-raised-radius: 999px;
+  --nav-lens-outset-bottom: 9px;
 }
 .bottom-nav > button {
   z-index: 1;
@@ -7084,42 +7107,60 @@ html.chat-screen::before {
 }
 .nav-lens {
   position: absolute;
-  z-index: 0;
+  z-index: 2;
   pointer-events: none;
   visibility: hidden;
-  opacity: 0;
+  opacity: var(--nav-lens-lift);
   inset: calc(4px - var(--nav-lens-outset-top)) auto
     calc(4px - var(--nav-lens-outset-bottom))
     calc(var(--nav-pill-side) - var(--nav-lens-outset-x));
   width: calc(var(--nav-pill-width) + 2 * var(--nav-lens-outset-x));
   border-radius: 999px;
-  background: var(--nav-active-bg);
   clip-path: inset(
-    var(--nav-lens-outset-top) var(--nav-lens-outset-x)
-      var(--nav-lens-outset-bottom) round var(--nav-pill-radius)
+    var(--nav-lens-inset-top) var(--nav-lens-inset-x)
+      var(--nav-lens-inset-bottom) round var(--nav-lens-radius)
   );
   translate: var(--nav-lens-x, 0px) 0;
-  transition: clip-path 250ms cubic-bezier(0.18, 0.72, 0.2, 1);
 }
-#navigation[data-style] .bottom-nav[data-nav-gesture="dragging"]::before {
-  opacity: 0;
+#navigation[data-style] .bottom-nav::before {
+  transform: translateX(var(--nav-lens-x, calc(var(--active-tab, 0) * 100%)));
+}
+#navigation[data-style] .bottom-nav[data-nav-gesture]::before {
+  top: calc(4px - var(--nav-lens-outset-top) + var(--nav-lens-inset-top));
+  bottom: calc(
+    4px - var(--nav-lens-outset-bottom) + var(--nav-lens-inset-bottom)
+  );
+  left: calc(
+    var(--nav-pill-side) - var(--nav-lens-outset-x) + var(--nav-lens-inset-x)
+  );
+  width: calc(
+    var(--nav-pill-width) + 2 *
+      (var(--nav-lens-outset-x) - var(--nav-lens-inset-x))
+  );
+  border-radius: var(--nav-lens-radius);
   transition: none;
+}
+:root[data-liquid]
+  #navigation[data-style]
+  .bottom-nav[data-nav-gesture]:has(
+    .nav-lens[data-liquid-filter="pane"] > .liquid-pane:not([hidden])
+  )::before {
+  opacity: calc(1 - var(--nav-lens-lift));
 }
 .bottom-nav[data-nav-gesture] .nav-lens {
   visibility: visible;
 }
-.bottom-nav[data-nav-gesture="dragging"] .nav-lens {
-  opacity: 1;
-  clip-path: inset(0 round 999px);
+.bottom-nav[data-nav-gesture="dragging"] {
+  --nav-lens-lift: 1;
+}
+.bottom-nav[data-nav-gesture="settling"] {
+  transition: --nav-lens-lift var(--nav-lens-travel);
 }
 .bottom-nav[data-nav-gesture="settling"] .nav-lens {
-  transition:
-    translate 320ms cubic-bezier(0.22, 0.76, 0.26, 1),
-    clip-path 320ms cubic-bezier(0.21, 0.57, 0.25, 1),
-    opacity 100ms 220ms ease-out;
+  transition: translate var(--nav-lens-travel);
 }
 #navigation[data-style] .bottom-nav[data-nav-gesture="settling"]::before {
-  transition: opacity 100ms 220ms ease-out;
+  transition: transform var(--nav-lens-travel);
 }
 #navigation[data-style] .bottom-nav[data-nav-gesture="dragging"] button {
   transform: none;
@@ -7293,6 +7334,8 @@ html.chat-screen::before {
   .date-strip[data-selection] .date-button strong,
   #navigation[data-style] .bottom-nav::before,
   #navigation[data-style] .bottom-nav[data-nav-gesture="settling"]::before,
+  .bottom-nav,
+  .bottom-nav[data-nav-gesture="settling"],
   .bottom-nav[data-nav-gesture] .nav-lens,
   .bottom-nav button .icon,
   .homework-part,
@@ -7302,11 +7345,8 @@ html.chat-screen::before {
   .performance-view .subject-row .icon {
     transition: none;
   }
-  .bottom-nav[data-nav-gesture="dragging"] .nav-lens {
-    clip-path: inset(
-      var(--nav-lens-outset-top) var(--nav-lens-outset-x)
-        var(--nav-lens-outset-bottom) round var(--nav-pill-radius)
-    );
+  .bottom-nav[data-nav-gesture="dragging"] {
+    --nav-lens-lift: 0;
   }
   .bottom-nav button:is(:active, .touch-pressed):not(:disabled) .icon {
     scale: none;

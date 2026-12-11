@@ -21,14 +21,14 @@ export function capsuleGesture(nav, lens, activate) {
     settling = null;
     if (!nav.hasAttribute("data-nav-gesture")) return;
     delete nav.dataset.navGesture;
-    lens.style.removeProperty("--nav-lens-x");
+    nav.style.removeProperty("--nav-lens-x");
     highlight(null);
     syncLens();
   }
   function place(x) {
     const { step } = contact;
     const offset = Math.max(0, Math.min(step * (buttons.length - 1), x));
-    lens.style.setProperty("--nav-lens-x", offset + "px");
+    nav.style.setProperty("--nav-lens-x", offset + "px");
     const button = buttons[Math.round(offset / step)];
     contact.destination = button.disabled ? contact.active : button;
     highlight(contact.destination);
@@ -36,16 +36,18 @@ export function capsuleGesture(nav, lens, activate) {
   }
   function lift() {
     if (!contact || contact.button.disabled || !nav.isConnected) return;
-    const capsule = window.getComputedStyle(nav, "::before");
-    const step = parseFloat(capsule.width);
+    const box = nav.getBoundingClientRect();
+    const inset = parseFloat(
+      window.getComputedStyle(nav).getPropertyValue("--nav-pill-side"),
+    );
+    const step = (box.width - inset * 2) / buttons.length;
     if (!(step > 0)) return;
     settling = null;
     const start = buttons.indexOf(contact.button) * step;
     const continuing =
       nav.dataset.navGesture === "settling" &&
       contact.button === contact.active;
-    const first =
-      nav.getBoundingClientRect().left + parseFloat(capsule.left) + step / 2;
+    const first = box.left + inset + step / 2;
     const origin = continuing
       ? lens.getBoundingClientRect().left + lens.offsetWidth / 2 - first
       : start;
@@ -76,21 +78,25 @@ export function capsuleGesture(nav, lens, activate) {
     contact = null;
     highlight(null);
     nav.dataset.navGesture = "settling";
-    lens.style.setProperty(
+    nav.style.setProperty(
       "--nav-lens-x",
       buttons.indexOf(destination) * step + "px",
     );
-    const fade =
-      !reducedMotion.matches &&
-      lens
-        .getAnimations()
-        .find((animation) => animation.transitionProperty === "opacity");
-    if (fade) {
-      settling = fade;
+    const transitions = reducedMotion.matches
+      ? []
+      : [...nav.getAnimations(), ...lens.getAnimations()].filter(
+          ({ transitionProperty }) =>
+            transitionProperty === "--nav-lens-lift" ||
+            transitionProperty === "translate",
+        );
+    if (transitions.length) {
+      settling = transitions;
       const complete = () => {
-        if (settling === fade) rest();
+        if (settling === transitions) rest();
       };
-      fade.finished.then(complete, complete);
+      Promise.allSettled(transitions.map(({ finished }) => finished)).then(
+        complete,
+      );
       syncLens();
     } else rest();
     if (destination !== current) activate(destination.dataset.primary);

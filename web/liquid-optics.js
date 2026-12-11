@@ -79,6 +79,15 @@ export function lensPixels(width, height, radius, rim, depth, profile) {
         const radial = arc ? (arc * ray(distance)) / length : 0;
         bendX = (axisX[x] * (1 - arc) - radial * ox * Math.sign(px)) * units;
         bendY = (axisY[y] * (1 - arc) - radial * oy * Math.sign(py)) * units;
+        // The lifted lens has a concave vertical meridian. Its opposing rays
+        // draw the dock's top and bottom contours inward across the bevel.
+        if (spectrum) {
+          const edge = Math.max(0.01, halfY - Math.abs(py) - 0.6);
+          // Leave room for spectral dispersion without sampling beyond the
+          // visible scene at the very top and bottom of the lens.
+          const limit = (edge * units) / 1.12;
+          bendY = limit * Math.tanh((-0.52 * bendY) / limit);
+        }
         // Clip only the silhouette. The ray field itself controls the taper,
         // so the centre has no second, unwarped image blended over the scene.
         weight = smoothstep(distance / 2);

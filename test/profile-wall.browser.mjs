@@ -478,6 +478,7 @@ test.describe("Liquid Glass at high pixel density", () => {
     const middle = await center(performance);
     const target = await center(other);
     const beyond = await center(profile);
+    const dropX = target.x + (beyond.x - target.x) / 2 - 5;
     const historyLength = await page.evaluate(() => history.length);
     const cdp =
       hasTouch && browserName === "chromium"
@@ -501,11 +502,43 @@ test.describe("Liquid Glass at high pixel density", () => {
       path: info.outputPath("capsule-at-rest.png"),
       scale: "css",
     });
+    await tabs.evaluate((nav) => {
+      nav.addEventListener(
+        "vtoday-nav-lens-change",
+        () => {
+          nav
+            .getAnimations()
+            .find(
+              ({ transitionProperty }) =>
+                transitionProperty === "--nav-lens-lift",
+            )
+            ?.pause();
+        },
+        { once: true },
+      );
+    });
     // The gesture can start on an inactive tab without activating it first.
     await point("touchStart", middle.x, middle.y);
     await expect(tabs).toHaveAttribute("data-nav-gesture", "dragging");
     await expect(lens).toHaveAttribute("data-liquid-filter", "pane");
     await expect(lens.locator(".liquid-pane")).toBeVisible();
+    const lifting = await tabs.evaluate((nav) => {
+      const animation = nav
+        .getAnimations()
+        .find(
+          ({ transitionProperty }) => transitionProperty === "--nav-lens-lift",
+        );
+      const values = [0, 80, 255].map((ms) => {
+        animation.currentTime = ms;
+        return Number(getComputedStyle(nav.querySelector(".nav-lens")).opacity);
+      });
+      animation.finish();
+      return values;
+    });
+    expect(lifting[0]).toBe(0);
+    expect(lifting[1]).toBeGreaterThan(0.25);
+    expect(lifting[1]).toBeLessThan(0.95);
+    expect(lifting[2]).toBe(1);
     await point("touchMove", middle.x + 9, middle.y);
     await expect
       .poll(async () => Math.abs((await center(lens)).x - (middle.x + 9)))
@@ -514,25 +547,29 @@ test.describe("Liquid Glass at high pixel density", () => {
     await expect(diary).toHaveAttribute("aria-current", "page");
     await point("touchMove", beyond.x - 7, middle.y);
     await expect(profile).toHaveClass(/nav-drag-target/);
-    await point("touchMove", target.x + 12, middle.y);
+    await point("touchMove", dropX, middle.y);
     await expect(other).toHaveClass(/nav-drag-target/);
     await expect
-      .poll(async () => Math.abs((await center(lens)).x - (target.x + 12)))
+      .poll(async () => Math.abs((await center(lens)).x - dropX))
       .toBeLessThan(2);
     const region = await lens.boundingBox();
     const dock = await page.locator("#navigation").boundingBox();
-    expect(dock.y - region.y).toBeGreaterThanOrEqual(10);
+    expect(dock.y - region.y).toBeGreaterThanOrEqual(5);
+    expect(dock.y - region.y).toBeLessThanOrEqual(8);
+    expect(region.width).toBeGreaterThan(
+      (await other.boundingBox()).width + 18,
+    );
     if (!info.project.name.endsWith("desktop"))
       expect(
         region.y + region.height - dock.y - dock.height,
-      ).toBeGreaterThanOrEqual(5);
-    await lens.evaluate((node) => {
-      node
-        .getAnimations()
-        .find(({ transitionProperty }) => transitionProperty === "clip-path")
-        ?.finish();
-    });
-    await expect(lens).toHaveCSS("clip-path", "inset(0px round 999px)");
+      ).toBeGreaterThanOrEqual(4);
+    await expect(lens).toHaveCSS("opacity", "1");
+    const displacement = lens.locator("feDisplacementMap");
+    await expect
+      .poll(async () =>
+        Number(await displacement.first().getAttribute("scale")),
+      )
+      .toBeCloseTo(57.6);
     const shot = await page.screenshot({
       path: info.outputPath("capsule-tracking.png"),
       scale: "css",
@@ -549,18 +586,38 @@ test.describe("Liquid Glass at high pixel density", () => {
     await flipSpectrum(false);
     const noFringe = await page.screenshot({ scale: "css" });
     await flipSpectrum(true);
-    const displacement = lens.locator("feDisplacementMap");
     const scale = await displacement.first().getAttribute("scale");
     expect(Number(scale)).toBeGreaterThan(0);
-    await displacement.evaluateAll((nodes) =>
-      nodes.forEach((node) => node.setAttribute("scale", "0")),
-    );
+    const setBend = (scale) =>
+      displacement.evaluateAll(
+        (nodes, scale) =>
+          nodes.forEach((node) => node.setAttribute("scale", scale)),
+        scale,
+      );
+    await setBend("0");
     const flat = await page.screenshot({ scale: "css" });
-    await displacement.evaluateAll(
-      (nodes, scale) =>
-        nodes.forEach((node) => node.setAttribute("scale", scale)),
-      scale,
+    const vectors = lens.locator(".liquid-dock-vectors");
+    const symbols = vectors.locator(".liquid-dock-glyph");
+    await expect(symbols).toHaveCount(4);
+    await expect(vectors.locator(".liquid-dock-edge")).toHaveAttribute(
+      "height",
+      /.+/,
     );
+    const showSymbols = (visible) =>
+      symbols.evaluateAll(async (nodes, visible) => {
+        for (const node of nodes) {
+          for (const path of node.querySelectorAll("path"))
+            path.style.opacity = visible ? "" : "0";
+        }
+        await new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        );
+      }, visible);
+    await showSymbols(false);
+    const flatWithoutVectors = await page.screenshot({ scale: "css" });
+    await setBend(scale);
+    const bentWithoutVectors = await page.screenshot({ scale: "css" });
+    await showSymbols(true);
     const pixels = (image) =>
       sharp(image)
         .extract({
@@ -580,7 +637,19 @@ test.describe("Liquid Glass at high pixel density", () => {
         0,
       ) / a.length;
     expect(ratio(warped, straight, 10)).toBeGreaterThan(0.035);
-    expect(ratio(warped, await pixels(noFringe), 4)).toBeGreaterThan(0.002);
+    expect(ratio(warped, await pixels(noFringe), 4)).toBeGreaterThan(0.001);
+    const [noFlatVectors, noBentVectors] = await Promise.all([
+      pixels(flatWithoutVectors),
+      pixels(bentWithoutVectors),
+    ]);
+    // Difference-of-differences isolates just the SVG glyphs from the page
+    // and the dock rim. A glyph drawn outside the filter would not move.
+    const refractedGlyphs = warped.reduce((sum, value, i) => {
+      const bentInk = value - noBentVectors[i];
+      const straightInk = straight[i] - noFlatVectors[i];
+      return sum + Number(Math.abs(bentInk - straightInk) >= 12);
+    }, 0);
+    expect(refractedGlyphs / warped.length).toBeGreaterThan(0.0025);
     const glyphs = await lens.evaluate((node) => {
       const scene = window.capsuleScenes.get(
         node.querySelector(".liquid-pane-renderer"),
@@ -589,16 +658,22 @@ test.describe("Liquid Glass at high pixel density", () => {
         'button[data-primary="other"].optics-copy',
       );
       if (!button) return [];
-      button.style.visibility = "hidden";
+      button.querySelector("span").style.opacity = "0";
       return [
-        Boolean(button.querySelector(".icon")),
+        getComputedStyle(button.querySelector(".icon")).visibility,
         button.querySelector("span").textContent,
       ];
     });
-    expect(glyphs).toEqual([true, "Інше"]);
-    expect(
-      ratio(warped, await pixels(await page.screenshot({ scale: "css" })), 12),
-    ).toBeGreaterThan(0.008);
+    expect(glyphs).toEqual(["hidden", "Інше"]);
+    await expect
+      .poll(async () =>
+        ratio(
+          warped,
+          await pixels(await page.screenshot({ scale: "css" })),
+          12,
+        ),
+      )
+      .toBeGreaterThan(0.004);
     await expect(page.locator(".capsule-test-backdrop")).toHaveCSS(
       "filter",
       "none",
@@ -607,33 +682,83 @@ test.describe("Liquid Glass at high pixel density", () => {
       nav.addEventListener(
         "pointerup",
         () => {
-          for (const animation of nav
-            .querySelector(".nav-lens")
-            .getAnimations())
-            animation.pause();
+          nav.settleAnimations = nav
+            .getAnimations({ subtree: true })
+            .filter(({ transitionProperty }) =>
+              ["--nav-lens-lift", "translate", "transform"].includes(
+                transitionProperty,
+              ),
+            );
+          for (const animation of nav.settleAnimations) animation.pause();
         },
         { once: true },
       );
     });
-    await point("touchEnd", target.x + 12, middle.y);
+    await point("touchEnd", dropX, middle.y);
     await expect(other).toHaveAttribute("aria-current", "page");
     await expect(tabs).toHaveAttribute("data-nav-gesture", "settling");
-    const positions = await lens.evaluate((node) => {
-      const transitions = node.getAnimations();
-      const slide = transitions.find(
-        ({ transitionProperty }) => transitionProperty === "translate",
-      );
-      const positions = [0, 96, 320].map((ms) => {
-        slide.currentTime = ms;
+    const sampleSettle = (ms) =>
+      lens.evaluate(async (node, time) => {
+        const nav = node.parentElement;
+        for (const animation of nav.settleAnimations)
+          animation.currentTime = time;
+        nav.dispatchEvent(
+          new Event("vtoday-nav-lens-change", { bubbles: true }),
+        );
+        await new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        );
         const { left, width } = node.getBoundingClientRect();
-        return left + width / 2;
-      });
-      for (const transition of transitions) transition.finish();
-      return positions;
+        const pill = getComputedStyle(nav, "::before");
+        const scene = window.capsuleScenes.get(
+          node.querySelector(".liquid-pane-renderer"),
+        );
+        const wrapper = scene.querySelector(".bottom-nav.optics-context");
+        return {
+          x: left + width / 2,
+          width: parseFloat(pill.width),
+          centerGap: Math.abs(
+            left +
+              width / 2 -
+              (nav.getBoundingClientRect().left +
+                parseFloat(pill.left) +
+                parseFloat(pill.width) / 2 +
+                new DOMMatrix(pill.transform).m41),
+          ),
+          opacity: Number(getComputedStyle(node).opacity),
+          power: Number(
+            node.querySelector("feDisplacementMap").getAttribute("scale"),
+          ),
+          totalOpacity:
+            Number(pill.opacity) + Number(getComputedStyle(node).opacity),
+          mirrorPill: getComputedStyle(wrapper, "::before").content,
+        };
+      }, ms);
+    const start = await sampleSettle(0);
+    const mid = await sampleSettle(96);
+    await page.screenshot({
+      path: info.outputPath("capsule-settling.png"),
+      scale: "css",
     });
-    expect(positions[0]).toBeGreaterThan(target.x + 8);
-    expect(positions[1]).toBeLessThan(positions[0] - 4);
-    expect(Math.abs(positions[2] - target.x)).toBeLessThan(2);
+    const end = await sampleSettle(319);
+    expect(start.x).toBeGreaterThan(target.x + 8);
+    expect(mid.x).toBeLessThan(start.x - 4);
+    expect(Math.abs(end.x - target.x)).toBeLessThan(2);
+    expect(start.width).toBeGreaterThan(mid.width);
+    expect(mid.width).toBeGreaterThan(end.width);
+    expect(start.opacity).toBeGreaterThan(mid.opacity);
+    expect(mid.opacity).toBeGreaterThan(end.opacity);
+    expect(start.power).toBeCloseTo(57.6);
+    expect(mid.power).toBeLessThan(57.6 * mid.opacity);
+    expect(end.power).toBeLessThan(0.03);
+    for (const frame of [start, mid, end]) {
+      expect(frame.totalOpacity).toBeCloseTo(1, 5);
+      expect(frame.centerGap).toBeLessThan(1);
+      expect(frame.mirrorPill).toBe("none");
+    }
+    await tabs.evaluate((node) => {
+      for (const transition of node.settleAnimations) transition.finish();
+    });
     await expect(tabs).not.toHaveAttribute("data-nav-gesture", /.+/);
     await expect(lens).not.toHaveAttribute("data-liquid-filter", /.+/);
     await expect(page.locator(".other-view")).toBeVisible();
@@ -651,6 +776,22 @@ test.describe("Liquid Glass at high pixel density", () => {
     }
     await expect(tabs).not.toHaveAttribute("data-nav-gesture", /.+/);
     await expect(other).toHaveAttribute("aria-current", "page");
+
+    // Taking hold again during a return uses the resting slot width and
+    // retargets the same lens. The earlier completion cannot remove it.
+    await point("touchStart", last.x, last.y);
+    await point("touchMove", middle.x + 18, last.y);
+    await point("touchEnd", middle.x + 18, last.y);
+    await expect(performance).toHaveAttribute("aria-current", "page");
+    await expect(tabs).toHaveAttribute("data-nav-gesture", "settling");
+    await point("touchStart", middle.x, middle.y);
+    await point("touchMove", middle.x + 12, middle.y);
+    await expect(tabs).toHaveAttribute("data-nav-gesture", "dragging");
+    await point("touchMove", target.x - 8, middle.y);
+    await point("touchEnd", target.x - 8, middle.y);
+    await expect(other).toHaveAttribute("aria-current", "page");
+    await expect(tabs).not.toHaveAttribute("data-nav-gesture", /.+/);
+
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.evaluate(() => window.vTodayAppearance.setLiquidGlass(false));
     await point("touchStart", last.x, last.y);
