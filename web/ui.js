@@ -200,7 +200,7 @@ function bindNavigationTap(nav, lens, activate) {
   let pointerTouch = false;
   let pressed = null;
   const capsule = capsuleGesture(nav, lens, activate);
-  // Touch presses may navigate before the browser applies :active.
+  // The pressed state also covers platforms with delayed :active styling.
   const press = (button) => {
     if (pressed === button) return;
     pressed?.classList.remove("touch-pressed");
@@ -226,12 +226,11 @@ function bindNavigationTap(nav, lens, activate) {
       if (!b) return;
       pointerTouch = e.pointerType === "touch";
       if (pointerTouch) press(b);
-      if (!capsule.begin(e, b)) start(b);
+      capsule.begin(e, b);
     },
     { passive: true },
   );
-  // Safari may deliver Touch Events without Pointer Events. When both arrive,
-  // the preceding pointerdown already activated this contact.
+  // Older Safari can send a Touch Event without the corresponding pointer.
   nav.addEventListener(
     "touchstart",
     (e) => {
@@ -261,10 +260,11 @@ function bindNavigationTap(nav, lens, activate) {
     release(e);
     capsule.finish(e, true);
   });
+  nav.addEventListener("lostpointercapture", release);
   nav.addEventListener("click", (e) => {
     const b = target(e);
     if (!b) return;
-    // Physical presses already activate on down. Ignore their clicks even
+    // Physical presses resolve through the gesture. Ignore their clicks even
     // when delivered late/out of order; semantic keyboard/AT clicks remain.
     if (e.detail > 0 || e.pointerType === "touch") {
       e.preventDefault();

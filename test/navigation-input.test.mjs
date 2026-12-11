@@ -56,16 +56,15 @@ function fixture(run) {
     window.happyDOM.abort();
   }
 }
-test("navigation activates inactive tabs on pointerdown and deduplicates both touch event streams", () =>
+test("navigation resolves taps on release and deduplicates both touch event streams", () =>
   fixture(({ buttons: [a, b, c], calls, pointer, touch, click }) => {
     for (const el of [b, c, a, b, a]) {
       const n = calls.length;
       pointer(el);
-      const held = el.classList.contains("active");
-      assert.equal(calls.length, n + (held ? 0 : 1));
+      assert.equal(calls.length, n);
       assert.equal(el.classList.contains("touch-pressed"), true);
       touch(el);
-      assert.equal(calls.length, n + (held ? 0 : 1));
+      assert.equal(calls.length, n);
       pointer(el, "pointerup");
       assert.equal(el.classList.contains("touch-pressed"), false);
       touch(el, "touchend", 0);
@@ -101,12 +100,12 @@ test("late compatibility clicks cannot resurrect an older tab or duplicate rapid
     for (const target of [a, a, b, a]) click(target);
     assert.deepEqual(calls, ["daybook", "diary", "daybook", "daybook"]);
   }));
-test("pointer-only touch, mouse and pen start immediately; keyboard and assistive clicks remain available", () =>
+test("pointer-only touch, mouse and pen resolve on release; keyboard and assistive clicks remain available", () =>
   fixture(({ buttons: [, b], calls, pointer, click }) => {
     for (const type of ["touch", "mouse", "pen"]) {
       const n = calls.length;
       pointer(b, "pointerdown", type);
-      assert.equal(calls.length, n + 1);
+      assert.equal(calls.length, n);
       pointer(b, "pointerup", type);
       click(b);
       assert.equal(calls.length, n + 1);

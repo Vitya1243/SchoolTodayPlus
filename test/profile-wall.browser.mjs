@@ -429,6 +429,16 @@ test.describe("Liquid Glass at high pixel density", () => {
     hasTouch,
   }, info) => {
     await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.addInitScript(() => {
+      const attach = Element.prototype.attachShadow;
+      window.capsuleScenes = new WeakMap();
+      Element.prototype.attachShadow = function (options) {
+        const shadow = attach.call(this, options);
+        if (this.classList.contains("liquid-pane-renderer"))
+          window.capsuleScenes.set(this, shadow);
+        return shadow;
+      };
+    });
     const errors = await login(page, false);
     const tabs = page.getByRole("navigation", { name: "Основні розділи" });
     const lens = tabs.locator(".nav-lens");
@@ -465,7 +475,6 @@ test.describe("Liquid Glass at high pixel density", () => {
       const box = await locator.boundingBox();
       return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     };
-    const origin = await center(diary);
     const middle = await center(performance);
     const target = await center(other);
     const beyond = await center(profile);
@@ -492,35 +501,64 @@ test.describe("Liquid Glass at high pixel density", () => {
       path: info.outputPath("capsule-at-rest.png"),
       scale: "css",
     });
-    await point("touchStart", origin.x, origin.y);
+    // The gesture can start on an inactive tab without activating it first.
+    await point("touchStart", middle.x, middle.y);
     await expect(tabs).toHaveAttribute("data-nav-gesture", "dragging");
     await expect(lens).toHaveAttribute("data-liquid-filter", "pane");
     await expect(lens.locator(".liquid-pane")).toBeVisible();
-    await point("touchMove", middle.x + 9, origin.y);
+    await point("touchMove", middle.x + 9, middle.y);
     await expect
       .poll(async () => Math.abs((await center(lens)).x - (middle.x + 9)))
       .toBeLessThan(2);
     await expect(performance).toHaveClass(/nav-drag-target/);
     await expect(diary).toHaveAttribute("aria-current", "page");
-    await point("touchMove", beyond.x - 7, origin.y);
+    await point("touchMove", beyond.x - 7, middle.y);
     await expect(profile).toHaveClass(/nav-drag-target/);
-    await point("touchMove", target.x + 12, origin.y);
+    await point("touchMove", target.x + 12, middle.y);
     await expect(other).toHaveClass(/nav-drag-target/);
     await expect
       .poll(async () => Math.abs((await center(lens)).x - (target.x + 12)))
       .toBeLessThan(2);
     const region = await lens.boundingBox();
+    const dock = await page.locator("#navigation").boundingBox();
+    expect(dock.y - region.y).toBeGreaterThanOrEqual(10);
+    if (!info.project.name.endsWith("desktop"))
+      expect(
+        region.y + region.height - dock.y - dock.height,
+      ).toBeGreaterThanOrEqual(5);
+    await lens.evaluate((node) => {
+      node
+        .getAnimations()
+        .find(({ transitionProperty }) => transitionProperty === "clip-path")
+        ?.finish();
+    });
+    await expect(lens).toHaveCSS("clip-path", "inset(0px round 999px)");
     const shot = await page.screenshot({
       path: info.outputPath("capsule-tracking.png"),
       scale: "css",
     });
+    const dispersion = lens.locator('feDisplacementMap[result^="bent-"]');
+    await expect(dispersion).toHaveCount(2);
+    const flipSpectrum = (enabled) =>
+      dispersion.evaluateAll((nodes, on) => {
+        for (const node of nodes) {
+          node.dataset.field ||= node.getAttribute("in2");
+          node.setAttribute("in2", on ? node.dataset.field : "rays");
+        }
+      }, enabled);
+    await flipSpectrum(false);
+    const noFringe = await page.screenshot({ scale: "css" });
+    await flipSpectrum(true);
     const displacement = lens.locator("feDisplacementMap");
-    const scale = await displacement.getAttribute("scale");
+    const scale = await displacement.first().getAttribute("scale");
     expect(Number(scale)).toBeGreaterThan(0);
-    await displacement.evaluate((node) => node.setAttribute("scale", "0"));
+    await displacement.evaluateAll((nodes) =>
+      nodes.forEach((node) => node.setAttribute("scale", "0")),
+    );
     const flat = await page.screenshot({ scale: "css" });
-    await displacement.evaluate(
-      (node, scale) => node.setAttribute("scale", scale),
+    await displacement.evaluateAll(
+      (nodes, scale) =>
+        nodes.forEach((node) => node.setAttribute("scale", scale)),
       scale,
     );
     const pixels = (image) =>
@@ -535,13 +573,32 @@ test.describe("Liquid Glass at high pixel density", () => {
         .raw()
         .toBuffer();
     const [warped, straight] = await Promise.all([pixels(shot), pixels(flat)]);
-    const changed =
-      warped.reduce(
+    const ratio = (a, b, threshold) =>
+      a.reduce(
         (sum, value, index) =>
-          sum + Number(Math.abs(value - straight[index]) >= 10),
+          sum + Number(Math.abs(value - b[index]) >= threshold),
         0,
-      ) / warped.length;
-    expect(changed).toBeGreaterThan(0.035);
+      ) / a.length;
+    expect(ratio(warped, straight, 10)).toBeGreaterThan(0.035);
+    expect(ratio(warped, await pixels(noFringe), 4)).toBeGreaterThan(0.002);
+    const glyphs = await lens.evaluate((node) => {
+      const scene = window.capsuleScenes.get(
+        node.querySelector(".liquid-pane-renderer"),
+      );
+      const button = scene.querySelector(
+        'button[data-primary="other"].optics-copy',
+      );
+      if (!button) return [];
+      button.style.visibility = "hidden";
+      return [
+        Boolean(button.querySelector(".icon")),
+        button.querySelector("span").textContent,
+      ];
+    });
+    expect(glyphs).toEqual([true, "Інше"]);
+    expect(
+      ratio(warped, await pixels(await page.screenshot({ scale: "css" })), 12),
+    ).toBeGreaterThan(0.008);
     await expect(page.locator(".capsule-test-backdrop")).toHaveCSS(
       "filter",
       "none",
@@ -558,7 +615,7 @@ test.describe("Liquid Glass at high pixel density", () => {
         { once: true },
       );
     });
-    await point("touchEnd", target.x + 12, origin.y);
+    await point("touchEnd", target.x + 12, middle.y);
     await expect(other).toHaveAttribute("aria-current", "page");
     await expect(tabs).toHaveAttribute("data-nav-gesture", "settling");
     const positions = await lens.evaluate((node) => {
@@ -583,7 +640,7 @@ test.describe("Liquid Glass at high pixel density", () => {
     expect(await page.evaluate(() => history.length)).toBe(historyLength);
 
     // A cancelled drag restores the current tab and cannot trigger a tap.
-    const last = await center(other);
+    const last = await center(profile);
     await point("touchStart", last.x, last.y);
     await expect(tabs).toHaveAttribute("data-nav-gesture", "dragging");
     await point("touchMove", middle.x, last.y);

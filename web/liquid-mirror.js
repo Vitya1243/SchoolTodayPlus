@@ -228,6 +228,8 @@ const layerCss = `
   .optics-copy *::before, .optics-copy *::after {
     animation:none !important; transition:none !important; will-change:auto !important }
   .optics-surface { display:block !important }
+  #navigation.optics-surface { -webkit-backdrop-filter:none !important;
+    backdrop-filter:none !important }
 `;
 
 export function glassMirror(target, svg) {
@@ -368,7 +370,7 @@ export function updateGlassMirror(state, root, pieces, lens, revisions) {
       continue;
     const { node } = source;
     visible.add(node);
-    const revision = revisions.get(node);
+    const revision = source.revision ?? revisions.get(node);
     const size = Math.round(box.width) + "/" + Math.round(box.height);
     let record = state.pieces.get(node);
     if (

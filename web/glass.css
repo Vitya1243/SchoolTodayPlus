@@ -236,6 +236,7 @@
 }
 :root[data-liquid]
   .nav-lens[data-liquid-filter="pane"]:has(.liquid-pane:not([hidden])) {
+  z-index: 2;
   background: transparent;
 }
 

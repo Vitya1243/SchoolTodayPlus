@@ -78,6 +78,29 @@ test("the lesson lens has continuous coverage without a rectangular inner mask",
   assert.equal(sample(195, 150, 1), 128);
 });
 
+test("the moving capsule disperses light only in its bevel", () => {
+  const { columns, rows, pixels, spectrum } = lensPixels(
+    120,
+    77,
+    39,
+    23,
+    41,
+    "capsule",
+  );
+  const sample = (map, x, y) => map[(y * columns + x) * 4 + 1];
+  const rays = (x, y) =>
+    [spectrum[0], pixels, spectrum[1]].map((map) => sample(map, x, y));
+  assert.deepEqual(rays(0, 0), [128, 128, 128]);
+  assert.deepEqual(rays(60, Math.floor(rows / 2)), [128, 128, 128]);
+  const inner = rays(60, 20);
+  assert.deepEqual(inner, [inner[1], inner[1], inner[1]]);
+  const top = rays(60, 6);
+  const bottom = rays(60, rows - 7);
+  assert.ok(top[0] < top[1] && top[1] < top[2]);
+  assert.ok(top.every((ray, i) => Math.abs(ray + bottom[i] - 256) <= 1));
+  assert.equal(lensPixels(120, 77, 39, 23, 41, "dock").spectrum, undefined);
+});
+
 test("diary density applies before paint, persists, validates and resets independently of account data", () => {
   const s = boot();
   assert.equal(s.api.diaryScale(), 85);

@@ -131,10 +131,49 @@ function lensFilter(id, lens, url, { refraction, blur }) {
   );
 }
 
-function paneFilter(id, { width, height }, url, { refraction, blur }) {
+function paneFilter(
+  id,
+  { width, height },
+  url,
+  { refraction, blur },
+  red,
+  blue,
+) {
   const region = { x: 0, y: 0, width, height };
-  // Pixel units are important here. The SVG displacement must use the
-  // physical distance encoded in the map, even for a wide, shallow lens.
+  const map = (href, result) =>
+    svg("feImage", { ...region, href, preserveAspectRatio: "none", result });
+  const bend = (field, result) =>
+    svg("feDisplacementMap", {
+      ...region,
+      in: "SourceGraphic",
+      in2: field,
+      xChannelSelector: "R",
+      yChannelSelector: "G",
+      scale: refraction,
+      result,
+    });
+  const channel = (input, result, index) =>
+    svg("feColorMatrix", {
+      ...region,
+      in: input,
+      type: "matrix",
+      values: Array.from({ length: 20 }, (_, i) =>
+        Number(i === index || i === 18),
+      ).join(" "),
+      result,
+    });
+  const combine = (first, second, result) =>
+    svg("feComposite", {
+      ...region,
+      in: first,
+      in2: second,
+      operator: "arithmetic",
+      k2: 1,
+      k3: 1,
+      result,
+    });
+  // The three rays sample the original scene independently. Combine before
+  // blurring so the rim stays soft and each channel is resampled only once.
   return svg(
     "filter",
     {
@@ -144,24 +183,24 @@ function paneFilter(id, { width, height }, url, { refraction, blur }) {
       primitiveUnits: "userSpaceOnUse",
       "color-interpolation-filters": "sRGB",
     },
-    svg("feImage", {
-      ...region,
-      href: url,
-      preserveAspectRatio: "none",
-      result: "rays",
-    }),
-    svg("feDisplacementMap", {
-      ...region,
-      in: "SourceGraphic",
-      in2: "rays",
-      xChannelSelector: "R",
-      yChannelSelector: "G",
-      scale: refraction,
-      result: "bent",
-    }),
+    map(url, "rays"),
+    bend("rays", "bent"),
+    ...(red && blue
+      ? [
+          map(red, "red-rays"),
+          map(blue, "blue-rays"),
+          bend("red-rays", "bent-red"),
+          bend("blue-rays", "bent-blue"),
+          channel("bent-red", "red", 0),
+          channel("bent", "green", 6),
+          channel("bent-blue", "blue", 12),
+          combine("red", "green", "red-green"),
+          combine("red-green", "blue", "spectrum"),
+        ]
+      : []),
     svg("feGaussianBlur", {
       ...region,
-      in: "bent",
+      in: red && blue ? "spectrum" : "bent",
       stdDeviation: blur,
       edgeMode: "duplicate",
     }),
@@ -315,7 +354,12 @@ function lensImages(lens, radius, profile, native) {
     pixels.fill(255, i, i + 3);
     pixels[i + 3] = image.pixels[i + 2];
   }
-  return Promise.all([rays, canvasImage({ ...image, pixels })]);
+  const images = [rays, canvasImage({ ...image, pixels })];
+  if (image.spectrum)
+    images.push(
+      ...image.spectrum.map((pixels) => canvasImage({ ...image, pixels })),
+    );
+  return Promise.all(images);
 }
 
 export function installLiquidGlass() {
@@ -379,6 +423,8 @@ function mount(native, mirror, tuning) {
     nearby = new Set(),
     revisions = new WeakMap();
   let targets = [],
+    dock,
+    dockButtons = [],
     sources = new Map(),
     chat = null,
     chatContent = null,
@@ -458,6 +504,10 @@ function mount(native, mirror, tuning) {
     for (const target of next)
       if (!targets.includes(target)) resize.observe(target);
     targets = next;
+    dock = next.find((node) => node.id === "navigation");
+    dockButtons = capsuleActive
+      ? [...(dock?.querySelectorAll(".bottom-nav button") ?? [])]
+      : [];
     if (!intersect) return;
     chat = view.querySelector(".chat-history");
     chatContent = chat?.querySelector(".chat-stream");
@@ -492,6 +542,29 @@ function mount(native, mirror, tuning) {
           .filter((source) => source?.node.isConnected)
           .sort((a, b) => a.z - b.z || a.order - b.order)
           .map((source) => visiblePiece(source, bounds))
+          .filter(Boolean)
+      : [];
+    // Only the raised lens sees the dock. Keep the original lenses' scene
+    // free of their own foreground, including the capsule and its mirror.
+    const navPhase = dockButtons[0]?.parentElement.dataset.navGesture;
+    const dockPieces = dockButtons.length
+      ? [dock, ...dockButtons]
+          .map((node) =>
+            visiblePiece(
+              {
+                node,
+                clips: [],
+                surface: node === dock,
+                revision: [
+                  node.className,
+                  node.disabled,
+                  node.dataset.style,
+                  navPhase,
+                ].join("/"),
+              },
+              bounds,
+            ),
+          )
           .filter(Boolean)
       : [];
     // Read all geometry first. Writes on panes cannot affect the source layout.
@@ -554,11 +627,11 @@ function mount(native, mirror, tuning) {
         tuning.refraction !== pane.tuning?.refraction ||
         tuning.blur !== pane.tuning?.blur
       ) {
-        const [rays, mask] = asset.urls;
+        const [rays, mask, red, blue] = asset.urls;
         const id = "st-liquid-" + ++filterId;
         const filter = backdrop
           ? lensFilter(id, size, rays, tuning)
-          : paneFilter(id, size, rays, tuning);
+          : paneFilter(id, size, rays, tuning, red, blue);
         const filterUrl = `url("#${id}")`;
         (pane.defs || defs).append(filter);
         (pane.layer || node).style.setProperty(
@@ -578,7 +651,14 @@ function mount(native, mirror, tuning) {
         pane.asset = asset;
         pane.tuning = tuning;
       }
-      if (pane.layer) updateGlassMirror(pane, shell, pieces, box, revisions);
+      if (pane.layer)
+        updateGlassMirror(
+          pane,
+          shell,
+          profile === "capsule" ? [...pieces, ...dockPieces] : pieces,
+          box,
+          revisions,
+        );
       active.add(node);
     }
     for (const [node, pane] of panes)

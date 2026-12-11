@@ -32,6 +32,10 @@ export function lensPixels(width, height, radius, rim, depth, profile) {
     columns = Math.max(1, Math.round(width * resolution)),
     rows = Math.max(1, Math.round(height * resolution));
   const pixels = new Uint8ClampedArray(columns * rows * 4);
+  const spectrum =
+    profile === "capsule"
+      ? [-1, 1].map(() => new Uint8ClampedArray(pixels.length))
+      : undefined;
   const halfX = width / 2,
     halfY = height / 2;
   const corners = (Array.isArray(radius) ? radius : Array(4).fill(radius)).map(
@@ -92,7 +96,17 @@ export function lensPixels(width, height, radius, rim, depth, profile) {
       pixels[offset + 1] = 128 + bendY;
       pixels[offset + 2] = 255 * weight;
       pixels[offset + 3] = 255;
+      if (spectrum) {
+        // Red and blue take slightly different paths through the curved bevel.
+        const spread = 0.11 * smoothstep((18 - distance) / 11);
+        const [red, blue] = spectrum;
+        red[offset] = 128 + bendX * (1 - spread);
+        red[offset + 1] = 128 + bendY * (1 - spread);
+        blue[offset] = 128 + bendX * (1 + spread);
+        blue[offset + 1] = 128 + bendY * (1 + spread);
+        red[offset + 3] = blue[offset + 3] = 255;
+      }
     }
   }
-  return { columns, rows, pixels };
+  return { columns, rows, pixels, spectrum };
 }

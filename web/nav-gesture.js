@@ -30,19 +30,20 @@ export function capsuleGesture(nav, lens, activate) {
     const offset = Math.max(0, Math.min(step * (buttons.length - 1), x));
     lens.style.setProperty("--nav-lens-x", offset + "px");
     const button = buttons[Math.round(offset / step)];
-    contact.destination = button.disabled ? contact.button : button;
+    contact.destination = button.disabled ? contact.active : button;
     highlight(contact.destination);
     syncLens();
   }
   function lift() {
-    if (!contact?.button.matches(".active:not(:disabled)") || !nav.isConnected)
-      return;
+    if (!contact || contact.button.disabled || !nav.isConnected) return;
     const capsule = window.getComputedStyle(nav, "::before");
     const step = parseFloat(capsule.width);
     if (!(step > 0)) return;
     settling = null;
     const start = buttons.indexOf(contact.button) * step;
-    const continuing = nav.dataset.navGesture === "settling";
+    const continuing =
+      nav.dataset.navGesture === "settling" &&
+      contact.button === contact.active;
     const first =
       nav.getBoundingClientRect().left + parseFloat(capsule.left) + step / 2;
     const origin = continuing
@@ -58,20 +59,20 @@ export function capsuleGesture(nav, lens, activate) {
   }
   function finish(event, cancelled = false) {
     if (!contact || (event && event.pointerId !== contact.id)) return false;
-    const { button, lifted, startY, step, timer, cleanup } = contact;
+    const { active, button, lifted, startY, step, timer, cleanup } = contact;
     clearTimeout(timer);
     cleanup.abort();
     const abort =
-      cancelled ||
-      Math.abs(event.clientY - startY) > 64 ||
-      !button.matches(".active:not(:disabled)");
+      cancelled || Math.abs(event.clientY - startY) > 64 || button.disabled;
     if (!lifted) {
       contact = null;
       if (!abort) activate(button.dataset.primary);
       return true;
     }
     if (!abort) place(contact.origin + event.clientX - contact.startX);
-    const destination = abort ? button : contact.destination;
+    const current = nav.querySelector("button.active") || active;
+    const destination =
+      abort || contact.destination.disabled ? current : contact.destination;
     contact = null;
     highlight(null);
     nav.dataset.navGesture = "settling";
@@ -92,7 +93,7 @@ export function capsuleGesture(nav, lens, activate) {
       fade.finished.then(complete, complete);
       syncLens();
     } else rest();
-    if (destination !== button) activate(destination.dataset.primary);
+    if (destination !== current) activate(destination.dataset.primary);
     return true;
   }
   const cancel = () => finish(null, true);
@@ -112,17 +113,15 @@ export function capsuleGesture(nav, lens, activate) {
   );
   nav.addEventListener("lostpointercapture", (event) => finish(event, true));
   nav.addEventListener("contextmenu", (event) => {
-    if (event.target.closest?.("button.active")) event.preventDefault();
+    if (event.target.closest?.("button[data-primary]:not(:disabled)"))
+      event.preventDefault();
   });
   return {
     begin(event, button) {
       cancel();
-      if (!button.classList.contains("active")) {
-        rest();
-        return false;
-      }
       const cleanup = new window.AbortController();
       contact = {
+        active: nav.querySelector("button.active") || button,
         id: event.pointerId,
         button,
         x: event.clientX,
@@ -140,7 +139,6 @@ export function capsuleGesture(nav, lens, activate) {
       for (const type of ["blur", "resize"]) {
         window.addEventListener(type, interrupt, { signal: cleanup.signal });
       }
-      return true;
     },
     finish,
     cancel,
