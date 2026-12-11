@@ -316,7 +316,8 @@ test("glass follows cross-tab/bfcache updates and remains usable when persistenc
 test("glass tuning accepts zero, restores per-field defaults and resets independently", () => {
   const key = "vtoday-liquid-glass-tuning-v1";
   const s = boot({ glass: "optics", stored: "dark" });
-  const standard = JSON.stringify(s.api.glassTuning());
+  const standard = '{"refraction":60,"blur":15,"opacity":70,"highlights":50}';
+  assert.equal(JSON.stringify(s.api.glassTuning()), standard);
   assert.equal(s.api.setGlassTuning("refraction", 0), true);
   assert.equal(s.api.setGlassTuning("highlights", 0), true);
   assert.equal(s.api.setGlassTuning("opacity", 100), true);
@@ -335,9 +336,10 @@ test("glass tuning accepts zero, restores per-field defaults and resets independ
   assert.equal(reopened.api.glassTuning().blur, 50);
   reopened.data.set(key, '{"blur":"25","highlights":0,"refraction":-1}');
   reopened.listeners.storage({ key });
-  assert.equal(reopened.api.glassTuning().blur, 40);
+  assert.equal(reopened.api.glassTuning().blur, 15);
   assert.equal(reopened.api.glassTuning().highlights, 0);
-  assert.equal(reopened.api.glassTuning().refraction, 75);
+  assert.equal(reopened.api.glassTuning().refraction, 60);
+  assert.equal(reopened.api.glassTuning().opacity, 70);
   assert.equal(s.api.resetGlassTuning(), true);
   assert.equal(JSON.stringify(s.api.glassTuning()), standard);
   assert.equal(s.api.liquidGlass(), true);

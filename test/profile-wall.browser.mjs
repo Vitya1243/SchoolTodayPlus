@@ -423,6 +423,141 @@ test.describe("Liquid Glass at high pixel density", () => {
       await use(viewport.width < 500 ? 3 : viewport.width < 1000 ? 2 : 1);
     },
   });
+  test("Liquid Glass touch light stays on the pressed list row", async ({
+    page,
+    colorScheme,
+  }, info) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const errors = await login(page, false);
+    await page.evaluate((theme) => {
+      window.vTodayAppearance.setMode(theme);
+      window.vTodayAppearance.setLiquidGlass(true);
+    }, colorScheme);
+    const tabs = page.getByRole("navigation", { name: "Основні розділи" });
+    const subjectTab = tabs.getByRole("button", { name: "Успішність" });
+    const settingsButton = page.getByRole("button", {
+      name: "Налаштування SchoolToday+",
+    });
+    const checkLight = async (list, selector, name) => {
+      const selected = list.locator(selector).first();
+      const sibling = list.locator(selector).nth(1);
+      await expect(selected).toBeVisible();
+      await expect(sibling).toBeVisible();
+      await selected.evaluate((row) =>
+        row.scrollIntoView({ block: "center", behavior: "instant" }),
+      );
+      const box = await selected.boundingBox();
+      const siblingBox = await sibling.boundingBox();
+      if (
+        await page.evaluate(
+          () => matchMedia("(prefers-reduced-motion: reduce)").matches,
+        )
+      ) {
+        await page.mouse.move(box.x + box.width * 0.3, box.y + box.height / 2);
+        await page.mouse.down();
+        await expect(selected).toHaveAttribute("data-liquid-row", "");
+        expect(
+          await selected.evaluate((row) =>
+            row.getAnimations().some(({ id }) => id === "liquid-touch"),
+          ),
+        ).toBe(false);
+        await page.mouse.move(box.x + box.width * 0.3, box.y - 2);
+        await page.mouse.up();
+        await expect(selected).not.toHaveAttribute("data-liquid-row", "");
+      }
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      await selected.evaluate((row) => {
+        row.addEventListener(
+          "pointerdown",
+          () => {
+            const pulse = row
+              .getAnimations()
+              .find(({ id }) => id === "liquid-touch");
+            pulse?.pause();
+          },
+          { once: true },
+        );
+      });
+      await page.mouse.move(box.x + box.width * 0.3, box.y + box.height / 2);
+      await page.mouse.down();
+      await expect(selected).toHaveAttribute("data-liquid-row", "");
+      await expect(list).not.toHaveAttribute("data-liquid-light", "");
+      await expect(sibling).not.toHaveAttribute("data-liquid-row", "");
+      async function frame(ms, suffix) {
+        await selected.evaluate((row, time) => {
+          row
+            .getAnimations()
+            .find(({ id }) => id === "liquid-touch").currentTime = time;
+        }, ms);
+        return page.screenshot({
+          path: info.outputPath(name + "-" + suffix + ".png"),
+          scale: "css",
+        });
+      }
+      const dark = await frame(0, "rest");
+      const lit = await frame(115, "light");
+      if (name === "subjects") await frame(315, "fade");
+      const pixels = (frame, bounds) =>
+        sharp(frame)
+          .extract({
+            left: Math.round(bounds.x + bounds.width * 0.25),
+            top: Math.round(bounds.y + 6),
+            width: Math.floor(bounds.width * 0.35),
+            height: Math.floor(bounds.height - 12),
+          })
+          .removeAlpha()
+          .raw()
+          .toBuffer();
+      const difference = async (bounds) => {
+        const [before, after] = await Promise.all([
+          pixels(dark, bounds),
+          pixels(lit, bounds),
+        ]);
+        return (
+          before.reduce(
+            (sum, pixel, index) => sum + Math.abs(pixel - after[index]),
+            0,
+          ) / before.length
+        );
+      };
+      expect(await difference(box)).toBeGreaterThan(0.6);
+      expect(await difference(siblingBox)).toBeLessThan(0.5);
+      await page.mouse.move(box.x + box.width * 0.3, box.y - 2);
+      await page.mouse.up();
+      await selected.evaluate((row) =>
+        row
+          .getAnimations()
+          .find(({ id }) => id === "liquid-touch")
+          .finish(),
+      );
+      await expect(selected).not.toHaveAttribute("data-liquid-row", "");
+      await page.emulateMedia({ reducedMotion: "reduce" });
+    };
+    await subjectTab.click();
+    await checkLight(
+      page.locator(".subject-list").first(),
+      ".subject-row",
+      "subjects",
+    );
+    await tabs.getByRole("button", { name: "Профіль" }).click();
+    await settingsButton.click();
+    const settings = page.locator(".settings-view");
+    await checkLight(
+      settings.locator(".menu-list"),
+      ".menu-row",
+      "settings-menu",
+    );
+    await settings
+      .getByRole("button", { name: "Оформлення", exact: true })
+      .click();
+    await checkLight(
+      settings.locator(".liquid-controls-content"),
+      ".liquid-control",
+      "settings-sliders",
+    );
+    expect(errors).toEqual([]);
+  });
+
   test("Liquid Glass refracts the live scene and restores the original material", async ({
     page,
     browserName,
@@ -502,10 +637,13 @@ test.describe("Liquid Glass at high pixel density", () => {
     await expect(setting).toBeChecked();
     await expect(root).toHaveAttribute("data-liquid", "");
     await expect(controls.getByRole("slider")).toHaveCount(4);
-    await expect(refraction).toHaveValue("75");
-    await expect(blur).toHaveValue("40");
-    await expect(opacity).toHaveValue("40");
-    await expect(highlights).toHaveValue("65");
+    const expectDefaults = async () => {
+      await expect(refraction).toHaveValue("60");
+      await expect(blur).toHaveValue("15");
+      await expect(opacity).toHaveValue("70");
+      await expect(highlights).toHaveValue("50");
+    };
+    await expectDefaults();
     await refraction.press("Home");
     await blur.fill("50");
     await highlights.press("Home");
@@ -530,8 +668,12 @@ test.describe("Liquid Glass at high pixel density", () => {
     await expect.poll(() => colorAlpha("background-color")).toBe(255);
     await resetGlass.click();
     await expect(setting).toBeChecked();
-    await expect(refraction).toHaveValue("75");
-    await expect(blur).toHaveValue("40");
+    await expectDefaults();
+    await expect
+      .poll(async () =>
+        Math.abs((await colorAlpha("background-color")) - 178.5),
+      )
+      .toBeLessThanOrEqual(1);
     await capture(page, info, "liquid-glass-controls");
     await tabs.getByRole("button", { name: "Щоденник" }).click();
     await expect(
@@ -595,7 +737,7 @@ test.describe("Liquid Glass at high pixel density", () => {
           node.querySelector(":scope > .liquid-pane") || node
         ).style.getPropertyValue("--liquid-optical-filter"),
       );
-    const assertDisplacement = async (lens) =>
+    const assertDisplacement = async (lens, amount = 72) =>
       expect
         .poll(() =>
           lens.evaluate((node) => {
@@ -614,9 +756,16 @@ test.describe("Liquid Glass at high pixel density", () => {
               : scale * Math.min(node.offsetWidth, node.offsetHeight);
           }),
         )
-        .toBeCloseTo(72, 2);
-    await assertDisplacement(nav);
-    await assertDisplacement(diaryBar);
+        .toBeCloseTo(amount, 2);
+    await assertDisplacement(nav, 57.6);
+    await assertDisplacement(diaryBar, 57.6);
+    const diagnosticTuning = () =>
+      page.evaluate(() => {
+        const appearance = window.vTodayAppearance;
+        appearance.setGlassTuning("refraction", 75);
+        appearance.setGlassTuning("blur", 40);
+        appearance.setGlassTuning("opacity", 40);
+      });
     const frame = async () => {
       await page.evaluate(async () => {
         await new Promise(requestAnimationFrame);
@@ -635,7 +784,7 @@ test.describe("Liquid Glass at high pixel density", () => {
     const bypass = (lens, disabled) =>
       lens.evaluate(
         (node, { native, disabled }) => {
-          const soft = "blur(var(--glass-blur, 3.2px))";
+          const soft = "blur(var(--glass-blur, 1.2px))";
           if (native) node.style.backdropFilter = disabled ? soft : "";
           else
             // Keep the sampled content and mask in the same position. Only
@@ -692,6 +841,10 @@ test.describe("Liquid Glass at high pixel density", () => {
       }
       return difference(await pixels(before, clip), await pixels(after, clip));
     }
+    expect(await opticalDifference()).toBeGreaterThan(0.015);
+    // Use a stronger test pattern for pixel checks of individual edges.
+    await diagnosticTuning();
+    await assertDisplacement(nav);
     expect(await opticalDifference()).toBeGreaterThan(0.065);
     const innerPanelDifference = async (lens, region) => {
       const painted = await frame();
@@ -750,7 +903,7 @@ test.describe("Liquid Glass at high pixel density", () => {
         8,
       ),
     ).toBeGreaterThan(0.014);
-    await page.evaluate(() => window.vTodayAppearance.resetGlassTuning());
+    await diagnosticTuning();
     await expect.poll(() => panelFilter(nav)).not.toBe(crispFilter);
     const navFilter = await panelFilter(nav);
     await page.emulateMedia({ reducedMotion: "no-preference" });
@@ -786,22 +939,26 @@ test.describe("Liquid Glass at high pixel density", () => {
     const initial = await pulse(0);
     const early = await pulse(18);
     const peak = await pulse(122);
-    expect(initial).toEqual([0, 0, 0.4]);
-    expect(peak[0]).toBeGreaterThan(early[0] + 45);
-    expect(peak[2]).toBeGreaterThan(early[2] + 0.1);
+    expect(initial).toEqual([0, 0, 0.55]);
+    expect(peak[0]).toBeGreaterThan(early[0] + 15);
+    expect(peak[0]).toBeLessThan(50);
+    expect(peak[0] - peak[1]).toBeLessThan(15);
+    expect(peak[2] - initial[2]).toBeGreaterThan(0.5);
     await page.mouse.move(dockBox.x + 50, dockBox.y - 15);
     await page.mouse.up();
     await expect(nav).not.toHaveAttribute("data-liquid-pressed", "");
     const wider = await pulse(216);
     expect(wider[2]).toBeGreaterThan(peak[2]);
-    expect(wider[1]).toBeGreaterThan(peak[1]);
+    expect(wider[1]).toBeLessThan(peak[1]);
     await page.screenshot({
       path: info.outputPath("liquid-glass-touch-light.png"),
     });
     const tail = await pulse(348);
     expect(tail[0]).toBe(0);
-    expect(tail[1]).toBeGreaterThan(5);
+    expect(tail[1]).toBeGreaterThan(0);
+    expect(tail[1]).toBeLessThan(10);
     expect(tail[2]).toBeGreaterThan(wider[2]);
+    expect(tail[2] - wider[2]).toBeLessThan(peak[2] - early[2]);
     await nav.evaluate((node) =>
       node
         .getAnimations()
@@ -1124,6 +1281,7 @@ test.describe("Liquid Glass at high pixel density", () => {
     await page
       .getByRole("button", { name: "Повідомлення", exact: true })
       .click();
+    await diagnosticTuning();
     sentMessages = Array.from(
       { length: 48 },
       (_, i) => "Повідомлення з прикладу " + (i + 1),
@@ -1378,7 +1536,7 @@ test.describe("Liquid Glass at high pixel density", () => {
     await expect(opacity).toHaveValue("61");
     await expect(highlights).toHaveValue("30");
     await resetGlass.click();
-    await expect(highlights).toHaveValue("65");
+    await expectDefaults();
     await page.emulateMedia({ contrast: "more", reducedMotion: "reduce" });
     await expect(root).not.toHaveAttribute("data-liquid", "");
     await expect(page.locator(".liquid-definitions")).toHaveCount(0);

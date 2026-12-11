@@ -10,14 +10,20 @@ const namespace = "http://www.w3.org/2000/svg";
 const modalSelector =
   "dialog[open]:not(.attachment-viewer, .lab-overlay:not(.lab-sheet))";
 const primarySelector = "#navigation, .diary-top, .chat-input-line";
+const rowSelector =
+  ".subject-row, .grade-entry, .menu-row, .setting-row, .other-conversation, .chat-person, " +
+  ".theme-mode-setting, .navigation-style-setting, .diary-scale-setting, .liquid-control, " +
+  ".profile-contact, .report-row:not(.report-head), .admin-user-row, .lab-course-row, .lab-data-row, " +
+  ".chat-contact-tabs button, .chat-menu-item, .other-check-list > label, .lab-picker-list button";
 const lightSelector =
   primarySelector +
   ", " +
   modalSelector +
   ", .wall-reaction-picker, .chat-new-message, .chat-selection, .chat-reply-bar, " +
-  ".profile-photo-tools, .chat-contact-tabs, .accent-option, .other-month-day, .wall-reaction-chip, " +
-  ".daybook-view .lesson-card, .subject-summary, .subject-list, .grade-entry, .profile-identity, " +
-  ".menu-list, .other-conversations, .wall-post, .other-book, .other-record, .managed-session, .lab-course-group, .lab-material-body";
+  ".profile-photo-tools, .accent-option, .other-month-day, .wall-reaction-chip, " +
+  ".daybook-view .lesson-card, .subject-summary, .profile-identity, .wall-post, " +
+  ".other-book, .other-record, .managed-session, .lab-material-body";
+const contactSelector = rowSelector + ", " + lightSelector;
 const preferences = [
   "(prefers-reduced-transparency: reduce)",
   "(prefers-contrast: more)",
@@ -164,23 +170,32 @@ function lightOnContact() {
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const glows = new Map();
   let pressed;
-  function clear() {
-    pressed?.node.removeAttribute("data-liquid-pressed");
+  function release() {
+    if (!pressed) return;
+    const { node } = pressed;
+    node.removeAttribute("data-liquid-pressed");
+    if (!glows.has(node)) node.removeAttribute("data-liquid-row");
     pressed = null;
-    for (const animation of glows.values()) animation.cancel();
+  }
+  function clear() {
+    release();
+    for (const [node, animation] of glows) {
+      animation.cancel();
+      node.removeAttribute("data-liquid-row");
+    }
     glows.clear();
   }
   function start(event) {
     if (!event.isPrimary || event.button !== 0) return;
-    pressed?.node.removeAttribute("data-liquid-pressed");
-    pressed = null;
-    const node = event.target.closest?.(lightSelector);
+    release();
+    const node = event.target.closest?.(contactSelector);
     if (!node) return;
     const { left, top, width, height } = node.getBoundingClientRect();
     if (!width || !height) return;
     const percent = (position, size) =>
       Math.min(100, Math.max(0, (position / size) * 100)) + "%";
     node.setAttribute("data-liquid-light", "");
+    node.toggleAttribute("data-liquid-row", node.matches(rowSelector));
     node.style.setProperty(
       "--liquid-light-x",
       percent(event.clientX - left, width),
@@ -192,42 +207,40 @@ function lightOnContact() {
     node.setAttribute("data-liquid-pressed", "");
     pressed = { node, id: event.pointerId };
     glows.get(node)?.cancel();
+    glows.delete(node);
     if (reducedMotion.matches) return;
-    // Expand throughout the pulse. The core fades first so the expanded
-    // halo briefly carries the light instead of shrinking back into the tap.
+    // One easing curve drives expansion all the way across the surface.
+    // The colours peak early and fade independently of the radius.
     const animation = node.animate(
       [
         {
           offset: 0,
-          "--liquid-spread": 0.4,
+          "--liquid-spread": 0.55,
           "--liquid-core": "0%",
           "--liquid-halo": "0%",
-          easing: "ease-out",
+          easing: "cubic-bezier(0.2, 0.62, 0.35, 1)",
         },
         {
-          offset: 0.27,
-          "--liquid-spread": 0.57,
-          "--liquid-core": "88%",
-          "--liquid-halo": "31%",
+          offset: 0.26,
+          "--liquid-core": "45%",
+          "--liquid-halo": "34%",
           easing: "ease-in-out",
         },
         {
-          offset: 0.48,
-          "--liquid-spread": 0.88,
-          "--liquid-core": "44%",
-          "--liquid-halo": "38%",
+          offset: 0.49,
+          "--liquid-core": "23%",
+          "--liquid-halo": "27%",
           easing: "ease-out",
         },
         {
-          offset: 0.72,
-          "--liquid-spread": 1.08,
+          offset: 0.76,
           "--liquid-core": "0%",
-          "--liquid-halo": "18%",
-          easing: "ease-out",
+          "--liquid-halo": "9%",
+          easing: "ease-in-out",
         },
         {
           offset: 1,
-          "--liquid-spread": 1.18,
+          "--liquid-spread": 1.5,
           "--liquid-core": "0%",
           "--liquid-halo": "0%",
         },
@@ -237,7 +250,9 @@ function lightOnContact() {
     animation.id = "liquid-touch";
     glows.set(node, animation);
     animation.onfinish = () => {
-      if (glows.get(node) === animation) glows.delete(node);
+      if (glows.get(node) !== animation) return;
+      glows.delete(node);
+      node.removeAttribute("data-liquid-row");
     };
   }
   function end(event) {
@@ -249,8 +264,7 @@ function lightOnContact() {
         glows.delete(pressed.node);
       } else animation.updatePlaybackRate(1.8);
     }
-    pressed.node.removeAttribute("data-liquid-pressed");
-    pressed = null;
+    release();
   }
   const passiveCapture = { passive: true, capture: true };
   document.addEventListener("pointerdown", start, passiveCapture);
@@ -328,14 +342,14 @@ export function installLiquidGlass() {
       stopLighting = null;
     }
     const refraction =
-      window.vTodayAppearance?.glassTuning?.().refraction ?? 75;
+      window.vTodayAppearance?.glassTuning?.().refraction ?? 60;
     if (!enabled || !refraction) {
       controls?.stop();
       controls = null;
     } else {
       const tuning = {
         refraction: (displacement * refraction) / 100,
-        blur: parseFloat(root.style.getPropertyValue("--glass-blur") || "3.2"),
+        blur: parseFloat(root.style.getPropertyValue("--glass-blur") || "1.2"),
       };
       if (controls) controls.update(tuning);
       else if (native || mirror) controls = mount(native, tuning);

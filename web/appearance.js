@@ -236,10 +236,10 @@
   const root = document.documentElement;
   const media = window.matchMedia?.("(prefers-color-scheme: dark)");
   const glassDefaults = Object.freeze({
-    refraction: 75,
-    blur: 40,
-    opacity: 40,
-    highlights: 65,
+    refraction: 60,
+    blur: 15,
+    opacity: 70,
+    highlights: 50,
   });
   const percent = (value) =>
     Number.isInteger(value) && value >= 0 && value <= 100;

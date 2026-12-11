@@ -13,10 +13,10 @@
 @property --liquid-spread {
   syntax: "<number>";
   inherits: true;
-  initial-value: 0.4;
+  initial-value: 0.55;
 }
 :root[data-liquid] {
-  --liquid-opacity: var(--glass-opacity, 40%);
+  --liquid-opacity: var(--glass-opacity, 70%);
   --liquid-edge-tone: rgb(255 255 255 / 72%);
   --liquid-edge-shade: color-mix(in srgb, var(--ink) 15%, transparent);
   --liquid-light-tone: rgb(255 255 255 / 57%);
@@ -24,22 +24,22 @@
   --liquid-paper-tone: rgb(255 255 255 / 76%);
   --liquid-edge-light: color-mix(
     in srgb,
-    var(--liquid-edge-tone) var(--glass-highlights, 65%),
+    var(--liquid-edge-tone) var(--glass-highlights, 50%),
     transparent
   );
   --liquid-light: color-mix(
     in srgb,
-    var(--liquid-light-tone) var(--glass-highlights, 65%),
+    var(--liquid-light-tone) var(--glass-highlights, 50%),
     transparent
   );
   --liquid-touch: color-mix(
     in srgb,
-    var(--liquid-contact-tone) var(--glass-highlights, 65%),
+    var(--liquid-contact-tone) var(--glass-highlights, 50%),
     transparent
   );
   --liquid-aura: color-mix(
     in srgb,
-    var(--mint) calc(var(--glass-highlights, 65%) * 0.085),
+    var(--mint) calc(var(--glass-highlights, 50%) * 0.085),
     transparent
   );
   --liquid-shadow: color-mix(in srgb, var(--ink) 19%, transparent);
@@ -47,7 +47,7 @@
   --liquid-paper: color-mix(in srgb, var(--surface) 94%, var(--bg));
   --liquid-paper-light: color-mix(
     in srgb,
-    var(--liquid-paper-tone) var(--glass-highlights, 65%),
+    var(--liquid-paper-tone) var(--glass-highlights, 50%),
     transparent
   );
   --liquid-capsule: color-mix(
@@ -85,14 +85,15 @@
     var(--liquid-touch) var(--liquid-halo, 0%),
     transparent
   );
+  --liquid-reach: var(--liquid-spread, 0.55);
   --liquid-glow: radial-gradient(
-    ellipse calc(58% * var(--liquid-spread, 0.4))
-      calc(128% * var(--liquid-spread, 0.4)) at var(--liquid-light-x, 50%)
+    ellipse farthest-corner at var(--liquid-light-x, 50%)
       var(--liquid-light-y, 50%),
     var(--liquid-contact),
-    var(--liquid-bloom) 36%,
-    color-mix(in srgb, var(--liquid-bloom) 44%, transparent) 65%,
-    transparent
+    var(--liquid-bloom) calc(34% * var(--liquid-reach)),
+    color-mix(in srgb, var(--liquid-bloom) 44%, transparent)
+      calc(70% * var(--liquid-reach)),
+    transparent calc(100% * var(--liquid-reach))
   );
   --liquid-lighting:
     var(--liquid-glow),
@@ -277,6 +278,11 @@
     linear-gradient(153deg, var(--liquid-aura), transparent 62px);
   box-shadow: inset 0 1px 0 var(--liquid-paper-light);
 }
+/* Paint over the pressed row's own fill and let the list clip its corners. */
+:root[data-liquid] [data-liquid-row]:not(.grade-entry) {
+  background-image: var(--liquid-glow);
+  background-clip: padding-box;
+}
 :root[data-liquid]
   :is(
     .wall-reaction-picker,
@@ -335,8 +341,8 @@
       .other-ui .chat-input-line,
       dialog[open]:not(.attachment-viewer, .lab-overlay:not(.lab-sheet))
     ) {
-    -webkit-backdrop-filter: blur(var(--glass-blur, 3.2px));
-    backdrop-filter: blur(var(--glass-blur, 3.2px));
+    -webkit-backdrop-filter: blur(var(--glass-blur, 1.2px));
+    backdrop-filter: blur(var(--glass-blur, 1.2px));
   }
 }
 
@@ -394,8 +400,8 @@
 }
 @media (prefers-reduced-motion: reduce) {
   :root[data-liquid] [data-liquid-pressed] {
-    --liquid-core: 46%;
-    --liquid-halo: 19%;
-    --liquid-spread: 0.68;
+    --liquid-core: 36%;
+    --liquid-halo: 25%;
+    --liquid-spread: 1;
   }
 }
