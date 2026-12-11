@@ -909,7 +909,12 @@ function renderPerformance(model, actions, { subject: key } = {}) {
       row.append(copy);
       grades.append(row);
     }
-    if (grades.children.length) root.append(grades);
+    if (grades.children.length) {
+      // The glass can sample a long card one row at a time.
+      grades.firstElementChild.dataset.gradeStart = "";
+      grades.lastElementChild.dataset.gradeEnd = "";
+      root.append(grades);
+    }
   }
   return root;
 }

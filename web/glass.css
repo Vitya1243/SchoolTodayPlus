@@ -231,11 +231,11 @@
 :root[data-liquid] .performance-view .grade-list {
   --grade-glass-radius: max(0px, calc(var(--radius) - 1px));
 }
-:root[data-liquid] .performance-view .grade-list > .grade-entry:first-child {
+:root[data-liquid] .performance-view .grade-entry[data-grade-start] {
   border-start-start-radius: var(--grade-glass-radius);
   border-start-end-radius: var(--grade-glass-radius);
 }
-:root[data-liquid] .performance-view .grade-list > .grade-entry:last-child {
+:root[data-liquid] .performance-view .grade-entry[data-grade-end] {
   border-end-start-radius: var(--grade-glass-radius);
   border-end-end-radius: var(--grade-glass-radius);
 }

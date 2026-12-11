@@ -816,6 +816,9 @@ test.describe("Liquid Glass at high pixel density", () => {
       "border-bottom-right-radius",
       contentRadius,
     );
+    const middleGrade = grades.locator(".grade-entry").nth(1);
+    await expect(middleGrade).toHaveCSS("border-top-left-radius", "0px");
+    await expect(middleGrade).toHaveCSS("border-bottom-left-radius", "0px");
     await capture(page, info, "liquid-glass-grades-dark");
     await page.evaluate(() => window.vTodayAppearance.setMode("light"));
     await capture(page, info, "liquid-glass-grades-light");
