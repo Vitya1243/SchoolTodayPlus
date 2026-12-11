@@ -5,7 +5,7 @@ export function capsuleGesture(nav, lens, activate) {
   const window = nav.ownerDocument.defaultView;
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   const buttons = [...nav.querySelectorAll("button[data-primary]")];
-  let contact, preview, settleTimer;
+  let contact, preview, settling;
 
   const syncLens = () =>
     nav.dispatchEvent(
@@ -18,7 +18,7 @@ export function capsuleGesture(nav, lens, activate) {
     preview?.classList.add("nav-drag-target");
   };
   function rest() {
-    clearTimeout(settleTimer);
+    settling = null;
     if (!nav.hasAttribute("data-nav-gesture")) return;
     delete nav.dataset.navGesture;
     lens.style.removeProperty("--nav-lens-x");
@@ -40,7 +40,7 @@ export function capsuleGesture(nav, lens, activate) {
     const capsule = window.getComputedStyle(nav, "::before");
     const step = parseFloat(capsule.width);
     if (!(step > 0)) return;
-    clearTimeout(settleTimer);
+    settling = null;
     const start = buttons.indexOf(contact.button) * step;
     const continuing = nav.dataset.navGesture === "settling";
     const first =
@@ -53,6 +53,8 @@ export function capsuleGesture(nav, lens, activate) {
     contact.lifted = true;
     nav.dataset.navGesture = "dragging";
     place(origin + contact.x - contact.startX);
+    // Resolve the lifted pose even when the gesture starts and ends in one frame.
+    lens.getBoundingClientRect();
   }
   function finish(event, cancelled = false) {
     if (!contact || (event && event.pointerId !== contact.id)) return false;
@@ -77,12 +79,20 @@ export function capsuleGesture(nav, lens, activate) {
       "--nav-lens-x",
       buttons.indexOf(destination) * step + "px",
     );
-    if (destination !== button) activate(destination.dataset.primary);
-    if (reducedMotion.matches) rest();
-    else {
+    const fade =
+      !reducedMotion.matches &&
+      lens
+        .getAnimations()
+        .find((animation) => animation.transitionProperty === "opacity");
+    if (fade) {
+      settling = fade;
+      const complete = () => {
+        if (settling === fade) rest();
+      };
+      fade.finished.then(complete, complete);
       syncLens();
-      settleTimer = setTimeout(rest, 340);
-    }
+    } else rest();
+    if (destination !== button) activate(destination.dataset.primary);
     return true;
   }
   const cancel = () => finish(null, true);

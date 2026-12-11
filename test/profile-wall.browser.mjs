@@ -428,6 +428,7 @@ test.describe("Liquid Glass at high pixel density", () => {
     browserName,
     hasTouch,
   }, info) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
     const errors = await login(page, false);
     const tabs = page.getByRole("navigation", { name: "Основні розділи" });
     const lens = tabs.locator(".nav-lens");
@@ -545,8 +546,37 @@ test.describe("Liquid Glass at high pixel density", () => {
       "filter",
       "none",
     );
+    await tabs.evaluate((nav) => {
+      nav.addEventListener(
+        "pointerup",
+        () => {
+          for (const animation of nav
+            .querySelector(".nav-lens")
+            .getAnimations())
+            animation.pause();
+        },
+        { once: true },
+      );
+    });
     await point("touchEnd", target.x + 12, origin.y);
     await expect(other).toHaveAttribute("aria-current", "page");
+    await expect(tabs).toHaveAttribute("data-nav-gesture", "settling");
+    const positions = await lens.evaluate((node) => {
+      const transitions = node.getAnimations();
+      const slide = transitions.find(
+        ({ transitionProperty }) => transitionProperty === "translate",
+      );
+      const positions = [0, 96, 320].map((ms) => {
+        slide.currentTime = ms;
+        const { left, width } = node.getBoundingClientRect();
+        return left + width / 2;
+      });
+      for (const transition of transitions) transition.finish();
+      return positions;
+    });
+    expect(positions[0]).toBeGreaterThan(target.x + 8);
+    expect(positions[1]).toBeLessThan(positions[0] - 4);
+    expect(Math.abs(positions[2] - target.x)).toBeLessThan(2);
     await expect(tabs).not.toHaveAttribute("data-nav-gesture", /.+/);
     await expect(lens).not.toHaveAttribute("data-liquid-filter", /.+/);
     await expect(page.locator(".other-view")).toBeVisible();
