@@ -13,7 +13,7 @@ import {
 import { render } from "./render.js";
 import { downloadTable } from "./export.js";
 import { bindWeekPager } from "./week-pager.js";
-import { motion } from "./experience.js";
+import { motion, pageOffset, restorePage } from "./experience.js";
 
 const docText = (doc) => {
   const walk = (n) =>
@@ -1016,7 +1016,7 @@ function courses(model, actions) {
     if (animate && root.isConnected) motion(panel, { direction: -1 });
     if (!actions.localView)
       root.ownerDocument.defaultView.requestAnimationFrame(() => {
-        if (root.isConnected) window.scrollTo(0, listScroll);
+        if (root.isConnected) restorePage(listScroll);
       });
   };
   root.restoreLocalView = (view, animate = false) => {
@@ -1030,7 +1030,7 @@ function courses(model, actions) {
     return true;
   };
   function showCourse(row, animate = true) {
-    listScroll = window.scrollY;
+    listScroll = pageOffset();
     selected = row;
     const heading = el("header", undefined, "course-summary-heading"),
       card = el("article", undefined, "other-record course-info"),
@@ -1141,7 +1141,7 @@ function courses(model, actions) {
     if (details.children.length) card.append(disclosure("Докладніше", details));
     root.replaceChildren(heading, card);
     if (root.isConnected && animate) {
-      window.scrollTo(0, 0);
+      restorePage(0);
       motion(card, { direction: 1 });
     }
   }

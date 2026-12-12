@@ -423,6 +423,154 @@ test.describe("Liquid Glass at high pixel density", () => {
       await use(viewport.width < 500 ? 3 : viewport.width < 1000 ? 2 : 1);
     },
   });
+  test("native iOS scrolling keeps both glass panels pinned and restores the lesson position", async ({
+    page,
+    browserName,
+  }, info) => {
+    await page.clock.setFixedTime(new Date("2026-10-12T12:00:00Z"));
+    await page.addInitScript(() => {
+      // Exercise the iOS scrollport branch on desktop engines too.
+      Object.defineProperty(navigator, "platform", { value: "MacIntel" });
+      Object.defineProperty(navigator, "maxTouchPoints", { value: 5 });
+      Object.defineProperty(navigator, "standalone", { value: true });
+      const attach = Element.prototype.attachShadow;
+      window.pageMirrors = new WeakMap();
+      Element.prototype.attachShadow = function (options) {
+        const shadow = attach.call(this, options);
+        if (this.classList.contains("liquid-pane-renderer"))
+          window.pageMirrors.set(this, shadow);
+        return shadow;
+      };
+    });
+    const errors = await login(page, false);
+    const list = page.locator(".lesson-list");
+    await expect(list).toBeVisible();
+    await expect(page.locator("#workspace")).not.toHaveClass(/login-arrival/);
+    await page.evaluate(() => {
+      window.vTodayAppearance.setLiquidGlass(true);
+      document.querySelector("#main-content").style.minHeight = "230vh";
+    });
+    const bar = page.locator(".diary-top"),
+      dock = page.locator("#navigation");
+    await expect(dock).toHaveAttribute(
+      "data-liquid-filter",
+      browserName === "chromium" ? "backdrop" : "pane",
+    );
+    await expect(page.locator("body")).toHaveCSS(
+      "overscroll-behavior-y",
+      "contain",
+    );
+    await expect(page.locator("html")).toHaveCSS(
+      "overscroll-behavior-y",
+      "none",
+    );
+    const position = () =>
+      page.evaluate(() => {
+        const box = (q) => document.querySelector(q).getBoundingClientRect();
+        return [
+          scrollY,
+          document.body.scrollTop,
+          box(".diary-top").top,
+          box("#navigation").top,
+          box(".lesson-list").top,
+        ];
+      });
+    const rest = await position();
+    const notice = page.locator("#notice");
+    await notice.evaluate((node) => (node.textContent = "Test notice"));
+    expect((await notice.boundingBox()).y).toBeGreaterThanOrEqual(
+      (await bar.boundingBox()).y + (await bar.boundingBox()).height,
+    );
+    await notice.evaluate((node) => (node.textContent = ""));
+    const max = await page.evaluate(
+      () => document.body.scrollHeight - document.body.clientHeight,
+    );
+    expect(max).toBeGreaterThan(120);
+    for (const y of [max, 0, 85]) {
+      await page.evaluate((y) => document.body.scrollTo(0, y), y);
+      await expect
+        .poll(position)
+        .toEqual([0, y, rest[2], rest[3], rest[4] - y]);
+    }
+    if (browserName === "webkit") {
+      // Desktop engines clamp programmatic overscroll. Approach both
+      // edges and reverse while checking the real mirror, not a mock.
+      for (const [y, delta, selector] of [
+        [0, 64, "#navigation"],
+        [max, -64, ".diary-top"],
+      ]) {
+        const probe = await page.evaluate(
+          ({ y, selector }) => {
+            document.body.scrollTo(0, y);
+            const node = document.createElement("div");
+            node.className = "elastic-probe";
+            node.style.cssText =
+              "position:relative;width:60%;height:200px;margin-bottom:-200px;background:repeating-linear-gradient(120deg,#004170 0 12px,#f99416 12px 24px);pointer-events:none";
+            document.querySelector(".lesson-list").prepend(node);
+            node.style.top =
+              document.querySelector(selector).getBoundingClientRect().top -
+              node.getBoundingClientRect().top -
+              55 +
+              "px";
+            return selector + " .liquid-pane-renderer";
+          },
+          { y, selector },
+        );
+        await expect(page.locator(probe)).toBeAttached();
+        for (const shift of [0, delta, delta / 2, 0]) {
+          await page.evaluate((y) => document.body.scrollTo(0, y), y + shift);
+          await expect
+            .poll(() =>
+              page.evaluate((selector) => {
+                const panel = document.querySelector(selector);
+                const original = document.querySelector(".elastic-probe");
+                const mirror = window.pageMirrors
+                  .get(panel.querySelector(".liquid-pane-renderer"))
+                  ?.querySelector(".elastic-probe");
+                if (!mirror) return Infinity;
+                const copy = mirror.closest(".optics-piece");
+                const actual =
+                  original.getBoundingClientRect().top -
+                  panel.getBoundingClientRect().top -
+                  panel.clientTop;
+                return Math.abs(
+                  parseFloat(copy.style.marginTop) +
+                    parseFloat(
+                      mirror.closest(".optics-position").style.marginTop,
+                    ) -
+                    actual,
+                );
+              }, selector),
+            )
+            .toBeLessThan(0.6);
+        }
+        await page.evaluate(() => {
+          document.querySelector(".elastic-probe").remove();
+        });
+      }
+    }
+    await page.evaluate(() => (document.body.scrollTop = 85));
+    await expect(bar).toBeVisible();
+    await page.screenshot({ path: info.outputPath("pinned-diary.png") });
+    await page
+      .locator(".lesson-tap")
+      .first()
+      .evaluate((node) => node.click());
+    const sheet = page.locator("#lesson-sheet");
+    await expect(sheet).toBeVisible();
+    await expect(page.locator("body")).toHaveCSS("overflow-y", "hidden");
+    await sheet.getByRole("button", { name: "Закрити урок" }).click();
+    await expect(sheet).not.toBeVisible();
+    await expect
+      .poll(position)
+      .toEqual([0, 85, rest[2], rest[3], rest[4] - 85]);
+    await page.evaluate(() => window.vTodayAppearance.setLiquidGlass(false));
+    await expect(dock).not.toHaveAttribute("data-liquid-filter", /.+/);
+    await expect
+      .poll(() => page.evaluate(() => document.body.scrollTop))
+      .toBe(85);
+    expect(errors).toEqual([]);
+  });
   test("Liquid Glass keeps the lesson mirror aligned during a live drag", async ({
     page,
     browserName,
@@ -457,7 +605,11 @@ test.describe("Liquid Glass at high pixel density", () => {
     });
     await expect(page.locator("html")).toHaveCSS(
       "overscroll-behavior-y",
-      "none",
+      await page.evaluate(() =>
+        document.documentElement.classList.contains("native-page")
+          ? "none"
+          : "auto",
+      ),
     );
     await page.locator(".lesson-tap").first().click();
     const sheet = page.locator("#lesson-sheet");
@@ -468,7 +620,7 @@ test.describe("Liquid Glass at high pixel density", () => {
     await expect(sheet).not.toHaveAttribute("data-motion", /.+/);
     await expect(sheet.locator("#lesson-content")).toHaveCSS(
       "overscroll-behavior-y",
-      "none",
+      "contain",
     );
     const header = sheet.locator(".sheet-header");
     const box = await header.boundingBox();
@@ -2478,6 +2630,9 @@ test("native Back and the app button share a branch without stacking tabs or wee
     await page.addInitScript(() => {
       // Desktop WebKit lacks the iOS-only CSS capability. Exercise the same
       // scroll handoff with its actual History and layout engines.
+      Object.defineProperty(navigator, "platform", { value: "MacIntel" });
+      Object.defineProperty(navigator, "maxTouchPoints", { value: 5 });
+      Object.defineProperty(navigator, "standalone", { value: true });
       const supports = CSS.supports.bind(CSS);
       CSS.supports = (...args) =>
         args[0] === "-webkit-touch-callout" || supports(...args);
@@ -2498,6 +2653,11 @@ test("native Back and the app button share a branch without stacking tabs or wee
   const [initialLength] = await stack();
   await page.evaluate(() => {
     window.navigationTestDocument = document;
+    window.testScrollPort = document.documentElement.classList.contains(
+      "native-page",
+    )
+      ? document.body
+      : document.scrollingElement;
   });
   await tabs.getByRole("button", { name: "Профіль" }).click();
   const settings = page.getByRole("button", {
@@ -2515,9 +2675,9 @@ test("native Back and the app button share a branch without stacking tabs or wee
   });
   await page.locator("#view > :first-child").evaluate((node) => {
     node.style.minHeight = "160vh";
-    window.scrollTo(0, 85);
+    window.testScrollPort.scrollTo(0, 85);
   });
-  const scroll = () => page.evaluate(() => window.scrollY);
+  const scroll = () => page.evaluate(() => window.testScrollPort.scrollTop);
   await expect.poll(scroll).toBe(85);
   await appearance.evaluate((node) => node.click());
   await expect(title).toHaveText("Оформлення");
@@ -2534,7 +2694,7 @@ test("native Back and the app button share a branch without stacking tabs or wee
       () => {
         window.nativeBackCommit = {
           title: document.querySelector("#view-title").textContent,
-          scroll: window.scrollY,
+          scroll: window.testScrollPort.scrollTop,
           replacements,
         };
         history.replaceState = replaceState;

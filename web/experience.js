@@ -1,4 +1,71 @@
 // Presentation-only state. No credentials, persistence or upstream writes.
+// During iOS viewport bounce even fixed layers report the document's
+// overshoot. A native inner scrollport exposes the moving content and the
+// stationary glass in a single coordinate system, including during inertia.
+let pagePort, dateObserver;
+
+export function installPageScroll() {
+  const ios =
+    /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  if (!ios) return;
+  pagePort = document.body;
+  document.documentElement.classList.add("native-page");
+}
+
+export function pageScroller() {
+  return pagePort || document.scrollingElement;
+}
+
+export function pageOffset() {
+  if (!pagePort) return window.scrollY;
+  // Save a real page position, never a transient elastic displacement.
+  return Math.max(
+    0,
+    Math.min(pagePort.scrollTop, pagePort.scrollHeight - pagePort.clientHeight),
+  );
+}
+
+export function restorePage(y) {
+  (pagePort || window).scrollTo(0, y);
+}
+
+// Keep the date controls out of the bouncing layer. Reserve their natural
+// height in the list, including after text zoom or an orientation change.
+function setDateSize(target, value) {
+  const bar = target.matches(".diary-top");
+  const owner = bar ? target.closest(".app-shell") : target;
+  const name = bar ? "--dates-height" : "--daybook-width";
+  const pixels = value + "px";
+  if (owner.style.getPropertyValue(name) !== pixels)
+    owner.style.setProperty(name, pixels);
+}
+
+function resizeDates(entries) {
+  for (const { target, borderBoxSize, contentRect } of entries) {
+    if (!target.isConnected) continue;
+    setDateSize(
+      target,
+      target.matches(".diary-top")
+        ? (borderBoxSize?.[0]?.blockSize ?? target.offsetHeight)
+        : contentRect.width,
+    );
+  }
+}
+
+export function pinDiaryDates(daybook) {
+  if (!pagePort) return;
+  dateObserver?.disconnect();
+  if (!daybook) return;
+  const bar = daybook.querySelector(".diary-top");
+  // Size synchronously before restoring history. No work on scroll.
+  setDateSize(daybook, daybook.getBoundingClientRect().width);
+  setDateSize(bar, bar.offsetHeight);
+  dateObserver ??= new ResizeObserver(resizeDates);
+  dateObserver.observe(daybook);
+  dateObserver.observe(bar, { box: "border-box" });
+}
+
 export function routeKey(route) {
   return [
     route.type,

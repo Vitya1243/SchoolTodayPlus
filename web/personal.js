@@ -6,7 +6,7 @@ import {
   saveCompletionQueue,
   getCompletionQueue,
 } from "./offline.js";
-import { motion } from "./experience.js";
+import { motion, pageOffset, restorePage } from "./experience.js";
 import { validDate, weekStart, occurrence } from "./personal-model.js";
 let cacheScope = null,
   state = null,
@@ -276,7 +276,7 @@ export async function openPersonalEditor({
   close.autofocus = true;
   header.append(el("h2", title), close);
   wrap.append(header);
-  const scroll = window.scrollY;
+  const scroll = pageOffset();
   document.documentElement.style.setProperty(
     "--personal-locked-top",
     -scroll + "px",
@@ -287,7 +287,7 @@ export async function openPersonalEditor({
     "close",
     () => {
       document.documentElement.classList.remove("personal-open");
-      window.scrollTo(0, scroll);
+      restorePage(scroll);
       dialog.remove();
       window.dispatchEvent(new Event("personal-editor-closed"));
     },

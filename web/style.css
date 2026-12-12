@@ -10,7 +10,6 @@
   box-sizing: border-box;
 }
 html {
-  overscroll-behavior-y: none;
   overflow-x: clip;
   -webkit-tap-highlight-color: transparent;
 }
@@ -955,7 +954,7 @@ body:has(.login-shell:not([hidden])) {
   height: var(--visible-height, 100dvh);
   min-height: 0;
   overflow-y: auto;
-  overscroll-behavior-y: none;
+  overscroll-behavior-y: contain;
   scroll-padding-block: max(16px, env(safe-area-inset-bottom));
 }
 .login-shell {
@@ -2232,7 +2231,7 @@ textarea {
   overflow-y: auto;
   min-height: 0;
   padding: 0 14px calc(14px + env(safe-area-inset-bottom));
-  overscroll-behavior: contain none;
+  overscroll-behavior: contain;
 }
 #lesson-content .lesson-card {
   border: 0;
@@ -2999,7 +2998,7 @@ textarea {
   display: grid;
   place-items: center;
   padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
-  overscroll-behavior: contain none;
+  overscroll-behavior: contain;
 }
 .attachment-viewer-body > img {
   display: block;
@@ -3271,7 +3270,7 @@ textarea {
   padding: 14px 16px calc(20px + env(safe-area-inset-bottom));
   max-height: inherit;
   overflow-y: auto;
-  overscroll-behavior: contain none;
+  overscroll-behavior: contain;
 }
 .personal-panel h2 {
   font-size: 19px;
@@ -3666,7 +3665,7 @@ html.install-screen body > dialog {
   overflow-x: auto;
   overflow-y: hidden;
   scroll-snap-type: x mandatory;
-  overscroll-behavior: contain none;
+  overscroll-behavior: contain;
   touch-action: pan-x pinch-zoom;
   scrollbar-width: none;
 }
@@ -4664,7 +4663,7 @@ html.chat-screen::before {
 }
 .chat-history {
   overflow-y: auto;
-  overscroll-behavior-y: none;
+  overscroll-behavior-y: contain;
   min-height: 0;
   padding: 12px 0;
   scrollbar-width: thin;
@@ -6540,7 +6539,7 @@ html.chat-screen::before {
   display: grid;
   max-height: 48dvh;
   overflow: auto;
-  overscroll-behavior: contain none;
+  overscroll-behavior: contain;
 }
 .lab-picker-option {
   display: flex;
@@ -8250,4 +8249,30 @@ html.session-resuming dialog::backdrop {
   .liquid-switch {
     display: none;
   }
+}
+
+/* Keep viewport bounce separate from the iOS page scrollport. Login,
+   chat, dialogs and the install screen own their scrolling independently. */
+html.native-page:has(#workspace:not([hidden])) {
+  overflow-y: hidden;
+  overscroll-behavior-y: none;
+}
+html.native-page:not(.chat-screen):has(#workspace:not([hidden])) body {
+  height: 100dvh;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+html.native-page:is(.sheet-open, .personal-open):has(#workspace:not([hidden]))
+  body {
+  position: static;
+  overflow-y: hidden;
+}
+/* Reserve space above notices as well as lessons. */
+.native-page.diary-screen .app-shell {
+  padding-top: calc(env(safe-area-inset-top) + var(--dates-height, 0px) + 8px);
+}
+.native-page .diary-top {
+  position: fixed;
+  width: calc(var(--daybook-width, 100%) + 2 * var(--diary-glass-outset, 0px));
 }

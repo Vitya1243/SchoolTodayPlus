@@ -1,3 +1,4 @@
+import { pageScroller } from "./experience.js";
 import { glassButtons, glassMotion } from "./liquid-motion.js";
 import { displacement, lensPixels } from "./liquid-optics.js";
 import {
@@ -438,6 +439,7 @@ function mount(native, mirror, tuning, motion) {
   const view = document.getElementById("view");
   const shell = view.closest(".app-shell");
   const viewport = window.visualViewport;
+  const page = pageScroller();
   const defs = svg("defs", {});
   const bank = svg(
     "svg",
@@ -816,7 +818,7 @@ function mount(native, mirror, tuning, motion) {
     if (trackingScene) {
       const position = [
         window.scrollX,
-        window.scrollY,
+        page.scrollTop,
         chat?.scrollLeft,
         chat?.scrollTop,
         viewport?.offsetTop,

@@ -46,6 +46,9 @@ import {
   plusDays,
 } from "./personal-model.js";
 import {
+  pageOffset,
+  restorePage,
+  pinDiaryDates,
   ViewMemory,
   routeKey,
   motion,
@@ -144,7 +147,7 @@ function writeHistory({ push = false, scroll } = {}) {
     depth: (previous?.depth || 0) + (push ? 1 : 0),
     scope: session.cacheScope,
     target: { ...current },
-    scroll: scroll ?? window.scrollY,
+    scroll: scroll ?? pageOffset(),
   };
   window.history[push ? "pushState" : "replaceState"](
     entry,
@@ -161,7 +164,7 @@ function adoptHistoryEntry(entry) {
 }
 function saveHistoryPosition() {
   const entry = appEntry();
-  const scroll = lessonSheet.open ? panelScroll : window.scrollY;
+  const scroll = lessonSheet.open ? panelScroll : pageOffset();
   if (
     lastResult &&
     entry &&
@@ -360,6 +363,7 @@ function pendingView(target) {
   stashView();
   closeLessonPanel();
   lastResult = null;
+  pinDiaryDates(null);
   document.documentElement.classList.remove("diary-screen", "chat-screen");
   $("app-header").hidden = false;
   $("view-title").textContent = labels[target.id] || "Завантаження";
@@ -405,7 +409,7 @@ function updatePersonalInBackground() {
         if (value === lastResult.value) return;
         const result = { ...lastResult, value };
         memory.put(current, result, false);
-        display(result, { scroll: window.scrollY });
+        display(result, { scroll: pageOffset() });
       })
       .catch(() => {
         if (
@@ -527,7 +531,7 @@ async function syncPreferences() {
         lastResult?.value.kind === "daybook" &&
         !pendingTabIntent
       ) {
-        if (weekendsChanged) display(lastResult, { scroll: window.scrollY });
+        if (weekendsChanged) display(lastResult, { scroll: pageOffset() });
         else {
           updateDaybook(
             $("view").firstElementChild,
@@ -570,7 +574,7 @@ function stashView() {
     current,
     $("view").firstElementChild,
     lastResult,
-    lessonSheet.open ? panelScroll : window.scrollY,
+    lessonSheet.open ? panelScroll : pageOffset(),
   );
   const target = { ...current };
   delete target.lesson;
@@ -593,7 +597,7 @@ const lessonMotion = createLessonSheet(
   () => {
     attachmentFiles.closeDetail();
     document.documentElement.classList.remove("sheet-open");
-    window.scrollTo(0, panelScroll);
+    restorePage(panelScroll);
     $("lesson-content").replaceChildren();
     panelKey = null;
   },
@@ -621,7 +625,7 @@ function openLessonPanel(lesson) {
   );
   offlineControls($("lesson-content"), offline);
   if (!lessonSheet.open) {
-    panelScroll = window.scrollY;
+    panelScroll = pageOffset();
     document.documentElement.style.setProperty(
       "--locked-top",
       `${-panelScroll}px`,
@@ -868,6 +872,7 @@ async function showSession() {
   $("workspace").hidden = !session.authenticated;
   $("app-header").hidden = !session.authenticated;
   if (!session.authenticated) {
+    pinDiaryDates(null);
     authenticatedScope = null;
     pendingTabIntent = null;
     lastResult = null;
@@ -1367,7 +1372,7 @@ async function navigate(
   if (!returnEntry && !reset) saveHistoryPosition();
   stashView();
   const oldKey = current && routeKey(current);
-  const retainedScroll = lessonSheet.open ? panelScroll : window.scrollY;
+  const retainedScroll = lessonSheet.open ? panelScroll : pageOffset();
   closeLessonPanel();
   const push =
     !!current &&
@@ -1437,7 +1442,7 @@ async function navigate(
               : answer.value;
           stashView();
           display(value === answer.value ? answer : { ...answer, value }, {
-            scroll: window.scrollY,
+            scroll: pageOffset(),
           });
         })
         .catch((e) => {
@@ -1542,7 +1547,7 @@ async function openDiaryWeek(
     // containing page (Safari can interrupt the inner scroller when it does).
     scroll:
       returnEntry?.scroll ??
-      (quiet || calendarGesture ? window.scrollY : undefined),
+      (quiet || calendarGesture ? pageOffset() : undefined),
   });
   if (returnEntry) adoptHistoryEntry(returnEntry);
   else writeHistory();
@@ -1614,7 +1619,7 @@ async function openDiaryWeek(
         direction,
         animate: !quiet && lastResult?.value.weekLoading,
         motionKind: "week",
-        scroll: window.scrollY,
+        scroll: pageOffset(),
       });
       if (
         !refresh &&
@@ -1632,7 +1637,7 @@ async function openDiaryWeek(
           ...result,
           value: { ...result.value, weekLoading: false, weekError: true },
         },
-        { scroll: window.scrollY },
+        { scroll: pageOffset() },
       );
     return;
   }
@@ -1680,7 +1685,7 @@ async function openDiaryWeek(
         direction,
         animate: !quiet && lastResult?.value.weekLoading,
         motionKind: "week",
-        scroll: window.scrollY,
+        scroll: pageOffset(),
       });
       updatePersonalInBackground();
     }
@@ -1699,7 +1704,7 @@ async function openDiaryWeek(
             value: { ...value, weekLoading: false, weekError: true },
           }
         : { ...visible, value, stale: true },
-      { scroll: window.scrollY },
+      { scroll: pageOffset() },
     );
     showError(e);
   }
@@ -2218,11 +2223,11 @@ function display(
   nav(session.sections);
   $("refresh").hidden = current.type === "local";
   offlineControls($("view"), offline);
+  pinDiaryDates(diary ? node : null);
   const y = lessonSheet.open
     ? panelScroll
     : (scroll ?? (reuse || hydrateSaved ? cached.scroll : 0));
-  if (!lessonSheet.open && Math.abs(window.scrollY - y) > 0.5)
-    window.scrollTo(0, y);
+  if (!lessonSheet.open && Math.abs(pageOffset() - y) > 0.5) restorePage(y);
   memory.remember(current, node, result, y);
   if (animate && (changed || (diary && motionKind))) {
     const performanceDetail = result.value.kind === "performance" && subject;
@@ -2402,7 +2407,7 @@ const actions = {
     saveHistoryPosition();
     current = { ...current, localView: view };
     node.restoreLocalView(view, true);
-    window.scrollTo(0, 0);
+    restorePage(0);
     writeHistory({ push: true });
   },
   goBack: () => goBack(),
@@ -2659,12 +2664,12 @@ const actions = {
       display(lastResult, { scroll: 0 });
     } else updateDaybook(root, lastResult.value, actions, date);
     scheduleAttachments();
-    window.scrollTo(0, 0);
+    restorePage(0);
     memory.remember(
       current,
       $("view").firstElementChild,
       lastResult,
-      window.scrollY,
+      pageOffset(),
     );
     memory.tabs.set(primaryFor(current), { ...current });
     writeHistory();
@@ -3044,7 +3049,7 @@ async function submitPending() {
         memory.data.clear();
         memory.views.clear();
         memory.put(route, lastResult, false);
-        memory.remember(route, node, lastResult, window.scrollY);
+        memory.remember(route, node, lastResult, pageOffset());
         saveView(scope, sectionKey(route), lastResult).catch(() => {});
       }
     } else {
@@ -3292,7 +3297,7 @@ function restoreHistoryTraversal(event) {
     if (node?.restoreLocalView) {
       current = { ...entry.target };
       node.restoreLocalView(current.localView, animate);
-      window.scrollTo(0, entry.scroll || 0);
+      restorePage(entry.scroll || 0);
       adoptHistoryEntry(entry);
       return;
     }
@@ -3532,7 +3537,7 @@ document.addEventListener("visibilitychange", async () => {
     lastResult?.value.kind === "daybook"
   ) {
     memory.views.delete(routeKey(current));
-    display(lastResult, { scroll: window.scrollY });
+    display(lastResult, { scroll: pageOffset() });
   }
   if (
     !session?.authenticated ||
@@ -3550,7 +3555,7 @@ document.addEventListener("visibilitychange", async () => {
     const value = mergePersonal(lastResult.value, state);
     if (value === lastResult.value) return;
     const result = { ...lastResult, value };
-    display(result, { scroll: window.scrollY });
+    display(result, { scroll: pageOffset() });
     memory.put(current, result, false);
   } catch {}
 });

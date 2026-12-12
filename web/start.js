@@ -1,7 +1,9 @@
 import { offerInstall } from "./install.js";
 import { inputMode } from "./input-mode.js";
 import { installLiquidGlass } from "./liquid-glass.js";
+import { installPageScroll } from "./experience.js";
 
+installPageScroll();
 inputMode(document);
 installLiquidGlass();
 
