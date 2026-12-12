@@ -1,5 +1,5 @@
 import { pageScroller } from "./experience.js";
-import { glassButtons, glassMotion } from "./liquid-motion.js";
+import { glassButtons, glassMotion, headerSelector } from "./liquid-motion.js";
 import { displacement, lensPixels } from "./liquid-optics.js";
 import {
   glassMirror,
@@ -12,10 +12,6 @@ import {
 const namespace = "http://www.w3.org/2000/svg";
 const modalSelector =
   "dialog[open]:not(.attachment-viewer, .lab-overlay:not(.lab-sheet))";
-// The refresh control moves into the diary when that tab opens. Only the
-// controls currently in the section header own individual optical surfaces.
-const headerSelector =
-  ".app-header:not([hidden]) :is(.section-title, .icon-button):not([hidden])";
 const primarySelector =
   "#navigation, .diary-top, .chat-input-line, " + headerSelector;
 const capsuleSelector = ".nav-lens";
@@ -625,19 +621,21 @@ function mount(native, mirror, tuning, motion) {
         );
         const visible = style.visibility === "visible";
         const bounds = !backdrop && visible && node.getBoundingClientRect();
-        // Keep the mirrored scene centred on the stretched optical surface.
-        const stretched =
-          bounds && (capsule || node.hasAttribute("data-liquid-pull"));
+        // Header lenses sample their full transformed footprint. Other
+        // mirrors keep their fixed sample centred during a stretch.
+        const pulling = bounds && node.hasAttribute("data-liquid-pull");
+        const expanded = pulling && node.matches(headerSelector);
+        const centred = bounds && !expanded && (capsule || pulling);
         const left =
           bounds &&
           bounds.left +
             node.clientLeft +
-            (stretched ? (bounds.width - node.offsetWidth) / 2 : 0);
+            (centred ? (bounds.width - node.offsetWidth) / 2 : 0);
         const top =
           bounds &&
           bounds.top +
             node.clientTop +
-            (stretched ? (bounds.height - node.offsetHeight) / 2 : 0);
+            (centred ? (bounds.height - node.offsetHeight) / 2 : 0);
         return {
           node,
           backdrop,
@@ -647,8 +645,9 @@ function mount(native, mirror, tuning, motion) {
           box: bounds && {
             left,
             top,
-            right: left + width,
-            bottom: top + height,
+            right: left + (expanded ? bounds.width : width),
+            bottom: top + (expanded ? bounds.height : height),
+            expanded,
           },
           radius,
         };
@@ -743,7 +742,26 @@ function mount(native, mirror, tuning, motion) {
           pane.rayPower = power;
         }
       }
-      if (pane.layer)
+      if (pane.layer) {
+        if (profile === "pill") {
+          // Transform the SVG input, not HTML inside the foreignObject.
+          // A composited HTML layer can escape WebKit's displacement pass.
+          const source = pane.sample.firstElementChild;
+          if (box.expanded) {
+            const width = box.right - box.left;
+            const height = box.bottom - box.top;
+            const transform = `scale(${size.width / width} ${size.height / height})`;
+            if (source.getAttribute("transform") !== transform) {
+              source.setAttribute("width", width);
+              source.setAttribute("height", height);
+              source.setAttribute("transform", transform);
+            }
+          } else if (source.hasAttribute("transform")) {
+            source.setAttribute("width", "100%");
+            source.setAttribute("height", "100%");
+            source.removeAttribute("transform");
+          }
+        }
         updateGlassMirror(
           pane,
           shell,
@@ -751,6 +769,7 @@ function mount(native, mirror, tuning, motion) {
           box,
           revisions,
         );
+      }
       if (pane.dockVectors) updateDockVectors(pane, dock, box);
       active.add(node);
     }

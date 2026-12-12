@@ -7,10 +7,32 @@ import { displacement, lensPixels } from "../web/liquid-optics.js";
 
 import {
   spring,
+  pressScale,
   lensShape,
   pullAmount,
   verticalFrequency,
 } from "../web/liquid-motion.js";
+
+test("header press peaks, undershoots and rebounds on the same timeline at 60 and 120 Hz", () => {
+  for (const hz of [60, 120]) {
+    const press = { value: 0, velocity: 0, target: 0.35 };
+    const trace = (seconds) =>
+      Array.from({ length: hz * seconds }, () => 1 + pressScale(press, 1 / hz));
+    const down = trace(0.5);
+    assert.ok(down[0] > 1);
+    assert.ok(Math.abs(Math.max(...down) - 1.387) < 0.003);
+    assert.ok(Math.abs(down.at(-1) - 1.35) < 0.001);
+    press.target = 0;
+    const up = trace(1.5);
+    assert.ok(Math.abs(up[hz / 5 - 1] - 0.9) < 0.005);
+    assert.ok(Math.abs(up[(2 * hz) / 5 - 1] - 1.028) < 0.004);
+    assert.equal(up.at(-1), 1);
+    press.target = 0.35;
+    const tap = pressScale(press, 0.018);
+    press.target = 0;
+    assert.ok(pressScale(press, 1 / hz) > tap);
+  }
+});
 
 test("glass springs preserve momentum and match between 60 and 120 Hz", () => {
   const trace = (hz) => {

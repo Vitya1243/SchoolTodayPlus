@@ -2,18 +2,18 @@ import { tabIntent } from "./nav-gesture.js";
 
 // Exact damped oscillator for a constant target over one frame. Keep the
 // velocity when a contact reverses or grabs a spring that is still returning.
-export function spring(axis, target, dt, frequency = 21) {
+export function spring(axis, target, dt, frequency = 21, damping = 25) {
   const offset = axis.value - target;
-  const decay = Math.exp(-25 * dt);
+  const decay = Math.exp(-damping * dt);
   const cosine = Math.cos(frequency * dt);
   const sine = Math.sin(frequency * dt) / frequency;
   const velocity = axis.velocity;
   axis.value =
-    target + decay * (offset * cosine + (velocity + 25 * offset) * sine);
+    target + decay * (offset * cosine + (velocity + damping * offset) * sine);
   axis.velocity =
     decay *
     (velocity * cosine -
-      (25 * velocity + (25 ** 2 + frequency ** 2) * offset) * sine);
+      (damping * velocity + (damping ** 2 + frequency ** 2) * offset) * sine);
   if (
     Math.abs(axis.value - target) < 0.0006 &&
     Math.abs(axis.velocity) < 0.025
@@ -23,6 +23,9 @@ export function spring(axis, target, dt, frequency = 21) {
   }
   return axis.value;
 }
+
+export const headerSelector =
+  ".app-header:not([hidden]) :is(.section-title, .icon-button):not([hidden])";
 
 const excluded =
   "input,textarea,select,label,[contenteditable],a[href],:disabled,[aria-disabled=true]," +
@@ -85,6 +88,14 @@ function surfaceShape(
 // Same decay envelope, faster vertical mode for one small rebound.
 export const verticalFrequency = 41;
 
+// The first extremum is at π / frequency. Carry the same velocity through
+// release, including taps shorter than a frame and re-grabs during rebound.
+export function pressScale(press, dt) {
+  return press.target
+    ? spring(press, press.target, dt, 21, 15)
+    : spring(press, 0, dt, 15.5, 6.2);
+}
+
 // Integrate up to each input sample as well as each paint. A short flick
 // between frames must impart momentum even if the next paint is late.
 function advance(state, now) {
@@ -98,9 +109,15 @@ function advance(state, now) {
     x.target = y.target = 0;
   }
   const dt = (now - state.time) / 1000;
-  spring(x, x.target, dt);
-  spring(y, y.target, dt, state.nav ? verticalFrequency : undefined);
+  if (state.press && !state.press.target) {
+    spring(x, 0, dt, 16, 10);
+    spring(y, 0, dt, 16, 10);
+  } else {
+    spring(x, x.target, dt);
+    spring(y, y.target, dt, state.nav ? verticalFrequency : undefined);
+  }
   if (state.light) spring(state.light, state.light.target, dt);
+  if (state.press) pressScale(state.press, dt);
   state.time = now;
 }
 
@@ -134,6 +151,7 @@ export function glassMotion(wake) {
       if (!springs.has(state.node)) continue;
       advance(state, now);
       state.resting = false;
+      if (state.press) state.press.target = 0;
       if (!state.nav) state.x.target = state.y.target = state.light.target = 0;
     }
     contacts.clear();
@@ -143,7 +161,10 @@ export function glassMotion(wake) {
     const box = node.getBoundingClientRect();
     if (!box.width || !box.height) return;
     const state = springs.get(node) || { node, x: axis(), y: axis() };
-    if (springs.has(node)) advance(state, performance.now());
+    const now = performance.now();
+    if (springs.has(node)) advance(state, now);
+    // A re-grab sees a transformed client rect. Keep the resting geometry.
+    const { width, height, top } = state.press ? state : box;
     state.relaxAt = undefined;
     state.x.target = state.y.target = 0;
     if (!nav) {
@@ -156,14 +177,15 @@ export function glassMotion(wake) {
       dock: node.id === "navigation",
       intent: null,
       markRow: node.matches(".subject-row, .grade-entry"),
-      mobility: 1 / (1 + (Math.max(box.width, box.height) / 130) ** 2),
-      width: box.width,
-      height: box.height,
+      mobility: 1 / (1 + (Math.max(width, height) / 130) ** 2),
+      width,
+      height,
+      top,
       startX: event.clientX,
       startY: event.clientY,
       lastX: event.clientX,
       lastMove: event.timeStamp,
-      time: performance.now(),
+      time: now,
     });
     contacts.add(state);
     return state;
@@ -195,7 +217,16 @@ export function glassMotion(wake) {
         ".liquid-control,.diary-scale-setting,.navigation-style-setting,.theme-mode-setting",
       )
     ) {
-      attach(node, event);
+      const state = attach(node, event);
+      if (state && node.matches(headerSelector)) {
+        state.press ??= axis();
+        // Limit the growth of long titles to the same clearance as a
+        // 44px button. Keep the text and avatars proportional.
+        state.press.target = (44 * 0.35) / Math.max(state.width, state.height);
+        state.resting = false;
+        springs.set(node, state);
+        wake();
+      }
     }
   }
   function sample(state, event, now) {
@@ -249,8 +280,13 @@ export function glassMotion(wake) {
     const now = performance.now();
     let running = false;
     for (const state of springs.values()) {
-      const { node, nav, light, x, y } = state;
-      if (!node.isConnected || node.closest("[data-dragging=true]")) {
+      const { node, nav, light, press, x, y } = state;
+      // Refresh can move back into the diary during a rebound.
+      if (
+        !node.isConnected ||
+        (press && !node.matches(headerSelector)) ||
+        node.closest("[data-dragging=true]")
+      ) {
         remove(state);
         continue;
       }
@@ -272,6 +308,7 @@ export function glassMotion(wake) {
         y.value === y.target &&
         !x.velocity &&
         !y.velocity &&
+        (!press || (press.value === press.target && !press.velocity)) &&
         (!light || (light.value === light.target && !light.velocity));
       if (settled && !amount && !contacts.has(state)) {
         remove(state);
@@ -279,11 +316,21 @@ export function glassMotion(wake) {
       }
       state.resting = settled && (!nav || !amount);
       if (!state.resting) running = true;
-      const { tx, ty, sx, sy } = nav
+      const shape = nav
         ? lensShape(horizontal, vertical, strength)
         : surfaceShape(state, horizontal, vertical, strength);
-      if (!node.hasAttribute("data-liquid-pull"))
-        node.setAttribute("data-liquid-pull", nav ? "lens" : "surface");
+      if (press) {
+        const growth = press.value * Math.min(1, strength);
+        shape.sx *= 1 + growth;
+        shape.sy *= 1 + growth;
+        // A standalone viewport may have a safe area, a browser tab only
+        // 4px. Leave space for the upper rim on a stationary press.
+        shape.ty +=
+          growth * Math.max(0, state.height / 2 - (state.top - 1) / 0.38);
+      }
+      const { tx, ty, sx, sy } = shape;
+      const mode = nav ? "lens" : press && !amount ? "press" : "surface";
+      if (node.dataset.liquidPull !== mode) node.dataset.liquidPull = mode;
       for (const target of state.strip ? [node, state.strip] : [node]) {
         const style = target.style;
         style.setProperty("--pull-x", tx.toFixed(3) + "px");

@@ -169,6 +169,11 @@
     0 6px 18px -12px var(--liquid-shadow);
 }
 :root[data-liquid] .app-header :is(.section-title, .icon-button) {
+  --liquid-touch: color-mix(
+    in srgb,
+    var(--liquid-contact-tone) min(100%, calc(2 * var(--glass-highlights, 35%))),
+    transparent
+  );
   --surface-ambient: calc(var(--glass-ambient, 30%) * 0.65);
   box-shadow:
     var(--liquid-rim),
@@ -519,7 +524,18 @@
     [data-liquid-pull="surface"][data-liquid-row]:not(.grade-entry)::before {
     --liquid-reach: max(1, var(--liquid-spread));
   }
-  :root[data-liquid] [data-liquid-pull="surface"] {
+  /* The spring owns both the press and the pull, including the first
+     frame before the ordinary button :active transition could start. */
+  :root[data-liquid][data-elastic]
+    .app-header
+    .icon-button:active:not(:disabled) {
+    transform: none;
+  }
+  :root[data-liquid] .app-header [data-liquid-pull] {
+    z-index: 1;
+  }
+  :root[data-liquid]
+    :is([data-liquid-pull="press"], [data-liquid-pull="surface"]) {
     translate: var(--pull-x) var(--pull-y);
     scale: var(--pull-sx) var(--pull-sy);
   }

@@ -483,6 +483,14 @@ test.describe("Liquid Glass at high pixel density", () => {
       await page.mouse.move(x, y);
       await page.mouse.down();
       await expect(lens).toHaveAttribute("data-liquid-pressed", "");
+      // A stationary contact must lift before the first pointermove.
+      await expect
+        .poll(async () => (await lens.boundingBox()).width)
+        .toBeGreaterThan(box.width + 14);
+      const lifted = await lens.boundingBox();
+      expect(lifted.width).toBeLessThan(box.width + 18);
+      expect(lifted.y).toBeGreaterThanOrEqual(0);
+      await expect(lens).toHaveAttribute("data-liquid-pull", "press");
       await page.mouse.move(x, y + 58, { steps: 4 });
       await expect
         .poll(() =>
@@ -491,6 +499,12 @@ test.describe("Liquid Glass at high pixel density", () => {
           ),
         )
         .toBeGreaterThan(1.01);
+      await expect
+        .poll(async () => {
+          const bounds = await lens.boundingBox();
+          return bounds.height / box.height / (bounds.width / box.width);
+        })
+        .toBeGreaterThan(1.04);
       await expect(header.locator("[data-liquid-pull]")).toHaveCount(1);
       await expect(header.locator("[data-liquid-pressed]")).toHaveCount(1);
       await page.mouse.up();
@@ -2491,6 +2505,73 @@ test.describe("Liquid Glass at high pixel density", () => {
       57.6,
       "Refresh bends the subject list",
     );
+    const refresh = page.locator("#refresh");
+    const staticLight = await colorAlpha("--liquid-light", section);
+    const highlightsBefore = await page.evaluate(
+      () => window.vTodayAppearance.glassTuning().highlights,
+    );
+    const setHighlights = (value) =>
+      page.evaluate(
+        (n) => window.vTodayAppearance.setGlassTuning("highlights", n),
+        value,
+      );
+    await setHighlights(35);
+    for (const target of [section, refresh]) {
+      expect(
+        Math.abs(
+          (await colorAlpha("--liquid-touch", target)) -
+            2 * (await colorAlpha("--liquid-touch")),
+        ),
+      ).toBeLessThanOrEqual(2);
+    }
+    await setHighlights(0);
+    expect(await colorAlpha("--liquid-touch", section)).toBe(0);
+    await setHighlights(100);
+    expect(await colorAlpha("--liquid-touch", refresh)).toBe(
+      await colorAlpha("--liquid-touch"),
+    );
+    expect(await colorAlpha("--liquid-light", section)).toBe(staticLight);
+    await setHighlights(highlightsBefore);
+    const { x: buttonX, y: buttonY } = await refresh.boundingBox();
+    const contact = (type, dx = 0) =>
+      refresh.evaluate(
+        (node, { type, clientX, clientY }) =>
+          node.dispatchEvent(
+            new PointerEvent(type, {
+              bubbles: true,
+              isPrimary: true,
+              pointerType: "touch",
+              pointerId: 72,
+              clientX,
+              clientY,
+            }),
+          ),
+        { type, clientX: buttonX + 22 + dx, clientY: buttonY + 22 },
+      );
+    const originalFilter = await panelFilter(refresh);
+    await contact("pointerdown");
+    // Compare after the existing 450ms highlight fades, with the spring held.
+    await refresh.evaluate((node) =>
+      Promise.all(
+        node
+          .getAnimations()
+          .filter((a) => a.id === "liquid-touch")
+          .map((a) => a.finished),
+      ),
+    );
+    await expect
+      .poll(async () => (await refresh.boundingBox()).width)
+      .toBeCloseTo(59.4, 1);
+    await checkBending(refresh, 57.6, "Held button still bends the list");
+    await contact("pointermove", -52);
+    await expect
+      .poll(async () => (await refresh.boundingBox()).width)
+      .toBeGreaterThan(64);
+    await checkBending(refresh, 57.6, "Stretched button still bends the list");
+    expect(await panelFilter(refresh)).toBe(originalFilter);
+    await contact("pointercancel");
+    await expect(refresh).not.toHaveAttribute("data-liquid-pull", /.+/);
+    await expect(refresh).toHaveCSS("scale", "none");
     await page.evaluate(() => {
       window.scrollTo(0, 0);
       document.getElementById("header-probe").remove();
