@@ -13,7 +13,7 @@ const namespace = "http://www.w3.org/2000/svg";
 const modalSelector =
   "dialog[open]:not(.attachment-viewer, .lab-overlay:not(.lab-sheet))";
 const primarySelector =
-  "#navigation, .diary-top, .chat-input-line, " + compactSelector;
+  "#navigation, .diary-top, .chat-input-field, " + compactSelector;
 const capsuleSelector = ".nav-lens";
 const opticalSelector = primarySelector + ", " + capsuleSelector;
 const rowSelector =
@@ -657,17 +657,15 @@ function mount(native, mirror, tuning, motion) {
       const profile =
         node.id === "navigation"
           ? "dock"
-          : node.matches(compactSelector)
+          : node.matches(compactSelector) || node.matches(".chat-input-field")
             ? "pill"
             : node.matches(".diary-top")
               ? "diary"
-              : node.matches(".chat-input-line")
-                ? "composer"
-                : node.id === "lesson-sheet"
-                  ? "sheet"
-                  : node.matches(capsuleSelector)
-                    ? "capsule"
-                    : undefined;
+              : node.id === "lesson-sheet"
+                ? "sheet"
+                : node.matches(capsuleSelector)
+                  ? "capsule"
+                  : undefined;
       const asset = mapFor(size, radius, profile, backdrop);
       liveAssets.add(asset);
       if (!asset.urls || !visible) continue;

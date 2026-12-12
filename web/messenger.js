@@ -472,7 +472,9 @@ export function renderMessenger(
     attach.append(icon("paperclip"));
     attach.setAttribute("aria-label", "Додати вкладення");
     const line = el("div", undefined, "chat-input-line");
-    line.append(attach, entry, send);
+    const field = el("label", undefined, "chat-input-field");
+    field.append(entry);
+    line.append(attach, field, send);
     const fileList = el("div", undefined, "chat-files");
     const push = el("input");
     push.type = "checkbox";

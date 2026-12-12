@@ -2883,7 +2883,12 @@ test.describe("Liquid Glass at high pixel density", () => {
       (_, i) => "Повідомлення з прикладу " + (i + 1),
     );
     await page.locator(".other-conversation").first().click();
-    const composer = page.locator(".chat-input-line");
+    const line = page.locator(".chat-input-line");
+    const composer = line.locator(".chat-input-field");
+    await expect(line).toHaveCSS("backdrop-filter", "none");
+    await expect(line).not.toHaveAttribute("data-liquid-filter", /.+/);
+    await expect(line.locator(":scope > .liquid-pane")).toHaveCount(0);
+    await expect(composer).toHaveCSS("margin", "0px");
     const input = composer.getByRole("textbox");
     await expect(input).toBeVisible();
     const inputFits = () =>
@@ -3012,7 +3017,6 @@ test.describe("Liquid Glass at high pixel density", () => {
       const changed = difference(
         await pixels(withRefraction, area),
         await pixels(withoutRefraction, area),
-        // The textarea adds its own tint on top of the composer lens.
         8,
       );
       if (changed <= 0.015) {
@@ -3113,7 +3117,10 @@ test.describe("Liquid Glass at high pixel density", () => {
     await page.evaluate(() => window.vTodayAppearance.setMode("dark"));
     await history.press("End");
     await expect.poll(distanceFromControls).toBeCloseTo(8, 0);
+    const initialLens = await panelFilter(composer);
     await input.fill("Кілька\nрядків\nдля\nперевірки поля");
+    await expect.poll(() => panelFilter(composer)).not.toBe(initialLens);
+    await assertDisplacement(composer);
     await expect.poll(distanceFromControls).toBeCloseTo(8, 0);
     await expect.poll(inputFits).toBeGreaterThanOrEqual(4);
     await page.evaluate(() => {

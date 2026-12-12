@@ -83,7 +83,7 @@
     #navigation,
     :is(.app-header :is(.section-title, .icon-button), button.glass-control),
     .diary-top,
-    .chat-input-line,
+    .chat-input-field,
     dialog[open],
     [data-liquid-light]
   ),
@@ -137,7 +137,7 @@
 :root[data-liquid]
   :is(.app-header :is(.section-title, .icon-button), button.glass-control),
 :root[data-liquid] .diary-top,
-:root[data-liquid] .other-ui .chat-input-line {
+:root[data-liquid] .other-ui .chat-input-field {
   background-color: var(--liquid-base);
   background-image: var(--liquid-lighting);
   background-clip: padding-box;
@@ -217,8 +217,17 @@
   z-index: 0;
 }
 :root[data-liquid] .other-ui .chat-input-line {
-  padding: 4px 6px;
-  border-radius: 25px;
+  padding: 3px 6px;
+}
+:root[data-liquid] .other-ui .chat-input-field {
+  display: flex;
+  position: relative;
+  isolation: isolate;
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  padding: 4px;
+  border-radius: 21px;
   box-shadow:
     var(--liquid-rim),
     0 5px 20px -9px var(--liquid-shadow);
@@ -391,12 +400,14 @@
   border-end-start-radius: var(--grade-glass-radius);
   border-end-end-radius: var(--grade-glass-radius);
 }
-:root[data-liquid] .other-ui .chat-input-line textarea {
+:root[data-liquid] .other-ui .chat-input-field textarea {
   align-self: center;
   min-height: 34px;
   padding: 6px 11px;
   border-radius: 16px;
-  background-color: color-mix(in srgb, var(--surface) 58%, transparent);
+  border: 0;
+  background: transparent;
+  box-shadow: none;
 }
 :root[data-liquid] #login :is(.login-field input, .login-submit) {
   box-shadow: var(--liquid-rim);
@@ -417,7 +428,7 @@
       #navigation,
       :is(.app-header :is(.section-title, .icon-button), button.glass-control),
       .diary-top,
-      .other-ui .chat-input-line,
+      .other-ui .chat-input-field,
       dialog[open]:not(.attachment-viewer, .lab-overlay:not(.lab-sheet))
     ) {
     -webkit-backdrop-filter: blur(var(--glass-blur, 0.8px));
@@ -473,7 +484,7 @@
     #navigation,
     :is(.app-header :is(.section-title, .icon-button), button.glass-control),
     .diary-top,
-    .other-ui .chat-input-line,
+    .other-ui .chat-input-field,
     dialog[open]
   )[data-liquid-filter="backdrop"] {
   backdrop-filter: var(--liquid-optical-filter);
@@ -614,7 +625,7 @@
   height: 38px;
   min-width: 38px;
   min-height: 38px;
-  margin: 1px 0;
+  margin: 2px 0;
   padding: 0;
   flex-shrink: 0;
 }

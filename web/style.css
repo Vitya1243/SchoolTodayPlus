@@ -4779,6 +4779,9 @@ html.chat-screen::before {
   min-width: 0;
   margin: 0;
 }
+.chat-input-field {
+  display: contents;
+}
 .chat-input-line {
   display: flex;
   align-items: flex-end;
@@ -8366,8 +8369,18 @@ html.native-page:is(.sheet-open, .personal-open):has(#workspace:not([hidden]))
   max-width: 100%;
   overflow-wrap: anywhere;
   padding: 2px 0;
-  color: var(--muted);
+  color: color-mix(in srgb, var(--blue) 78%, var(--ink));
   text-align: left;
+}
+#lesson-content
+  .lesson-actions
+  :is(.lesson-answer, .lesson-materials).text-button {
+  border-radius: 999px;
+  padding-inline: 11px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 26%, transparent);
+}
+#lesson-content :is(.lesson-contact, .lesson-answer, .lesson-materials):active {
+  opacity: 0.65;
 }
 .lesson-contact .icon {
   width: 16px;
@@ -8375,7 +8388,7 @@ html.native-page:is(.sheet-open, .personal-open):has(#workspace:not([hidden]))
   color: var(--blue);
 }
 #lesson-content .lesson-actions {
-  margin: 5px -6px -5px;
+  margin: 6px 0 -5px;
   gap: 0 6px;
 }
 #lesson-content button[aria-busy="true"] {
