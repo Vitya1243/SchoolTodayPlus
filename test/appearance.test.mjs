@@ -5,7 +5,12 @@ import { runInNewContext } from "node:vm";
 import { randomUUID } from "node:crypto";
 import { displacement, lensPixels } from "../web/liquid-optics.js";
 
-import { spring, lensShape, pullAmount } from "../web/liquid-motion.js";
+import {
+  spring,
+  lensShape,
+  pullAmount,
+  verticalFrequency,
+} from "../web/liquid-motion.js";
 
 test("glass springs preserve momentum and match between 60 and 120 Hz", () => {
   const trace = (hz) => {
@@ -29,21 +34,38 @@ test("glass springs preserve momentum and match between 60 and 120 Hz", () => {
   assert.ok(spring(axis, -1, 1 / 120) > 0.25);
 });
 
-test("default lens strain matches the previous maximum through a flick, reversal and recovery", () => {
-  const axis = { value: 0, velocity: 0 };
-  for (const speed of [2, -3, 0]) {
-    for (let frame = 0; frame < (speed ? 12 : 90); frame++) {
-      const x = spring(axis, Math.tanh(speed / 1.05), 1 / 120);
-      const { sx, sy, tx } = lensShape(x, 1);
-      assert.equal(sx, 1 + 0.146 * 2 * Math.abs(x));
-      assert.equal(sy, 1 - 0.08 * 2 * Math.abs(x));
-      assert.equal(tx, -1.3 * x);
+test("the lens preserves horizontal inertia and rebounds vertically after a stop", () => {
+  const trace = (hz) => {
+    const x = { value: 0, velocity: 0 },
+      y = { value: 0, velocity: 0 };
+    const heights = [];
+    for (const speed of [2, -3, 0]) {
+      const target = Math.tanh(speed / 1.05);
+      for (let frame = 1; frame <= hz * (speed ? 0.15 : 0.5); frame++) {
+        spring(x, target, 1 / hz);
+        spring(y, Math.abs(target), 1 / hz, verticalFrequency);
+        const { sx, sy, tx, ty } = lensShape(x.value, y.value, 1);
+        assert.equal(sx, 1 + 0.146 * 2 * Math.abs(x.value));
+        assert.equal(tx, -1.3 * x.value);
+        if (speed && frame === hz * 0.15) {
+          assert.ok(sy < 0.84 && ty > 1.8);
+        }
+        if (!speed && frame % (hz / 60) === 0) heights.push(sy);
+      }
     }
-  }
-  assert.equal(axis.value, 0);
-  assert.equal(lensShape(1, 0).sx, 1);
-  assert.ok(lensShape(1, 2).sx > lensShape(1, 1).sx);
-  assert.ok(lensShape(1, 2).sx < 1.42);
+    assert.equal(x.value, 0);
+    assert.equal(y.value, 0);
+    const peak = Math.max(...heights);
+    assert.ok(peak > 1.02 && peak < 1.035);
+    assert.ok(heights.slice(12).every((h) => Math.abs(h - 1) < 0.002));
+    return heights;
+  };
+  const slow = trace(60),
+    fast = trace(120);
+  assert.ok(slow.every((h, i) => Math.abs(h - fast[i]) < 1e-6));
+  assert.equal(lensShape(1, 1, 0).sx, 1);
+  assert.ok(lensShape(1, 1, 2).sx > lensShape(1, 1, 1).sx);
+  assert.ok(lensShape(1, 1, 2).sx < 1.42);
 });
 
 test("pulls retain useful range past 40px with progressively increasing resistance", () => {
@@ -399,7 +421,7 @@ test("glass tuning accepts zero, restores per-field defaults and resets independ
   const key = "vtoday-liquid-glass-tuning-v1";
   const s = boot({ glass: "optics", stored: "dark" });
   const standard =
-    '{"refraction":60,"blur":15,"opacity":70,"highlights":50,"ambient":30,"elasticity":100}';
+    '{"refraction":60,"blur":10,"opacity":70,"highlights":35,"ambient":30,"elasticity":100}';
   assert.equal(JSON.stringify(s.api.glassTuning()), standard);
   assert.equal(s.api.setGlassTuning("refraction", 0), true);
   assert.equal(s.api.setGlassTuning("highlights", 0), true);
@@ -425,9 +447,13 @@ test("glass tuning accepts zero, restores per-field defaults and resets independ
   assert.equal(reopened.api.glassTuning().ambient, 21);
   assert.equal(reopened.api.glassTuning().elasticity, 200);
   assert.equal(reopened.api.glassTuning().blur, 50);
-  reopened.data.set(key, '{"blur":"25","highlights":0,"refraction":-1}');
+  reopened.data.set(key, '{"blur":15,"highlights":50}');
   reopened.listeners.storage({ key });
   assert.equal(reopened.api.glassTuning().blur, 15);
+  assert.equal(reopened.api.glassTuning().highlights, 50);
+  reopened.data.set(key, '{"blur":"25","highlights":0,"refraction":-1}');
+  reopened.listeners.storage({ key });
+  assert.equal(reopened.api.glassTuning().blur, 10);
   assert.equal(reopened.api.glassTuning().highlights, 0);
   assert.equal(reopened.api.glassTuning().refraction, 60);
   assert.equal(reopened.api.glassTuning().ambient, 0);

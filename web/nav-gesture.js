@@ -1,8 +1,11 @@
 const holdDelay = 155;
 const dragThreshold = 8;
 
-// Both the lens and the dock must commit to the same gesture direction.
-export function tabIntent(dx, dy) {
+// A vertical tug can turn into a slide. Require deliberate horizontal
+// movement in that case so pulling an inactive tab never selects it by accident.
+export function tabIntent(dx, dy, previous) {
+  if (previous === "slide") return "slide";
+  if (previous === "pull") return dx >= 26 ? "slide" : "pull";
   if (dx >= dragThreshold && dx >= dy) return "slide";
   if (dy > dragThreshold && dy > dx) return "pull";
   return "pending";
@@ -35,7 +38,16 @@ export function capsuleGesture(nav, lens, activate) {
   function place(x) {
     const { step } = contact;
     const offset = Math.max(0, Math.min(step * (buttons.length - 1), x));
-    nav.style.setProperty("--nav-lens-x", offset + "px");
+    // The destination follows the pointer immediately. Blend the visible
+    // position from the live pill through the existing lift, without a
+    // transition on every pointer sample. The lens and pill share this value.
+    const { pickup } = contact;
+    nav.style.setProperty(
+      "--nav-lens-x",
+      pickup
+        ? `calc(${offset}px + ${(pickup.x - offset) / pickup.remaining ** 2}px * (1 - var(--nav-lens-lift)) * (1 - var(--nav-lens-lift)))`
+        : offset + "px",
+    );
     const button = buttons[Math.round(offset / step)];
     contact.destination = button.disabled ? contact.active : button;
     highlight(contact.destination);
@@ -62,6 +74,23 @@ export function capsuleGesture(nav, lens, activate) {
         inset -
         step / 2
       : start;
+    if (
+      contact.button !== contact.active &&
+      !reducedMotion.matches &&
+      nav.ownerDocument.documentElement.hasAttribute("data-liquid")
+    ) {
+      const remaining = 1 - Number(style.getPropertyValue("--nav-lens-lift"));
+      if (remaining > 0.05) {
+        const pill = window.getComputedStyle(nav, "::before");
+        contact.pickup = {
+          x:
+            pill.transform === "none"
+              ? buttons.indexOf(contact.active) * step
+              : new window.DOMMatrix(pill.transform).m41,
+          remaining,
+        };
+      }
+    }
     contact.step = step;
     contact.origin = origin;
     contact.lifted = true;
@@ -76,7 +105,10 @@ export function capsuleGesture(nav, lens, activate) {
     clearTimeout(timer);
     cleanup.abort();
     const abort =
-      cancelled || Math.abs(event.clientY - startY) > 64 || button.disabled;
+      cancelled ||
+      contact.intent === "pull" ||
+      Math.abs(event.clientY - startY) > 64 ||
+      button.disabled;
     if (!lifted) {
       contact = null;
       if (!abort) activate(button.dataset.primary);
@@ -121,17 +153,23 @@ export function capsuleGesture(nav, lens, activate) {
       contact.x = event.clientX;
       const dx = Math.abs(event.clientX - contact.startX);
       const dy = Math.abs(event.clientY - contact.startY);
-      const intent = tabIntent(dx, dy);
-      if (intent === "slide") contact.sliding = true;
-      // A vertical pull on a held, inactive tab must not activate it.
-      const pullDock =
-        !contact.sliding &&
+      const elastic =
         !reducedMotion.matches &&
         nav.ownerDocument.documentElement.hasAttribute("data-elastic");
-      if ((!contact.lifted || pullDock) && intent === "pull") cancel();
+      const intent = tabIntent(dx, dy, contact.intent);
+      if (elastic) contact.intent = intent;
+      if (intent === "pull" && elastic) {
+        // Keep capture: the same contact may start moving across tabs later.
+        clearTimeout(contact.timer);
+        if (!contact.lifted) return;
+      }
+      if (!contact.lifted && intent === "pull") cancel();
       else if (contact.lifted)
         place(contact.origin + event.clientX - contact.startX);
-      else if (intent === "slide") lift();
+      else if (intent === "slide") {
+        clearTimeout(contact.timer);
+        lift();
+      }
     },
     { passive: true },
   );

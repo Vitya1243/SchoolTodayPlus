@@ -237,9 +237,9 @@
   const media = window.matchMedia?.("(prefers-color-scheme: dark)");
   const glassDefaults = Object.freeze({
     refraction: 60,
-    blur: 15,
+    blur: 10,
     opacity: 70,
-    highlights: 50,
+    highlights: 35,
     ambient: 30,
     elasticity: 100,
   });

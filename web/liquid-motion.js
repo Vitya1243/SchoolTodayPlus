@@ -2,17 +2,18 @@ import { tabIntent } from "./nav-gesture.js";
 
 // Exact damped oscillator for a constant target over one frame. Keep the
 // velocity when a contact reverses or grabs a spring that is still returning.
-export function spring(axis, target, dt) {
+export function spring(axis, target, dt, frequency = 21) {
   const offset = axis.value - target;
   const decay = Math.exp(-25 * dt);
-  const cosine = Math.cos(21 * dt);
-  const sine = Math.sin(21 * dt) / 21;
+  const cosine = Math.cos(frequency * dt);
+  const sine = Math.sin(frequency * dt) / frequency;
   const velocity = axis.velocity;
   axis.value =
     target + decay * (offset * cosine + (velocity + 25 * offset) * sine);
   axis.velocity =
     decay *
-    (velocity * cosine - (25 * velocity + (25 ** 2 + 21 ** 2) * offset) * sine);
+    (velocity * cosine -
+      (25 * velocity + (25 ** 2 + frequency ** 2) * offset) * sine);
   if (
     Math.abs(axis.value - target) < 0.0006 &&
     Math.abs(axis.velocity) < 0.025
@@ -41,22 +42,25 @@ export function pullAmount(distance, mobility) {
   return travel / (travel + 34 - 18 * mobility);
 }
 
-export function lensShape(horizontal, strength) {
+export function lensShape(horizontal, vertical, strength) {
   // At 100% match the old 200% stretch, with diminishing extra gain above
   // that point. The small lag behind the finger keeps its original gain.
   const extra = Math.max(0, strength - 1);
   const gain = Math.min(1, strength) + extra / (1 + 1.5 * extra);
   const strain = gain * Math.abs(horizontal);
+  // Signed compression crosses zero on recovery. Let the glass rise back
+  // slightly above centre while it recovers its full height.
+  const compression = gain * vertical;
   return {
     tx: -1.3 * strength * horizontal,
-    ty: 0,
+    ty: 2.2 * compression,
     sx: 1 + 0.292 * strain,
-    sy: 1 - 0.16 * strain,
+    sy: 1 - 0.185 * compression,
   };
 }
 
 function surfaceShape(
-  { width, height, mobility, dock },
+  { width, height, mobility, dock, markRow },
   horizontal,
   vertical,
   strength,
@@ -64,32 +68,38 @@ function surfaceShape(
   // Anchor large surfaces. On the dock only the cubic part of the
   // displacement remains, so small pulls change its shape in place.
   const load = horizontal ** 2 + vertical ** 2;
-  const travel = 6.5 * mobility + 1.2 * load;
+  // Wide marks and subjects are individual rows, not full-size panels.
+  const travel = 0.45 + 6.7 * mobility + 1.45 * load + (markRow ? 2.4 : 0);
   const reach = Math.min(0.144, (dock ? 7 : 5.6) / width);
   const rise = Math.min(0.144, 5.6 / height);
   const x = Math.abs(horizontal);
   const y = Math.abs(vertical);
   return {
-    tx: horizontal * strength * (dock ? 1.4 * load : travel),
-    ty: vertical * strength * (dock ? 2.4 * load : travel),
+    tx: horizontal * strength * (dock ? 2.1 * load : travel),
+    ty: vertical * strength * (dock ? 3.6 * load : travel),
     sx: 1 + strength * reach * (x - 0.42 * y),
     sy: 1 + strength * rise * (y - 0.42 * x),
   };
 }
+
+// Same decay envelope, faster vertical mode for one small rebound.
+export const verticalFrequency = 41;
 
 // Integrate up to each input sample as well as each paint. A short flick
 // between frames must impart momentum even if the next paint is late.
 function advance(state, now) {
   const { x, y } = state;
   if (state.nav && now >= state.relaxAt) {
-    spring(x, x.target, (state.relaxAt - state.time) / 1000);
+    const impulse = (state.relaxAt - state.time) / 1000;
+    spring(x, x.target, impulse);
+    spring(y, y.target, impulse, verticalFrequency);
     state.time = state.relaxAt;
     state.relaxAt = undefined;
-    x.target = 0;
+    x.target = y.target = 0;
   }
   const dt = (now - state.time) / 1000;
   spring(x, x.target, dt);
-  spring(y, y.target, dt);
+  spring(y, y.target, dt, state.nav ? verticalFrequency : undefined);
   if (state.light) spring(state.light, state.light.target, dt);
   state.time = now;
 }
@@ -145,6 +155,7 @@ export function glassMotion(wake) {
       nav,
       dock: node.id === "navigation",
       intent: null,
+      markRow: node.matches(".subject-row, .grade-entry"),
       mobility: 1 / (1 + (Math.max(box.width, box.height) / 130) ** 2),
       width: box.width,
       height: box.height,
@@ -191,12 +202,14 @@ export function glassMotion(wake) {
     advance(state, now);
     let dx = event.clientX - state.startX;
     let dy = event.clientY - state.startY;
-    if (state.intent === "pending")
-      state.intent = tabIntent(Math.abs(dx), Math.abs(dy));
+    if (state.intent)
+      state.intent = tabIntent(Math.abs(dx), Math.abs(dy), state.intent);
     if (state.intent === "pending") return false;
     if (state.intent === "slide") {
       dx -= Math.max(state.left, Math.min(state.right, dx));
-      dy = 0;
+      // Ignore incidental drift while sliding. A deliberate vertical tug
+      // continues to stretch the dock without stealing the lens gesture.
+      dy = Math.sign(dy) * Math.max(0, Math.abs(dy) - 10);
     }
     if (state.nav) {
       // The gesture controller owns the position. Only sample velocity here.
@@ -209,6 +222,7 @@ export function glassMotion(wake) {
       state.relaxAt = now + 42;
       state.lastX = event.clientX;
       state.x.target = Math.tanh(speed / 1.05);
+      state.y.target = Math.abs(state.x.target);
     } else {
       const distance = Math.hypot(dx, dy);
       if (distance <= 2 && !springs.has(state.node)) return false;
@@ -266,7 +280,7 @@ export function glassMotion(wake) {
       state.resting = settled && (!nav || !amount);
       if (!state.resting) running = true;
       const { tx, ty, sx, sy } = nav
-        ? lensShape(horizontal, strength)
+        ? lensShape(horizontal, vertical, strength)
         : surfaceShape(state, horizontal, vertical, strength);
       if (!node.hasAttribute("data-liquid-pull"))
         node.setAttribute("data-liquid-pull", nav ? "lens" : "surface");

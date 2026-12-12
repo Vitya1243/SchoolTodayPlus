@@ -593,7 +593,7 @@ test.describe("Liquid Glass at high pixel density", () => {
     await expect
       .poll(async () => (await dock.boundingBox()).height)
       .toBeGreaterThan(initial.height + 1);
-    await expect(tabs).not.toHaveAttribute("data-nav-gesture", /.+/);
+    await expect(tabs).toHaveAttribute("data-nav-gesture", "dragging");
     const moved = await dock.boundingBox();
     const centerShift = (box) => [
       box.x - initial.x + (box.width - initial.width) / 2,
@@ -611,6 +611,30 @@ test.describe("Liquid Glass at high pixel density", () => {
     await expect(dock).not.toHaveAttribute("data-liquid-pull", /.+/);
     await expect(first).toHaveAttribute("aria-current", "page");
     expect(await dock.boundingBox()).toEqual(initial);
+    // Compose pulls and slides in either order without lifting the finger.
+    for (const verticalFirst of [false, true]) {
+      const width = (await first.boundingBox()).width;
+      await pointer(first, "pointerdown");
+      await pointer(
+        first,
+        "pointermove",
+        verticalFirst ? 0 : width / 2,
+        verticalFirst ? -38 : 0,
+      );
+      await pointer(first, "pointermove", width, -38);
+      await expect(tabs.locator(".nav-drag-target")).toHaveText("Успішність");
+      await expect.poll(async () => (await pull(dock))[1]).toBeLessThan(-0.25);
+      await expect(lens).toHaveCSS("opacity", "1");
+      await pointer(first, "pointermove", 2 * width, -38);
+      await expect(other).toHaveClass(/nav-drag-target/);
+      expect((await dock.boundingBox()).height).toBeGreaterThan(
+        initial.height + 1,
+      );
+      await pointer(first, "pointercancel");
+      await expect(tabs).not.toHaveAttribute("data-nav-gesture", /.+/);
+      await expect(dock).not.toHaveAttribute("data-liquid-pull", /.+/);
+      await expect(first).toHaveAttribute("aria-current", "page");
+    }
     const tune = (value) =>
       page.evaluate(
         (value) => window.vTodayAppearance.setGlassTuning("elasticity", value),
@@ -629,8 +653,8 @@ test.describe("Liquid Glass at high pixel density", () => {
       .poll(async () => (await dock.boundingBox()).width)
       .toBeGreaterThan(initial.width + 5);
     const shifted = centerShift(await dock.boundingBox())[0];
-    expect(shifted).toBeLessThan(-0.45);
-    expect(shifted).toBeGreaterThan(-1);
+    expect(shifted).toBeLessThan(-0.7);
+    expect(shifted).toBeGreaterThan(-1.5);
     await pointer(first, "pointercancel");
     await tune(200);
     await pointer(button, "pointerdown");
@@ -660,6 +684,17 @@ test.describe("Liquid Glass at high pixel density", () => {
     await pointer(button, "pointerup");
     await expect(button).not.toHaveAttribute("data-liquid-pull", /.+/);
     await page.emulateMedia({ reducedMotion: "no-preference" });
+    await tabs.getByRole("button", { name: "Успішність" }).click();
+    for (const selector of [".subject-row", ".grade-entry"]) {
+      const row = page.locator(selector).first();
+      await row.click({ trial: true });
+      await pointer(row, "pointerdown");
+      await pointer(row, "pointermove", 40, 0);
+      await expect.poll(async () => (await pull(row))[0]).toBeGreaterThan(1.6);
+      await pointer(row, "pointercancel");
+      await expect(row).not.toHaveAttribute("data-liquid-pull", /.+/);
+      if (selector === ".subject-row") await row.click();
+    }
     await tabs.getByRole("button", { name: "Інше" }).click();
     await page
       .getByRole("button", { name: "Повідомлення", exact: true })
@@ -728,6 +763,7 @@ test.describe("Liquid Glass at high pixel density", () => {
       const box = await locator.boundingBox();
       return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     };
+    const origin = await center(diary);
     const middle = await center(performance);
     const target = await center(other);
     const beyond = await center(profile);
@@ -783,15 +819,24 @@ test.describe("Liquid Glass at high pixel density", () => {
         );
       const values = [0, 80, 255].map((ms) => {
         animation.currentTime = ms;
-        return Number(getComputedStyle(nav.querySelector(".nav-lens")).opacity);
+        const lens = nav.querySelector(".nav-lens");
+        const rect = lens.getBoundingClientRect();
+        return {
+          opacity: Number(getComputedStyle(lens).opacity),
+          x: rect.x + rect.width / 2,
+        };
       });
       animation.finish();
       return values;
     });
-    expect(lifting[0]).toBe(0);
-    expect(lifting[1]).toBeGreaterThan(0.25);
-    expect(lifting[1]).toBeLessThan(0.95);
-    expect(lifting[2]).toBe(1);
+    expect(Math.abs(lifting[0].x - origin.x)).toBeLessThan(2);
+    expect(lifting[1].x).toBeGreaterThan(origin.x + 10);
+    expect(lifting[1].x).toBeLessThan(middle.x - 1);
+    expect(Math.abs(lifting[2].x - middle.x)).toBeLessThan(2);
+    expect(lifting[0].opacity).toBe(0);
+    expect(lifting[1].opacity).toBeGreaterThan(0.25);
+    expect(lifting[1].opacity).toBeLessThan(0.95);
+    expect(lifting[2].opacity).toBe(1);
     await point("touchMove", middle.x + 9, middle.y);
     await expect
       .poll(async () => Math.abs((await center(lens)).x - (middle.x + 9)))
@@ -1292,9 +1337,9 @@ test.describe("Liquid Glass at high pixel density", () => {
     await expect(controls.getByRole("slider")).toHaveCount(6);
     const expectDefaults = async () => {
       await expect(refraction).toHaveValue("60");
-      await expect(blur).toHaveValue("15");
+      await expect(blur).toHaveValue("10");
       await expect(opacity).toHaveValue("70");
-      await expect(highlights).toHaveValue("50");
+      await expect(highlights).toHaveValue("35");
       await expect(ambient).toHaveValue("30");
       await expect(elasticity).toHaveValue("100");
       expect(
@@ -1469,7 +1514,7 @@ test.describe("Liquid Glass at high pixel density", () => {
     const bypass = (lens, disabled) =>
       lens.evaluate(
         (node, { native, disabled }) => {
-          const soft = "blur(var(--glass-blur, 1.2px))";
+          const soft = "blur(var(--glass-blur, 0.8px))";
           if (native) node.style.backdropFilter = disabled ? soft : "";
           else
             // Keep the sampled content and mask in the same position. Only

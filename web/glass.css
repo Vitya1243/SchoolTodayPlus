@@ -24,7 +24,7 @@
   --liquid-paper-tone: rgb(255 255 255 / 76%);
   --liquid-touch: color-mix(
     in srgb,
-    var(--liquid-contact-tone) var(--glass-highlights, 50%),
+    var(--liquid-contact-tone) var(--glass-highlights, 35%),
     transparent
   );
   --liquid-shadow: color-mix(in srgb, var(--ink) 19%, transparent);
@@ -381,8 +381,8 @@
       .other-ui .chat-input-line,
       dialog[open]:not(.attachment-viewer, .lab-overlay:not(.lab-sheet))
     ) {
-    -webkit-backdrop-filter: blur(var(--glass-blur, 1.2px));
-    backdrop-filter: blur(var(--glass-blur, 1.2px));
+    -webkit-backdrop-filter: blur(var(--glass-blur, 0.8px));
+    backdrop-filter: blur(var(--glass-blur, 0.8px));
   }
 }
 
@@ -502,11 +502,13 @@
   :root[data-liquid]
     #navigation[data-style]
     .bottom-nav[data-liquid-pull="lens"][data-nav-gesture="dragging"]::before {
-    transform: translateX(var(--nav-lens-x)) translateX(var(--pull-x))
+    transform: translateX(var(--nav-lens-x))
+      translate(var(--pull-x), var(--pull-y))
       scale(var(--pull-sx), var(--pull-sy));
   }
   :root[data-liquid] .bottom-nav[data-liquid-pull="lens"] .nav-lens {
-    transform: translateX(var(--pull-x)) scale(var(--pull-sx), var(--pull-sy));
+    transform: translate(var(--pull-x), var(--pull-y))
+      scale(var(--pull-sx), var(--pull-sy));
     --liquid-lighting:
       radial-gradient(
         ellipse 80% 70% at calc(50% - var(--pull-x) * 24) 12%,

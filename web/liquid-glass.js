@@ -445,7 +445,7 @@ export function installLiquidGlass() {
     } else {
       const tuning = {
         refraction: (displacement * refraction) / 100,
-        blur: parseFloat(root.style.getPropertyValue("--glass-blur") || "1.2"),
+        blur: parseFloat(root.style.getPropertyValue("--glass-blur") || "0.8"),
       };
       if (controls) controls.update(tuning);
       else if (native || mirror)
