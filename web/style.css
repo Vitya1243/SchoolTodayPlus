@@ -84,7 +84,8 @@ b {
   display: none !important;
 }
 .app-shell {
-  max-width: 760px;
+  --shell-width: 760px;
+  max-width: var(--shell-width);
   margin: 0 auto;
   padding-top: env(safe-area-inset-top);
 }
@@ -1766,14 +1767,19 @@ dialog p {
 }
 @media (min-width: 800px) {
   .app-shell {
+    --shell-border: 1px;
     margin-top: 20px;
-    border: 1px solid var(--desktop-border);
+    border: var(--shell-border) solid var(--desktop-border);
     border-bottom: 0;
     border-radius: 16px 16px 0 0;
     min-height: calc(100vh - 20px);
   }
-  .app-header {
-    padding-top: 20px;
+  /* Align the desktop frame with the pinned header. A border behind the
+     glass would otherwise run across the title before the first scroll. */
+  html:not(.chat-screen) .app-shell:has(> #app-header:not([hidden])) {
+    margin-top: 0;
+    border-top: 0;
+    min-height: 100dvh;
   }
   .lesson-card {
     padding: 16px 18px;
@@ -1843,9 +1849,33 @@ dialog p {
   padding-left: env(safe-area-inset-left);
   padding-right: env(safe-area-inset-right);
 }
+/* Keep the real controls in a single fixed layer. Preserve their original
+   inline positions when the glass rim is inset from the shell edges. */
 .app-header {
-  padding: 8px 14px 6px;
+  position: fixed;
+  z-index: 4;
+  top: env(safe-area-inset-top);
+  width: calc(
+    min(100%, var(--shell-width)) - env(safe-area-inset-left) -
+      env(safe-area-inset-right) - 2 *
+      (var(--shell-border, 0px) + var(--header-inset, 0px))
+  );
+  margin-inline: var(--header-inset, 0px);
+  padding: 8px calc(14px - var(--header-inset, 0px)) 6px;
   min-height: 52px;
+  background: var(--bg);
+}
+.app-header .title-row > div {
+  min-width: 0;
+}
+html:not(.chat-screen) .app-shell:has(> #app-header:not([hidden])) {
+  padding-top: calc(env(safe-area-inset-top) + var(--section-height, 58px));
+}
+html:not(.native-page, .chat-screen):has(#app-header:not([hidden])),
+html.native-page:not(.chat-screen):has(#app-header:not([hidden])) body {
+  scroll-padding-top: calc(
+    env(safe-area-inset-top) + var(--section-height, 58px)
+  );
 }
 .app-header h1 {
   font-size: 19px;
@@ -4639,6 +4669,10 @@ html.chat-screen::before {
   min-height: 0;
 }
 .chat-screen #app-header {
+  /* The chat shell already follows the visible viewport and keyboard. */
+  position: relative;
+  top: auto;
+  width: auto;
   flex-shrink: 0;
 }
 .chat-screen #main-content {

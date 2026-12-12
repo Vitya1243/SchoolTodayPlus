@@ -12,7 +12,8 @@ import {
 const namespace = "http://www.w3.org/2000/svg";
 const modalSelector =
   "dialog[open]:not(.attachment-viewer, .lab-overlay:not(.lab-sheet))";
-const primarySelector = "#navigation, .diary-top, .chat-input-line";
+const primarySelector =
+  "#navigation, .app-header:not([hidden]), .diary-top, .chat-input-line";
 const capsuleSelector = ".nav-lens";
 const opticalSelector = primarySelector + ", " + capsuleSelector;
 const rowSelector =
@@ -653,7 +654,7 @@ function mount(native, mirror, tuning, motion) {
       const profile =
         node.id === "navigation"
           ? "dock"
-          : node.matches(".diary-top")
+          : node.matches(".app-header, .diary-top")
             ? "diary"
             : node.matches(".chat-input-line")
               ? "composer"

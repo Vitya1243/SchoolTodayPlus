@@ -284,6 +284,10 @@ test.beforeAll(async () => {
             '<select name="ClassID"><option value="31" selected>Клас із прикладу</option></select>' +
             performanceFixture(["14.10", "15.10", "16.10", "19.10"]),
         );
+      if (url.pathname === "/api/Notifications/Recent")
+        return Response.json([
+          { header: "Сповіщення з прикладу", text: "Текст" },
+        ]);
       if (url.pathname === "/Course") return html(otherSources.courses);
       if (url.pathname === "/api/TimetableApi/GetClasses")
         return Response.json([
@@ -422,6 +426,129 @@ test.describe("Liquid Glass at high pixel density", () => {
     deviceScaleFactor: async ({ viewport }, use) => {
       await use(viewport.width < 500 ? 3 : viewport.width < 1000 ? 2 : 1);
     },
+  });
+  test("section headers pin their original controls and preserve scroll through appearance changes", async ({
+    page,
+    browserName,
+  }, info) => {
+    await page.clock.setFixedTime(new Date("2026-10-12T12:00:00Z"));
+    const mobile = info.project.use.hasTouch;
+    if (mobile)
+      await page.addInitScript(() => {
+        Object.defineProperty(navigator, "platform", { value: "MacIntel" });
+        Object.defineProperty(navigator, "maxTouchPoints", { value: 5 });
+        Object.defineProperty(navigator, "standalone", { value: true });
+      });
+    const errors = await login(page, false);
+    await expect(page.locator("#workspace")).not.toHaveClass(/login-arrival/);
+    const tabs = page.getByRole("navigation", { name: "Основні розділи" });
+    const header = page.locator("#app-header");
+    const boxes = () =>
+      header.evaluate((node) =>
+        [node.querySelector("h1"), node.querySelector(".header-actions")].map(
+          (el) => {
+            const { x, y, width, height } = el.getBoundingClientRect();
+            return [x, y, width, height];
+          },
+        ),
+      );
+    const glass = (on) =>
+      page.evaluate((on) => window.vTodayAppearance.setLiquidGlass(on), on);
+    const scroll = (y) =>
+      page.evaluate(
+        ({ mobile, y }) => {
+          const port = mobile ? document.body : document.scrollingElement;
+          if (y !== null) port.scrollTop = y;
+          return port.scrollTop;
+        },
+        { mobile, y },
+      );
+    await page
+      .locator("#main-content")
+      .evaluate((node) => (node.style.minHeight = "230vh"));
+    for (const [i, name] of ["Успішність", "Інше", "Профіль"].entries()) {
+      await glass(false);
+      await tabs.getByRole("button", { name }).click();
+      await expect(header.locator("h1")).toHaveText(name);
+      await expect(
+        header.getByRole("button", {
+          name: i === 1 ? "Сповіщення School Today" : "Оновити дані",
+        }),
+      ).toBeVisible();
+      await header.evaluate((node) =>
+        Promise.allSettled(
+          node.getAnimations({ subtree: true }).map((a) => a.finished),
+        ),
+      );
+      await expect(header).toHaveCSS("position", "fixed");
+      await expect(header).toHaveCSS("backdrop-filter", "none");
+      const original = await boxes();
+      expect(original[1][3]).toBe(44);
+      await scroll(0);
+      const view = page.locator("#view");
+      const start = await view.boundingBox();
+      const panel = await header.boundingBox();
+      expect(start.y).toBeGreaterThanOrEqual(panel.y + panel.height);
+      expect(await scroll(128)).toBe(128);
+      expect(await boxes()).toEqual(original);
+      await glass(true);
+      await expect(header).toHaveAttribute(
+        "data-liquid-filter",
+        browserName === "webkit" ? "pane" : "backdrop",
+      );
+      await expect(header).not.toHaveCSS("backdrop-filter", "none");
+      expect(await boxes()).toEqual(original);
+      expect(await scroll(null)).toBe(128);
+      expect((await view.boundingBox()).y).toBeCloseTo(start.y - 128, 1);
+      await page.screenshot({
+        path: info.outputPath("section-header-" + i + ".png"),
+        scale: "css",
+      });
+      if (name === "Інше") {
+        await header
+          .getByRole("button", { name: "Сповіщення School Today" })
+          .click();
+        await expect(page.locator(".other-notification")).toHaveText(
+          /Сповіщення з прикладу/,
+        );
+        await header.locator("#back").click();
+        await expect(header.locator("h1")).toHaveText(name);
+        await expect.poll(() => scroll(null)).toBe(128);
+        await expect.poll(boxes).toEqual(original);
+      }
+      await scroll(1e5);
+      expect(await boxes()).toEqual(original);
+      await glass(false);
+      await expect(header).not.toHaveAttribute("data-liquid-filter", /.+/);
+      expect(await boxes()).toEqual(original);
+      await scroll(0);
+    }
+    // Text zoom and long nested titles must leave the first notice accessible.
+    await header.locator("h1").evaluate((title) => {
+      title.textContent = "Довгий заголовок розділу ".repeat(4);
+      title.style.fontSize = "26px";
+      document.getElementById("notice").textContent = "Статус";
+    });
+    await expect
+      .poll(async () => {
+        const box = await header.boundingBox();
+        const notice = await page.locator("#notice").boundingBox();
+        return box.height > 58 && notice.y >= box.y + box.height;
+      })
+      .toBe(true);
+    await header.locator("h1").evaluate((title) => {
+      title.style.removeProperty("font-size");
+      document.getElementById("notice").textContent = "";
+    });
+    await glass(true);
+    await tabs.getByRole("button", { name: "Щоденник" }).click();
+    await expect(header).toBeHidden();
+    await expect(header.locator(".liquid-pane")).toHaveCount(0);
+    await expect(page.locator(".diary-top")).toHaveAttribute(
+      "data-liquid-filter",
+      /.+/,
+    );
+    expect(errors).toEqual([]);
   });
   test("native iOS scrolling keeps both glass panels pinned and restores the lesson position", async ({
     page,
@@ -2249,6 +2376,32 @@ test.describe("Liquid Glass at high pixel density", () => {
       )
       .toBeLessThan(0.1);
     await capture(page, info, "liquid-glass-custom");
+    const section = page.locator("#app-header");
+    await assertDisplacement(section, 57.6);
+    const headerBox = await section.boundingBox();
+    await page.evaluate(() => {
+      const probe = document.createElement("div");
+      probe.id = "header-probe";
+      probe.style.cssText =
+        "height:160vh;background:repeating-linear-gradient(120deg,#073250 0 7px,#fbb45c 7px 14px)";
+      document.querySelector("#view").prepend(probe);
+      window.scrollTo(0, 120);
+    });
+    const sectionArea = {
+      left: Math.ceil(headerBox.x + 40),
+      top: Math.ceil(headerBox.y + 3),
+      width: Math.floor(headerBox.width - 80),
+      height: Math.floor(headerBox.height - 6),
+    };
+    if (!native) await expect(section.locator(".liquid-pane")).toBeVisible();
+    expect(
+      await innerPanelDifference(section, sectionArea),
+      "Section header bends the list",
+    ).toBeGreaterThan(0.015);
+    await page.evaluate(() => {
+      window.scrollTo(0, 0);
+      document.getElementById("header-probe").remove();
+    });
     await page.getByRole("button", { name: /Алгебра/ }).click();
     const grades = page.locator(".grade-list");
     const firstGrade = grades.locator(".grade-entry").first();
@@ -2337,6 +2490,41 @@ test.describe("Liquid Glass at high pixel density", () => {
             1,
       ),
     ).toBe(true);
+    // The nested history extends behind the pinned title too. Check pixels
+    // against the same frame with displacement bypassed on that lens alone.
+    const chatHeader = page.locator("#app-header");
+    await assertDisplacement(chatHeader);
+    const topBox = await chatHeader.boundingBox();
+    const band = page.locator(".chat-row").nth(14);
+    await band.evaluate((row, top) => {
+      row.style.background =
+        "repeating-linear-gradient(120deg,#073250 0 7px,#fbb45c 7px 14px)";
+      row.style.minHeight = "110px";
+      row.closest(".chat-history").scrollTop +=
+        row.getBoundingClientRect().top - top + 15;
+    }, topBox.y);
+    await expect
+      .poll(async () => {
+        const row = await band.boundingBox();
+        return (
+          row.y < topBox.y && row.y + row.height > topBox.y + topBox.height
+        );
+      })
+      .toBe(true);
+    const sample = {
+      left: Math.ceil(topBox.x + 38),
+      top: Math.ceil(topBox.y + 4),
+      width: Math.floor(topBox.width - 76),
+      height: Math.floor(topBox.height - 8),
+    };
+    expect(
+      await innerPanelDifference(chatHeader, sample),
+      "Header bends the chat row",
+    ).toBeGreaterThan(0.015);
+    await band.evaluate((row) => {
+      row.style.removeProperty("background");
+      row.style.removeProperty("min-height");
+    });
     // Scroll a real row through both lenses and measure bent pixels, not just
     // the presence of SVG or CSS. The bands make refraction measurable.
     await lastRow.evaluate((row) => {

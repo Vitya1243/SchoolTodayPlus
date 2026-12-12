@@ -989,14 +989,19 @@ export function renderMessenger(
         "(prefers-reduced-motion: reduce)",
       ).matches;
       const bounds = history.getBoundingClientRect();
+      // Centre the original between the visible controls, excluding the
+      // part of the history that scrolls beneath the glass header.
+      const visibleTop =
+        bounds.top +
+        (parseFloat(getComputedStyle(history).scrollPaddingTop) || 0);
       const visibleHeight =
         Math.min(bounds.bottom, composer.getBoundingClientRect().top) -
-        bounds.top;
+        visibleTop;
       history.scrollTo({
         top:
           history.scrollTop +
           target.getBoundingClientRect().top -
-          bounds.top -
+          visibleTop -
           (visibleHeight - target.offsetHeight) / 2,
         behavior: reduced ? "instant" : "smooth",
       });

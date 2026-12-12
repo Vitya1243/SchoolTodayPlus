@@ -547,6 +547,21 @@ async function syncPreferences() {
 }
 const memory = new ViewMemory();
 const diaryWeeks = new DiaryWeeks();
+const sectionHeader = $("app-header");
+// A long title can wrap after rotation, text zoom or a local view change.
+// Reserve its height before restoring history, then only on actual resizes.
+function reserveHeader(height) {
+  if (!height) return;
+  const style = document.documentElement.style;
+  const value = height + "px";
+  if (style.getPropertyValue("--section-height") !== value)
+    style.setProperty("--section-height", value);
+}
+new ResizeObserver(([entry]) =>
+  reserveHeader(
+    entry.borderBoxSize?.[0]?.blockSize ?? sectionHeader.offsetHeight,
+  ),
+).observe(sectionHeader, { box: "border-box" });
 const headerTools = document.querySelector(".header-actions");
 const syncStatus = $("sync-status");
 const refreshButton = $("refresh");
@@ -2224,6 +2239,7 @@ function display(
   $("refresh").hidden = current.type === "local";
   offlineControls($("view"), offline);
   pinDiaryDates(diary ? node : null);
+  if (!diary) reserveHeader(sectionHeader.offsetHeight);
   const y = lessonSheet.open
     ? panelScroll
     : (scroll ?? (reuse || hydrateSaved ? cached.scroll : 0));
