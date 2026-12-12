@@ -47,7 +47,7 @@
 :root[data-liquid],
 :root[data-liquid]
   :where(
-    .app-header :is(.section-title, .icon-button),
+    :is(.app-header :is(.section-title, .icon-button), button.glass-control),
     .diary-top,
     .diary-top .date-strip
   ) {
@@ -81,7 +81,7 @@
 :root[data-liquid]
   :where(
     #navigation,
-    .app-header :is(.section-title, .icon-button),
+    :is(.app-header :is(.section-title, .icon-button), button.glass-control),
     .diary-top,
     .chat-input-line,
     dialog[open],
@@ -134,7 +134,8 @@
 }
 
 :root[data-liquid] #navigation,
-:root[data-liquid] .app-header :is(.section-title, .icon-button),
+:root[data-liquid]
+  :is(.app-header :is(.section-title, .icon-button), button.glass-control),
 :root[data-liquid] .diary-top,
 :root[data-liquid] .other-ui .chat-input-line {
   background-color: var(--liquid-base);
@@ -168,7 +169,8 @@
     var(--liquid-rim),
     0 6px 18px -12px var(--liquid-shadow);
 }
-:root[data-liquid] .app-header :is(.section-title, .icon-button) {
+:root[data-liquid]
+  :is(.app-header :is(.section-title, .icon-button), button.glass-control) {
   --liquid-touch: color-mix(
     in srgb,
     var(--liquid-contact-tone) min(100%, calc(2 * var(--glass-highlights, 35%))),
@@ -413,7 +415,7 @@
   :root[data-liquid]
     :is(
       #navigation,
-      .app-header :is(.section-title, .icon-button),
+      :is(.app-header :is(.section-title, .icon-button), button.glass-control),
       .diary-top,
       .other-ui .chat-input-line,
       dialog[open]:not(.attachment-viewer, .lab-overlay:not(.lab-sheet))
@@ -469,7 +471,7 @@
 :root[data-liquid]
   :is(
     #navigation,
-    .app-header :is(.section-title, .icon-button),
+    :is(.app-header :is(.section-title, .icon-button), button.glass-control),
     .diary-top,
     .other-ui .chat-input-line,
     dialog[open]
@@ -494,7 +496,7 @@
     button[data-primary]:not(:disabled),
   :root[data-liquid][data-elastic]
     :is(
-      .app-header :is(.section-title, .icon-button),
+      :is(.app-header :is(.section-title, .icon-button), button.glass-control),
       .diary-toolbar .icon-button,
       .chat-new-message,
       .chat-input-line button
@@ -527,11 +529,14 @@
   /* The spring owns both the press and the pull, including the first
      frame before the ordinary button :active transition could start. */
   :root[data-liquid][data-elastic]
-    .app-header
-    .icon-button:active:not(:disabled) {
+    :is(.app-header .icon-button, button.glass-control):active:not(:disabled) {
     transform: none;
   }
-  :root[data-liquid] .app-header [data-liquid-pull] {
+  :root[data-liquid]
+    :is(
+      .app-header [data-liquid-pull],
+      button.glass-control[data-liquid-pull]
+    ) {
     z-index: 1;
   }
   :root[data-liquid]
@@ -540,7 +545,7 @@
     scale: var(--pull-sx) var(--pull-sy);
   }
   :root[data-liquid]
-    [data-liquid-pull="surface"]:is(
+    [data-liquid-pull="surface"]:not(.glass-control):is(
       .icon-button:not(.app-header .icon-button),
       .date-button,
       .chat-send,
@@ -595,4 +600,41 @@
 }
 .liquid-pane {
   will-change: transform;
+}
+
+:root[data-liquid] button.glass-control {
+  position: relative;
+  isolation: isolate;
+  border-radius: 50%;
+  border: 0;
+  color: var(--ink);
+}
+:root[data-liquid] .other-ui .chat-input-line button.glass-control {
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  min-height: 38px;
+  margin: 1px 0;
+  padding: 0;
+  flex-shrink: 0;
+}
+:root[data-liquid]
+  .other-ui
+  .chat-input-line:has(.chat-mic:not([hidden]))
+  .chat-send {
+  position: absolute;
+}
+:root[data-liquid]
+  .other-ui
+  :is(
+    .chat-send,
+    .chat-bell[aria-pressed="true"],
+    .chat-new-message
+  ).glass-control {
+  color: var(--mint);
+  --liquid-base: color-mix(
+    in srgb,
+    var(--mint-soft) var(--liquid-opacity),
+    transparent
+  );
 }

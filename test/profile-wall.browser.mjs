@@ -32,6 +32,27 @@ const authForm = (fields = loginFields, extra = "") =>
 let releaseLogin;
 let pausedWeek;
 let splitHomework = false;
+let lessonCase;
+function answerSource() {
+  const { text, filename } = lessonCase;
+  const files = filename
+    ? [
+        {
+          id: "sample-only",
+          name: filename,
+          path: "https://schoolappweb.blob.core.windows.net/test/synthetic.txt",
+        },
+      ]
+    : [];
+  return `<div class="modal-content"><div class="modal-body">
+  <div class="outside-form"><div class="form-control" disabled>Виконай вправи 21–24 та поясни розв’язання.</div></div>
+  <div class="outside-form"><textarea name="HomeworkAnswer">${text}</textarea></div>
+  <form method="post" action="/PupilLesson/HomeworkAnswer">
+  <input type="hidden" name="HomeworkAnswer"><input type="hidden" name="RemovedFiles">
+  <input type="hidden" name="__RequestVerificationToken" value="synthetic-only"></form>
+  <div id="dropzone-area"></div><button id="btnSaveHomeworkAnswer">Save</button>
+  </div></div><script>var myArray=${JSON.stringify(files)}; var options={paramName:"file"};</script>`;
+}
 let app, image, chatImage;
 let rejectedWrites = 0;
 let uploadedProfilePhoto = false;
@@ -250,7 +271,8 @@ test.beforeAll(async () => {
         }
         return html(
           messengerSource({
-            recipient: recipient || "456",
+            extraTeacher: !!lessonCase,
+            recipient: lessonCase?.wrongThread ? "457" : recipient || "456",
             sent: sentMessages,
             reacted,
             own: editedMessage,
@@ -272,6 +294,23 @@ test.beforeAll(async () => {
           throw new Error("Wrong synthetic profile upload");
         uploadedProfilePhoto = true;
         return html('<input type="hidden" name="IsValid" value="true">');
+      }
+      if (lessonCase && url.pathname === "/PupilLesson/HomeworkAnswer") {
+        if (opts.method === "POST") {
+          lessonCase.posts++;
+          expect(opts.body.get("__RequestVerificationToken")).toBe(
+            "synthetic-only",
+          );
+          if (lessonCase.reject) return Response.json({ status: false });
+          if (lessonCase.noChange) return Response.json({ status: true });
+          lessonCase.text = opts.body.get("HomeworkAnswer");
+          if (opts.body.get("RemovedFiles") === "sample-only")
+            lessonCase.filename = "";
+          lessonCase.filename =
+            opts.body.get("file[0]")?.name || lessonCase.filename;
+          return Response.json({ status: true });
+        }
+        return html(answerSource());
       }
       if (opts.method !== "GET") {
         rejectedWrites++;
@@ -304,7 +343,14 @@ test.beforeAll(async () => {
       if (url.pathname === "/PupilDaybook") {
         const week = url.searchParams.get("WeekDay") || undefined;
         if (week === "10.19.2026") await pausedWeek;
-        return html(daybookFixture(week, splitHomework));
+        const book = daybookFixture(week, splitHomework);
+        return html(
+          lessonCase
+            ? book
+                .replace("Викладач із прикладу", "Марта Приклад")
+                .replace("Викладач із прикладу", "Олена Нова")
+            : book,
+        );
       }
       if (url.pathname === "/PupilLesson/HomeworkAnswer")
         return html(
@@ -426,6 +472,167 @@ test.describe("Liquid Glass at high pixel density", () => {
     deviceScaleFactor: async ({ viewport }, use) => {
       await use(viewport.width < 500 ? 3 : viewport.width < 1000 ? 2 : 1);
     },
+  });
+  test("lesson workspace opens an authorized teacher, returns and verifies homework uploads", async ({
+    page,
+    browserName,
+  }, info) => {
+    lessonCase = { text: "", filename: "", posts: 0, reject: false };
+    try {
+      const writes = messageWrites;
+      await page.clock.setFixedTime(new Date("2026-10-12T12:00:00Z"));
+      const auth = page.waitForResponse((r) =>
+        r.url().endsWith("/api/auth/login"),
+      );
+      const errors = await login(page, false);
+      const { cacheScope } = await (await auth).json();
+      await page.evaluate(
+        (scope) =>
+          localStorage.setItem(
+            "vtoday-confirmation:" + scope + ":important",
+            "on",
+          ),
+        cacheScope,
+      );
+      const sheet = page.locator("#lesson-sheet");
+      await page.locator(".lesson-tap").first().press("Enter");
+      await expect(sheet).toBeVisible();
+      await capture(page, info, "lesson-plain");
+      await page.evaluate(() => window.vTodayAppearance.setLiquidGlass(true));
+      const contact = sheet.getByRole("button", { name: "Написати вчителю" });
+      const filter = browserName === "webkit" ? "pane" : "backdrop";
+      await expect(contact).toHaveAttribute("data-liquid-filter", filter);
+      await expect(page.locator("#close-lesson")).toHaveAttribute(
+        "data-liquid-filter",
+        filter,
+      );
+      await capture(page, info, "lesson-glass");
+      await contact.click();
+      await expect(page.locator(".messenger.chat-active")).toBeVisible();
+      await expect(page.locator("#view-title")).toContainText("Марта Приклад");
+      await expect(page.locator(".chat-input-line .chat-bell")).toHaveAttribute(
+        "data-liquid-filter",
+        filter,
+      );
+      await capture(page, info, "lesson-chat");
+      const draft = page.locator(".chat-input-line textarea");
+      await draft.fill("Чернетка повідомлення");
+      await expect(page.locator(".chat-input-line .chat-send")).toHaveAttribute(
+        "data-liquid-filter",
+        filter,
+      );
+      await page.getByRole("button", { name: "До уроку" }).click();
+      await expect(sheet).toBeVisible();
+      await contact.click();
+      await expect(draft).toHaveValue("Чернетка повідомлення");
+      await page.getByRole("button", { name: "До уроку" }).click();
+      await expect(sheet).toBeVisible();
+      expect(messageWrites).toBe(writes);
+      await sheet.locator(".lesson-answer").click();
+      const editor = page.locator(".answer-editor");
+      const input = editor.locator("textarea");
+      await expect(input).toBeVisible();
+      await input.fill("Отримала x = 7.");
+      const size = page.viewportSize();
+      await page.setViewportSize({ ...size, height: size.height - 315 });
+      await expect(input).toBeFocused();
+      await expect(input).toBeInViewport();
+      await page.setViewportSize(size);
+      const file = editor.locator("input[type=file]");
+      await file.setInputFiles({
+        name: "Розв’язання.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("x = 7"),
+      });
+      await editor.locator(".answer-file-open").click();
+      await expect(page.locator(".answer-preview pre")).toHaveText("x = 7");
+      await page.getByRole("button", { name: "Закрити перегляд" }).click();
+      expect(lessonCase.posts).toBe(0);
+      await capture(page, info, "answer-draft");
+      await page.locator('#navigation button[data-primary="daybook"]').click();
+      await expect(sheet).toBeVisible();
+      await sheet.locator(".lesson-answer").click();
+      await expect(input).toHaveValue("Отримала x = 7.");
+      await expect(editor.locator(".answer-file-open")).toContainText(
+        "Розв’язання.txt",
+      );
+      const submit = editor.locator(".answer-submit");
+      lessonCase.reject = true;
+      await submit.click();
+      await expect(editor.getByRole("status")).toContainText("відхилив");
+      await expect(input).toHaveValue("Отримала x = 7.");
+      lessonCase.reject = false;
+      lessonCase.noChange = true;
+      await submit.click();
+      await expect(editor.getByRole("status")).toContainText("не підтверджено");
+      await expect(editor.locator(".answer-file-open")).toContainText(
+        "Розв’язання.txt",
+      );
+      lessonCase.noChange = false;
+      await submit.click();
+      await expect(editor.getByRole("status")).toHaveText(
+        "Відповідь збережено",
+      );
+      expect(lessonCase.filename).toBe("Розв’язання.txt");
+      await expect(
+        editor.locator(".answer-saved [data-answer-file-id]"),
+      ).toContainText("Розв’язання.txt");
+      await capture(page, info, "answer-saved");
+      await submit.click();
+      await expect(editor.getByRole("status")).toHaveText(
+        "У відповіді немає змін.",
+      );
+      await editor.getByRole("checkbox").check();
+      await submit.click();
+      await expect(page.locator("#confirmation")).toBeVisible();
+      await page.locator("#cancel-action").click();
+      expect(lessonCase.posts).toBe(3);
+      await submit.click();
+      await page.locator("#confirm-action").click();
+      await expect(editor.getByRole("status")).toHaveText(
+        "Відповідь збережено",
+      );
+      expect(lessonCase.filename).toBe("");
+      expect(lessonCase.posts).toBe(4);
+      await page.getByRole("button", { name: "До уроку" }).click();
+      await expect(sheet).toBeVisible();
+      await expect(sheet.locator(".lesson-answer")).toContainText(
+        "Переглянути відповідь",
+      );
+      await sheet.locator("#close-lesson").click();
+      await expect(sheet).toBeHidden();
+      await page.locator(".lesson-tap").nth(1).press("Enter");
+      await sheet.getByRole("button", { name: "Написати вчителю" }).click();
+      await expect(page.locator(".messenger.chat-active")).toBeVisible();
+      await expect(page.locator("#view-title")).toContainText("Олена Нова");
+      await page.locator("#back").click();
+      await expect(sheet).toBeVisible();
+      await sheet.locator("#close-lesson").click();
+      await expect(sheet).toBeHidden();
+      lessonCase.wrongThread = true;
+      await page.locator(".lesson-tap").first().press("Enter");
+      await contact.click();
+      await expect(page.locator(".lesson-picker-note")).toBeVisible();
+      await expect(page.locator(".messenger.chat-active")).toHaveCount(0);
+      await page.locator("#back").click();
+      await expect(sheet).toBeVisible();
+      lessonCase.wrongThread = false;
+      await sheet.locator("#close-lesson").click();
+      await expect(sheet).toBeHidden();
+      await page.locator(".lesson-tap").nth(2).press("Enter");
+      await sheet.getByRole("button", { name: "Написати вчителю" }).click();
+      await expect(
+        page.locator(".chat-contact-tabs [data-category=teachers]"),
+      ).toHaveAttribute("aria-pressed", "true");
+      await page.locator(".chat-person").first().click();
+      await expect(page.locator(".messenger.chat-active")).toBeVisible();
+      await page.locator("#back").click();
+      await expect(sheet).toBeVisible();
+      expect(messageWrites).toBe(writes);
+      expect(errors).toEqual([]);
+    } finally {
+      lessonCase = null;
+    }
   });
   test("section headers pin their original controls and preserve scroll through appearance changes", async ({
     page,

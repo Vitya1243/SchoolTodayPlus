@@ -386,6 +386,12 @@ export function weekday(iso) {
 export function dateLabel(iso) {
   return dateFormat.format(new Date(iso + "T12:00:00Z"));
 }
+export function formNodes(nodes) {
+  return (nodes || []).flatMap((node) =>
+    node.type === "form" ? [node] : formNodes(node.children),
+  );
+}
+
 export function defaultValues(form) {
   return Object.fromEntries(
     (form.fields || []).map((f) => [

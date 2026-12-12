@@ -1,3 +1,4 @@
+import { recipientValues, teacherRecipient } from "./recipients.js";
 import {
   importantConfirmationsEnabled,
   setImportantConfirmations,
@@ -591,8 +592,10 @@ function stashView() {
     lastResult,
     lessonSheet.open ? panelScroll : pageOffset(),
   );
+  if (current.fromLesson) return;
   const target = { ...current };
   delete target.lesson;
+  delete target.lessonOffset;
   memory.tabs.set(primaryFor(current), target);
 }
 function offlineControls(root, disabled) {
@@ -650,7 +653,7 @@ function openLessonPanel(lesson) {
   }
   attachmentFiles.mount($("lesson-content"), { detail: true });
   panelKey = lesson.key;
-  $("lesson-content").scrollTop = 0;
+  $("lesson-content").scrollTop = current.lessonOffset || 0;
 }
 const message = (value) => {
   const guest = !$("login").hidden;
@@ -1995,6 +1998,9 @@ function display(
       current.type === "local" && current.id !== "other"
         ? rootTarget(primaryFor(current))
         : { ...current };
+    delete route.fromLesson;
+    delete route.answerSubject;
+    delete route.lessonOffset;
     delete route.gradeTarget;
     delete route.lesson;
     delete route.subject;
@@ -2035,6 +2041,9 @@ function display(
   }
   const subject = result.value.subjects?.find((s) => s.key === current.subject);
   const title =
+    (current.context === "answer" || result.value.homeworkAnswer
+      ? "Відповідь"
+      : null) ||
     subject?.name ||
     (current.id === "admin" ? "Адмінпанель" : null) ||
     settingsTitles[current.id] ||
@@ -2045,6 +2054,7 @@ function display(
   const titleNode = $("view-title");
   const titleChanged = titleNode.textContent !== title;
   titleNode.textContent = title;
+  if (current.fromLesson) $("back").setAttribute("aria-label", "До уроку");
   syncStatus.textContent =
     (offline
       ? "Офлайн · "
@@ -2318,6 +2328,17 @@ function display(
     );
   }
 }
+// GET handles are canonical in the resource registry. Never accept a
+// default thread if School Today ignored a recipient selection.
+function selectedThread({ stale, navigationResourceId: id, value }) {
+  return (
+    !stale &&
+    id &&
+    value.kind === "messages" &&
+    value.threadId === id &&
+    !value.conversations.some((item) => item.active && item.id !== id)
+  );
+}
 async function applyFilter(id, values, { edgeDay } = {}) {
   if (refreshButton.disabled || offline) return;
   const version = ++navigationVersion;
@@ -2329,6 +2350,10 @@ async function applyFilter(id, values, { edgeDay } = {}) {
     });
     result = withPersonal(result);
     if (version !== navigationVersion) return;
+    if (current.context === "lesson-picker" && !selectedThread(result)) {
+      message("Не вдалося підтвердити одержувача. Вибери вчителя ще раз.");
+      return;
+    }
     const oldPrimary = primaryFor(current);
     const oldDay = current.day;
     const target = {
@@ -2354,7 +2379,8 @@ async function applyFilter(id, values, { edgeDay } = {}) {
     if (version !== navigationVersion) return;
     saveHistoryPosition();
     stashView();
-    // Opening a thread replaces the transient picker. Its Back still goes to the inbox.
+    // Replace the picker so Back returns directly to its origin.
+    if (current.context === "lesson-picker") target.fromLesson = true;
     const fromRecipientPicker = current.localView === "contacts";
     const push =
       !fromRecipientPicker &&
@@ -2417,7 +2443,103 @@ async function openTab(target, options) {
     }
   }
 }
+// Keep the lesson mounted until its destination is ready. Ignore replies
+// arriving after dismissal, navigation or an account switch.
+async function lessonDestination(lesson, kind) {
+  const route = current,
+    scope = session.cacheScope,
+    version = navigationVersion;
+  const active = () =>
+    route === current &&
+    version === navigationVersion &&
+    scope === session?.cacheScope &&
+    lessonSheet.open &&
+    !lessonMotion.closing;
+  if (!active() || route.lesson !== lesson.key) return;
+  let target;
+  if (kind === "teacher") {
+    const inbox = { type: "section", id: "messages", primary: "other" };
+    const result = await readTarget(inbox, true);
+    if (!active()) return;
+    if (result.stale || result.value.kind !== "messages") throw Error();
+    const choice = teacherRecipient(result.value, lesson.teacher);
+    if (choice) {
+      const thread = await api("/api/filters", {
+        method: "POST",
+        data: {
+          resourceId: choice.form.id,
+          values: recipientValues(choice),
+          refresh: true,
+        },
+      });
+      if (!active()) return;
+      if (selectedThread(thread)) {
+        const id = thread.navigationResourceId;
+        target = { type: "resource", id, primary: "other", fromLesson: true };
+        const cached = memory.views.get(routeKey(target));
+        const draft =
+          cached?.result.value.threadId === id && hasDraft(cached.node);
+        memory.put(target, draft ? cached.result : thread);
+      }
+    }
+    if (!target) {
+      target = {
+        ...inbox,
+        context: "lesson-picker",
+        localView: "contacts",
+        fromLesson: true,
+      };
+      memory.put(target, result);
+    }
+  } else {
+    target = {
+      type: "resource",
+      id: lesson.answer.id,
+      primary: primaryFor(route),
+      context: "answer",
+      answerSubject: lesson.subject,
+      fromLesson: true,
+    };
+    const cached = memory.views.get(routeKey(target));
+    if (cached && hasDraft(cached.node))
+      memory.put(target, cached.result, offline);
+    else if (!offline && navigator.onLine) await readTarget(target, true);
+  }
+  if (!active()) return;
+  current.lessonOffset = $("lesson-content").scrollTop;
+  writeHistory({ scroll: panelScroll });
+  await navigate(target, { direction: 1 });
+}
+
 const actions = {
+  lessonDestination,
+  async checkAnswer(matches, hasAnswer) {
+    const route = current,
+      scope = session.cacheScope;
+    if (!lastResult?.value.homeworkAnswer || offline || !navigator.onLine)
+      return;
+    const fresh = await readTarget(route, true);
+    if (current !== route || session?.cacheScope !== scope || fresh.stale)
+      return;
+    if (!matches(fresh.value)) return false;
+    // Restore the same cached week and scroll position on Back.
+    for (const entry of memory.views.values()) {
+      if (entry.result.value.kind !== "daybook") continue;
+      for (const day of entry.result.value.days)
+        for (const lesson of day.lessons)
+          if (
+            lesson.answer?.id === route.id &&
+            lesson.hasAnswer !== hasAnswer
+          ) {
+            lesson.hasAnswer = hasAnswer;
+            entry.day = null;
+          }
+    }
+    display(fresh, { scroll: pageOffset() });
+    const status = $("view").querySelector(".answer-status-line");
+    if (status) status.textContent = "Відповідь збережено";
+    return true;
+  },
   localView: (node, view) => {
     if (!current || !$("view").contains(node) || historyJump) return;
     saveHistoryPosition();
@@ -2438,7 +2560,10 @@ const actions = {
       heading.replaceChildren(node.titleAvatar, el("span", node.pageTitle));
       node.titleAvatar.loadPhoto?.();
     } else heading.textContent = node.pageTitle;
-    $("back").setAttribute("aria-label", thread ? "До списку розмов" : "Назад");
+    $("back").setAttribute(
+      "aria-label",
+      current.fromLesson ? "До уроку" : thread ? "До списку розмов" : "Назад",
+    );
   },
   readReportYear: async (id, values) => {
     const scope = session.cacheScope;
@@ -2595,6 +2720,7 @@ const actions = {
   addPersonal: (date) => editPersonal(null, "create", date),
   editPersonal: (lesson, mode) => editPersonal(lesson, mode),
   tab: (id) => {
+    if (id === "daybook" && current?.fromLesson) return goBack();
     if (id === "laboratory") {
       actions.laboratory();
       return;
@@ -2959,6 +3085,14 @@ $("login-form").addEventListener("submit", async (e) => {
   }
 });
 $("refresh").addEventListener("click", async () => {
+  if (
+    lastResult?.value.homeworkAnswer &&
+    (actionBusy ||
+      pendingConfirmation ||
+      (hasDraft($("view")) &&
+        !window.confirm("Оновити відповідь? Незбережені зміни буде втрачено.")))
+  )
+    return;
   const chat = $("view").querySelector(".messenger.chat-active");
   if (chat?.refreshThread) {
     refreshButton.disabled = true;

@@ -1,5 +1,5 @@
 import { pageScroller } from "./experience.js";
-import { glassButtons, glassMotion, headerSelector } from "./liquid-motion.js";
+import { glassButtons, glassMotion, compactSelector } from "./liquid-motion.js";
 import { displacement, lensPixels } from "./liquid-optics.js";
 import {
   glassMirror,
@@ -13,7 +13,7 @@ const namespace = "http://www.w3.org/2000/svg";
 const modalSelector =
   "dialog[open]:not(.attachment-viewer, .lab-overlay:not(.lab-sheet))";
 const primarySelector =
-  "#navigation, .diary-top, .chat-input-line, " + headerSelector;
+  "#navigation, .diary-top, .chat-input-line, " + compactSelector;
 const capsuleSelector = ".nav-lens";
 const opticalSelector = primarySelector + ", " + capsuleSelector;
 const rowSelector =
@@ -524,7 +524,7 @@ function mount(native, mirror, tuning, motion) {
     const front = [...document.querySelectorAll("dialog[open]")].at(-1);
     const next = front
       ? front.matches(modalSelector)
-        ? [front]
+        ? [front, ...front.querySelectorAll(compactSelector)]
         : []
       : [
           ...document.querySelectorAll(
@@ -621,10 +621,10 @@ function mount(native, mirror, tuning, motion) {
         );
         const visible = style.visibility === "visible";
         const bounds = !backdrop && visible && node.getBoundingClientRect();
-        // Header lenses sample their full transformed footprint. Other
+        // Compact lenses sample their full transformed footprint. Other
         // mirrors keep their fixed sample centred during a stretch.
         const pulling = bounds && node.hasAttribute("data-liquid-pull");
-        const expanded = pulling && node.matches(headerSelector);
+        const expanded = pulling && node.matches(compactSelector);
         const centred = bounds && !expanded && (capsule || pulling);
         const left =
           bounds &&
@@ -657,7 +657,7 @@ function mount(native, mirror, tuning, motion) {
       const profile =
         node.id === "navigation"
           ? "dock"
-          : node.matches(".section-title, .icon-button")
+          : node.matches(compactSelector)
             ? "pill"
             : node.matches(".diary-top")
               ? "diary"
@@ -919,7 +919,12 @@ function mount(native, mirror, tuning, motion) {
   changes.observe(
     native ? view : shell,
     native
-      ? { childList: true, subtree: true }
+      ? {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ["hidden"],
+        }
       : {
           childList: true,
           characterData: true,
@@ -948,13 +953,20 @@ function mount(native, mirror, tuning, motion) {
       attributes: true,
       attributeFilter: ["hidden"],
     });
+  const sheet = document.getElementById("lesson-sheet");
+  if (sheet)
+    changes.observe(sheet, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["hidden"],
+    });
   const dialogs = new MutationObserver(reset);
   dialogs.observe(document.body, {
     attributes: true,
     attributeFilter: ["open", "data-motion"],
     subtree: true,
   });
-  const sheet = document.getElementById("lesson-sheet");
   // The drag callback already runs in rAF. Sampling its transform from a
   // later observer/rAF pair would trail the finger by a whole frame.
   const syncDrag = () => {

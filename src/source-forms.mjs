@@ -192,11 +192,11 @@ export function adaptSourceForms($, url) {
               .attr("value", String(file.id))
               .text(file.name || "Вкладення"),
           );
-          form.append(
-            $("<a>")
-              .attr({ href: file.path, download: "" })
-              .text(file.name || "Збережене вкладення"),
-          );
+          const link = $("<a>")
+            .attr({ href: file.path, download: "" })
+            .text(file.name || "Збережене вкладення");
+          link[0].answerFileId = String(file.id);
+          form.append(link);
         }
       }
       if (select.find("option").length && field.length)

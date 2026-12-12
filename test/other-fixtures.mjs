@@ -253,6 +253,7 @@ export function messengerSource({
   deletableSent = false,
   photoDeleted = false,
   galleryPhotos = {},
+  extraTeacher = false,
 } = {}) {
   const conversation = (id, name, snippet, photo = "") => `
     <div class="list-group-item list-group-item-action ${id === recipient ? "active" : ""}">
@@ -294,7 +295,7 @@ export function messengerSource({
         ${conversation("457", "Богдан Приклад", "Дякую за матеріали.")}
       </div>
       <form method="get" action="/Messages?senderID=123"><label>Персонал</label><select id="recipientID" name="recipientID"><option value="0">Вибрати</option><option value="458">Назар Приклад</option></select></form>
-      <form method="get" action="/Messages?senderID=123"><label>Вчителі</label><select id="recipientID" name="recipientID"><option value="456">Марта Приклад</option></select></form>
+      <form method="get" action="/Messages?senderID=123"><label>Вчителі</label><select id="recipientID" name="recipientID"><option value="456">Марта Приклад</option>${extraTeacher ? '<option value="459">Олена Нова</option>' : ""}</select></form>
       <form method="get" action="/Messages?senderID=123"><label>Учні</label><select id="recipientID" name="recipientID"><option value="457">Богдан Приклад</option></select></form>
       <button data-url="/Messages/SendMessage?senderID=123&amp;recipientID=${recipient}">Compose</button>
       <table id="MessageTable"><tbody>

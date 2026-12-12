@@ -8,6 +8,7 @@ import {
   dateLabel,
   weekday,
   defaultValues,
+  formNodes,
   initials,
 } from "./ui.js";
 import { render } from "./render.js";
@@ -198,11 +199,7 @@ function disclosure(label, child, cls = "") {
   node.append(el("summary", label), child);
   return node;
 }
-function formNodes(nodes) {
-  return (nodes || []).flatMap((node) =>
-    node.type === "form" ? [node] : formNodes(node.children),
-  );
-}
+
 function filters(model, actions) {
   const forms = model.filters?.kind
     ? [model.filters]

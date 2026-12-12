@@ -1,3 +1,4 @@
+import { recipients, recipientValues } from "./recipients.js";
 import {
   messageGestures,
   voiceWav,
@@ -7,7 +8,7 @@ import {
   animateChatReflow,
   soundWave,
 } from "./chat-interactions.js";
-import { el, button, icon, defaultValues, initials } from "./ui.js";
+import { el, button, icon, initials } from "./ui.js";
 import { motion } from "./experience.js";
 import * as attachmentMedia from "./attachments.js";
 
@@ -203,8 +204,16 @@ export function renderMessenger(
     search.placeholder = "Ім’я одержувача";
     search.setAttribute("aria-label", "Пошук одержувача");
     const list = el("div", undefined, "other-conversations");
-    const entries = [];
-    const seen = new Set();
+    const entries = recipients(model);
+    const lessonPicker = options.context === "lesson-picker";
+    if (lessonPicker)
+      root.append(
+        el(
+          "p",
+          "Не вдалося однозначно визначити вчителя. Вибери одержувача зі списку.",
+          "muted lesson-picker-note",
+        ),
+      );
     const groups = [
       ["general", "Загальні"],
       ["teachers", "Вчителі"],
@@ -213,25 +222,10 @@ export function renderMessenger(
     const tabs = el("div", undefined, "chat-contact-tabs");
     tabs.setAttribute("aria-label", "Категорії одержувачів");
     let selected = "general";
-    for (const doc of model.contactFilters || [])
-      for (const form of formNodes(doc.tree)) {
-        const field = form.fields.find((f) => /^recipientid$/i.test(f.name));
-        for (const option of field?.options || []) {
-          if (
-            option.disabled ||
-            !option.value ||
-            option.value === "0" ||
-            seen.has((doc.category || "general") + option.value)
-          )
-            continue;
-          const category = doc.category || "general";
-          seen.add(category + option.value);
-          entries.push({ form, field, option, category });
-        }
-      }
     const draw = () => {
       list.replaceChildren();
-      for (const { form, field, option, category } of entries) {
+      for (const entry of entries) {
+        const { form, option, category } = entry;
         if (category !== selected) continue;
         if (
           !option.label
@@ -241,11 +235,7 @@ export function renderMessenger(
           continue;
         const b = button(
           "",
-          () =>
-            actions.filter(form.id, {
-              ...defaultValues(form),
-              [field.name]: option.value,
-            }),
+          () => actions.filter(form.id, recipientValues(entry)),
           "chat-person",
         );
         b.append(
@@ -269,9 +259,13 @@ export function renderMessenger(
       mountAvatars();
     });
     selected =
+      (lessonPicker &&
+        entries.some((e) => e.category === "teachers") &&
+        "teachers") ||
       groups.find(([name]) =>
         entries.some((entry) => entry.category === name),
-      )?.[0] || "general";
+      )?.[0] ||
+      "general";
     const available = groups.filter(([name]) =>
       entries.some((entry) => entry.category === name),
     );
@@ -328,7 +322,7 @@ export function renderMessenger(
           actions.localView
             ? actions.localView(root, "contacts")
             : switchView(contacts),
-        "chat-new-message",
+        "chat-new-message glass-control",
       ),
     );
     const search = el("input");
@@ -500,7 +494,7 @@ export function renderMessenger(
           hint.hidden = true;
         }, 1900);
         play(
-          bell.firstElementChild,
+          bell.querySelector(".icon"),
           [
             { transform: "rotate(-13deg) scale(.9)" },
             { transform: "rotate(9deg) scale(1.09)", offset: 0.58 },
@@ -524,6 +518,8 @@ export function renderMessenger(
     line.insertBefore(bell, send);
     line.insertBefore(mic, send);
     line.append(hint);
+    for (const control of [attach, send, bell, mic])
+      control.classList.add("glass-control");
     if (model.ignoreActionId)
       composer.append(
         button(
@@ -1809,7 +1805,7 @@ export function renderMessenger(
       // Keep this synchronous: iOS requires the original user activation.
       picker.click();
       play(
-        attach.firstElementChild,
+        attach.querySelector(".icon"),
         [
           { transform: "rotate(0)" },
           { transform: "rotate(-24deg) scale(1.13)", offset: 0.42 },

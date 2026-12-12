@@ -24,8 +24,8 @@ export function spring(axis, target, dt, frequency = 21, damping = 25) {
   return axis.value;
 }
 
-export const headerSelector =
-  ".app-header:not([hidden]) :is(.section-title, .icon-button):not([hidden])";
+export const compactSelector =
+  ".app-header:not([hidden]) :is(.section-title, .icon-button):not([hidden]), button.glass-control:not([hidden])";
 
 const excluded =
   "input,textarea,select,label,[contenteditable],a[href],:disabled,[aria-disabled=true]," +
@@ -191,7 +191,11 @@ export function glassMotion(wake) {
     return state;
   }
   function start(event, surface) {
-    if (!strength || event.target.closest(excluded)) return;
+    if (
+      !strength ||
+      (!surface.matches(compactSelector) && event.target.closest(excluded))
+    )
+      return;
     const tab = event.target.closest(".bottom-nav button[data-primary]");
     if (tab) {
       attach(tab.parentElement, event, true);
@@ -218,11 +222,13 @@ export function glassMotion(wake) {
       )
     ) {
       const state = attach(node, event);
-      if (state && node.matches(headerSelector)) {
+      if (state && node.matches(compactSelector)) {
         state.press ??= axis();
         // Limit the growth of long titles to the same clearance as a
         // 44px button. Keep the text and avatars proportional.
-        state.press.target = (44 * 0.35) / Math.max(state.width, state.height);
+        state.press.target =
+          (Math.min(44, state.width, state.height) * 0.35) /
+          Math.max(state.width, state.height);
         state.resting = false;
         springs.set(node, state);
         wake();
@@ -284,7 +290,7 @@ export function glassMotion(wake) {
       // Refresh can move back into the diary during a rebound.
       if (
         !node.isConnected ||
-        (press && !node.matches(headerSelector)) ||
+        (press && !node.matches(compactSelector)) ||
         node.closest("[data-dragging=true]")
       ) {
         remove(state);

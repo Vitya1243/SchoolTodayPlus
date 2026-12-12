@@ -592,23 +592,66 @@ export function renderLesson(
 ) {
   const card = el("article", undefined, "lesson-card");
   card.dataset.lessonKey = lesson.key;
-  if (detail)
-    card.append(
-      el(
-        "p",
-        [
-          lesson.number ? `Урок ${lesson.number}` : "",
-          lesson.start
-            ? lesson.start + (lesson.end ? "–" + lesson.end : "")
-            : "",
-        ]
-          .filter(Boolean)
-          .join(" · "),
-        "lesson-detail-meta",
-      ),
-    );
-  if (detail && lesson.teacher)
-    card.append(el("p", lesson.teacher, "lesson-detail-teacher"));
+  const feedback = detail && el("p", "", "lesson-feedback");
+  const destination = (kind, control) => async () => {
+    if (card.hasAttribute("aria-busy")) return;
+    if (!actions.lessonDestination) return actions.resource(lesson.answer.id);
+    card.setAttribute("aria-busy", "true");
+    control.setAttribute("aria-busy", "true");
+    feedback.textContent =
+      kind === "teacher" ? "Шукаємо вчителя…" : "Завантажуємо відповідь…";
+    try {
+      await actions.lessonDestination(lesson, kind);
+      feedback.textContent = "";
+    } catch {
+      feedback.textContent =
+        kind === "teacher"
+          ? "Не вдалося відкрити список одержувачів. Спробуй ще раз."
+          : "Відповідь недоступна. Перевір з’єднання і спробуй ще раз.";
+    } finally {
+      card.removeAttribute("aria-busy");
+      control.removeAttribute("aria-busy");
+    }
+  };
+  if (detail) {
+    const meta = el("div", undefined, "lesson-detail-meta");
+    if (lesson.number)
+      meta.append(
+        el("span", "Урок " + lesson.number.replace(/урок/iu, "").trim()),
+      );
+    if (lesson.start)
+      meta.append(
+        icon("clock"),
+        el(
+          "span",
+          lesson.start +
+            (lesson.end && lesson.end !== lesson.start ? "–" + lesson.end : ""),
+        ),
+      );
+    if (/^\d{4}-\d{2}-\d{2}$/.test(date))
+      meta.append(el("span", dateLabel(date), "lesson-date"));
+    if (meta.children.length) card.append(meta);
+    if (lesson.teacher) {
+      const teacher = el("div", undefined, "lesson-detail-teacher");
+      const avatar = el("span", initials(lesson.teacher), "lesson-initials");
+      avatar.setAttribute("aria-hidden", "true");
+      const copy = el("div");
+      copy.append(el("small", "Викладач"), el("strong", lesson.teacher));
+      teacher.append(avatar, copy);
+      if (!lesson.personal && actions.lessonDestination) {
+        const contact = button("", null, "glass-control lesson-contact");
+        delete contact.dataset.read;
+        contact.title = "Написати вчителю";
+        contact.setAttribute("aria-label", contact.title);
+        contact.append(icon("message"));
+        contact.addEventListener("click", destination("teacher", contact));
+        teacher.append(contact);
+      }
+      card.append(teacher);
+    }
+    feedback.setAttribute("role", "status");
+    card.append(feedback);
+  }
   if (lesson.personal) card.classList.add("personal-card");
   if (!detail) {
     card.classList.add("lesson-tap");
@@ -670,8 +713,10 @@ export function renderLesson(
             : undefined,
         ),
       );
-      if (detail && grade.type)
-        item.append(el("span", grade.type, "lesson-assessment-type"));
+      if (detail)
+        item.append(
+          el("span", grade.type || "Оцінка", "lesson-assessment-type"),
+        );
       grades.append(item);
     }
     if (attendance) grades.append(attendance);
@@ -687,21 +732,19 @@ export function renderLesson(
         "lesson-time",
       ),
     );
-  if (detail) {
-    if (secondary.children.length) primary.append(secondary);
-    if (lesson.teacher) right.append(el("p", lesson.teacher, "lesson-teacher"));
-  } else if (lesson.teacher)
+  if (!detail && lesson.teacher)
     secondary.append(el("p", lesson.teacher, "lesson-teacher"));
   if (right.children.length) head.append(right);
-  card.append(head);
+  if (!detail || right.children.length) card.append(head);
   if (!detail && secondary.children.length) card.append(secondary);
   if (content(lesson.topic)) {
     const topic = el("div", undefined, "lesson-topic");
     topic.append(
       el("span", lesson.personal ? "Нотатки" : "Тема", "field-caption"),
-      render(lesson.topic, actions),
+      render(lesson.topic, actions, { fileAttachments: detail }),
     );
-    card.append(topic);
+    if (detail && right.children.length) head.prepend(topic);
+    else card.append(topic);
   }
   const showNext = actions.showNextHomework?.() !== false;
   const homeworkLesson =
@@ -795,13 +838,13 @@ export function renderLesson(
   }
   if (foot.children.length) card.append(foot);
   if (detail)
-    for (const grade of assessments) {
+    for (const grade of [...assessments].reverse()) {
       if (grade.comment || grade.description) {
         const note = el("div", undefined, "lesson-grade-note");
         note.append(el("h4", `${grade.type || "Оцінка"} · ${grade.value}`));
         if (grade.description) note.append(el("p", grade.description));
         if (grade.comment) note.append(el("p", grade.comment));
-        card.append(note);
+        head.after(note);
       }
     }
   if (!detail) {
@@ -834,22 +877,25 @@ export function renderLesson(
       links.append(b);
     }
   }
-  if (lesson.answer)
-    links.append(
-      button(
-        lesson.hasAnswer ? "Переглянути відповідь" : "Відповісти",
-        () => actions.resource(lesson.answer.id),
-        "text-button",
-      ),
+  if (lesson.answer) {
+    const reply = button(
+      lesson.hasAnswer ? "Переглянути відповідь" : "Відповісти",
+      null,
+      "lesson-answer",
     );
-  if (lesson.details)
-    links.append(
-      button(
-        "Деталі уроку",
-        () => actions.resource(lesson.details.id),
-        "text-button",
-      ),
+    reply.prepend(icon(lesson.hasAnswer ? "checkDouble" : "send"));
+    reply.addEventListener("click", destination("answer", reply));
+    links.append(reply);
+  }
+  if (lesson.details) {
+    const details = button(
+      "Деталі уроку",
+      () => actions.resource(lesson.details.id),
+      "lesson-materials",
     );
+    details.prepend(icon("daybook"));
+    links.append(details);
+  }
   if (links.children.length) card.append(links);
   return card;
 }
@@ -1051,6 +1097,45 @@ function renderSecondary(model, actions, options) {
   return root;
 }
 export function renderMobile(model, actions, options = {}) {
+  if (
+    model.kind === "document" &&
+    (options.context === "answer" || model.homeworkAnswer)
+  ) {
+    const page = el("article", undefined, "answer-screen");
+    const content = render(model, actions, {
+      answer: true,
+      fileAttachments: true,
+    });
+    const editors = Array.from(content.querySelectorAll(".answer-editor"));
+    if (editors.length === 1) {
+      const previews = new Map(
+        Array.from(
+          content.querySelectorAll("[data-answer-file-id]"),
+          (node) => [node.dataset.answerFileId, node],
+        ),
+      );
+      for (const row of editors[0].querySelectorAll(".answer-saved-item")) {
+        const preview = previews.get(row.querySelector("input").value);
+        if (preview) row.firstElementChild.replaceWith(preview);
+      }
+    }
+    for (const editor of editors) editor.remove();
+    const caption = el("header", undefined, "answer-caption");
+    caption.append(
+      icon("daybook"),
+      el("strong", options.answerSubject || "Домашнє завдання"),
+    );
+    page.append(caption);
+    if (
+      content.textContent.trim() ||
+      content.querySelector("img,button,video,audio")
+    )
+      page.append(content);
+    if (editors.length) page.append(...editors);
+    else
+      page.append(el("p", "Перегляд без редагування", "muted answer-readonly"));
+    return page;
+  }
   if (model.kind === "laboratory") return renderLaboratory();
   if (model.kind === "admin") return renderAdmin();
   if (model.kind === "settings" || model.kind?.startsWith("settings-"))

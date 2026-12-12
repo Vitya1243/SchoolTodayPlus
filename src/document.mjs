@@ -200,6 +200,23 @@ export function parseDocument(
 ) {
   const $ = cheerio.load(html);
   if (interactive) adaptSourceForms($, url);
+  const homeworkAnswer =
+    interactive && new URL(url).pathname === "/PupilLesson/HomeworkAnswer";
+  let closedAnswer = false;
+  if (homeworkAnswer) {
+    // A closed submission can have a disabled editor but no writable form.
+    // Keep its text inert, without making a second editable field.
+    const editor = $("textarea[name=HomeworkAnswer]").first();
+    if (
+      editor.length &&
+      !$(
+        "form[method=post i] textarea[name=HomeworkAnswer]:enabled:not([readonly])",
+      ).length
+    ) {
+      closedAnswer = true;
+      editor.replaceWith($("<p>").text(editor.val()));
+    }
+  }
   if (
     $("input[type=password]").length &&
     $('form[action*="Account/Login"]').length
@@ -280,6 +297,7 @@ export function parseDocument(
         type: "unavailable",
         label: "Надсилання цієї форми ще не перевірено.",
       };
+    if (closedAnswer && method === "POST") return null;
     const action = new URL(q.attr("action") || url, url);
     const fields = q
       .find("input[name],select[name],textarea[name]")
@@ -476,6 +494,9 @@ export function parseDocument(
           return {
             type: "link",
             ...link,
+            ...(homeworkAnswer && kind === "file" && e.answerFileId
+              ? { answerFileId: e.answerFileId }
+              : {}),
             ...(kind === "file" ? attachmentInfo(new URL(raw, url).href) : {}),
           };
         }
@@ -611,6 +632,7 @@ export function parseDocument(
       .some((e) => $(e).text().trim());
   return {
     kind: "document",
+    ...(homeworkAnswer ? { homeworkAnswer: true } : {}),
     title,
     tree,
     metadata,

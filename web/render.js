@@ -1,3 +1,4 @@
+import { answerForm } from "./homework-answer.js";
 import { downloadTable } from "./export.js";
 const safeTags = new Set([
   "div",
@@ -154,6 +155,7 @@ export function render(
   model,
   actions,
   {
+    answer = false,
     attachments = false,
     attachmentKey,
     tableExport = true,
@@ -203,11 +205,15 @@ export function render(
     if (n.type === "link") {
       if (
         n.kind === "file" &&
+        !n.answerFileId &&
         actions.voicePlayer &&
         /\.(?:wav|m4a|mp3|ogg|aac)$/i.test(n.filename || n.label || "")
       )
         return actions.voicePlayer(n.id);
-      return link(n);
+      const control = link(n);
+      if (answer && n.answerFileId)
+        control.dataset.answerFileId = n.answerFileId;
+      return control;
     }
     if (n.type === "action") {
       const b = element("button", n.label);
@@ -308,6 +314,17 @@ export function render(
     }
     if (n.type === "details") return details(n.value);
     if (n.type === "form") {
+      if (
+        answer &&
+        n.method === "POST" &&
+        n.fields.some(
+          (f) =>
+            f.name === "HomeworkAnswer" ||
+            f.name === "RemovedFiles" ||
+            f.indexedUpload,
+        )
+      )
+        return answerForm(n, actions, field, formValues);
       const form = element("form");
       form.dataset.operation = n.method === "GET" ? "filter" : "write";
       form.addEventListener("submit", (event) => event.preventDefault());
