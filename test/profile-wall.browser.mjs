@@ -423,6 +423,182 @@ test.describe("Liquid Glass at high pixel density", () => {
       await use(viewport.width < 500 ? 3 : viewport.width < 1000 ? 2 : 1);
     },
   });
+  test("Liquid Glass springs follow pulls, damp reversals and leave navigation usable", async ({
+    page,
+  }, info) => {
+    await page.clock.install({ time: new Date("2026-10-12T12:00:00Z") });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    const errors = await login(page, false);
+    await page.evaluate(() => window.vTodayAppearance.setLiquidGlass(true));
+    const panel = page.locator(".diary-top");
+    const button = panel.locator(".icon-button:enabled").first();
+    const tabs = page.getByRole("navigation", { name: "Основні розділи" });
+    await expect(
+      page.locator(".daybook-view .lesson-card").first(),
+    ).toBeVisible();
+    const lens = tabs.locator(".nav-lens");
+    await expect(button).toBeVisible();
+    const pointer = async (node, type, dx = 0, dy = 0) =>
+      node.evaluate(
+        (node, { type, dx, dy }) => {
+          if (type === "pointerdown") {
+            const box = node.getBoundingClientRect();
+            node.origin = [box.left + box.width / 2, box.top + box.height / 2];
+          }
+          const [x, y] = node.origin;
+          node.dispatchEvent(
+            new PointerEvent(type, {
+              pointerType: "touch",
+              pointerId: 12,
+              isPrimary: true,
+              bubbles: true,
+              clientX: x + dx,
+              clientY: y + dy,
+            }),
+          );
+        },
+        { type, dx, dy },
+      );
+    const pull = (node) =>
+      node.evaluate((node) => {
+        const style = getComputedStyle(node);
+        return [
+          "--pull-x",
+          "--pull-y",
+          "--pull-sx",
+          "--pull-sy",
+          "--pull-light",
+        ].map((key) => parseFloat(style.getPropertyValue(key)));
+      });
+    for (const [element, dx, dy] of [
+      [button, 22, -14],
+      [panel, -22, 14],
+    ]) {
+      await pointer(element, "pointerdown");
+      await pointer(element, "pointermove", dx, dy);
+      await expect
+        .poll(async () => (await pull(element))[4])
+        .toBeGreaterThan(24);
+      const [x, y, sx, sy] = await pull(element);
+      expect(Math.sign(x)).toBe(Math.sign(dx));
+      expect(Math.sign(y)).toBe(Math.sign(dy));
+      expect(Math.abs(x)).toBeLessThan(5);
+      expect(sx).toBeGreaterThan(1);
+      expect(sx).toBeLessThan(element === panel ? 1.012 : 1.08);
+      expect(sy).toBeGreaterThan(0.96);
+      await page.screenshot({
+        path: info.outputPath(
+          element === panel ? "panel-pull.png" : "button-pull.png",
+        ),
+        scale: "css",
+      });
+      await pointer(element, "pointercancel");
+      await expect(element).not.toHaveAttribute("data-liquid-pull", /.+/);
+      expect(
+        await element.evaluate((node) =>
+          node.style.getPropertyValue("--pull-sx"),
+        ),
+      ).toBe("");
+    }
+    const day = panel.locator(".date-strip .date-button.selected");
+    const checkStrip = async (active) => {
+      const pose = () =>
+        active.evaluate(
+          (button) =>
+            getComputedStyle(button.parentElement, "::before").transform,
+        );
+      const before = await pose();
+      await pointer(active, "pointerdown");
+      await pointer(active, "pointermove", 14, 3);
+      await expect.poll(pose).not.toBe(before);
+      await pointer(active, "pointercancel");
+      await expect.poll(pose).toBe(before);
+    };
+    await checkStrip(day);
+    const first = tabs.getByRole("button", { name: "Щоденник" });
+    await pointer(first, "pointerdown");
+    await expect(lens).toHaveCSS("opacity", "1");
+    await expect(lens).toHaveAttribute("data-liquid-filter", "pane");
+    // Drive the same 16 ms input cadence even on software-rendered WebKit.
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 3000));
+    await first.evaluate((node) => {
+      const nav = node.parentElement;
+      const lens = nav.querySelector(".nav-lens");
+      const [x, y] = node.origin;
+      window.pullFrames = [];
+      let i = 0;
+      function move() {
+        const sign = ++i <= 10 ? 1 : -1;
+        const dx = (sign > 0 ? i : 20 - i) * 12;
+        node.dispatchEvent(
+          new PointerEvent("pointermove", {
+            pointerType: "touch",
+            pointerId: 12,
+            isPrimary: true,
+            bubbles: true,
+            clientX: x + dx,
+            clientY: y,
+          }),
+        );
+        const style = getComputedStyle(nav);
+        const { left, width } = lens.getBoundingClientRect();
+        window.pullFrames.push({
+          sign,
+          shift: parseFloat(style.getPropertyValue("--pull-x")),
+          scale: parseFloat(style.getPropertyValue("--pull-sx") || "1"),
+          error: Math.abs(left + width / 2 - x - dx),
+        });
+        if (i < 20) requestAnimationFrame(move);
+      }
+      requestAnimationFrame(move);
+    });
+    await page.clock.runFor(160);
+    await page.screenshot({
+      path: info.outputPath("lens-moving.png"),
+      scale: "css",
+    });
+    await page.clock.runFor(160);
+    const samples = await page.evaluate(() => window.pullFrames);
+    await page.clock.resume();
+    expect(samples.some((s) => s.sign === 1 && s.shift < 0)).toBe(true);
+    expect(samples.some((s) => s.sign === -1 && s.shift > 0)).toBe(true);
+    expect(Math.max(...samples.map((s) => s.scale))).toBeGreaterThan(1.028);
+    expect(Math.max(...samples.map((s) => s.scale))).toBeLessThan(1.08);
+    expect(samples.every((s) => s.error < 2)).toBe(true);
+    await expect.poll(async () => (await pull(tabs))[2]).toBeCloseTo(1, 3);
+    await pointer(first, "pointerup");
+    await expect(tabs).not.toHaveAttribute("data-nav-gesture", /.+/);
+    await expect(first).toHaveAttribute("aria-current", "page");
+    await page.evaluate(() =>
+      window.vTodayAppearance.setGlassTuning("refraction", 0),
+    );
+    await pointer(button, "pointerdown");
+    await pointer(button, "pointermove", 18, 8);
+    await expect(button).toHaveAttribute("data-liquid-pull", "surface");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(button).not.toHaveAttribute("data-liquid-pull", /.+/);
+    await pointer(button, "pointercancel");
+    await pointer(button, "pointerdown");
+    await pointer(button, "pointermove", 18, 8);
+    await pointer(button, "pointerup");
+    await expect(button).not.toHaveAttribute("data-liquid-pull", /.+/);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await tabs.getByRole("button", { name: "Інше" }).click();
+    await page
+      .getByRole("button", { name: "Повідомлення", exact: true })
+      .click();
+    await page.getByRole("button", { name: "Нове повідомлення" }).click();
+    await checkStrip(
+      page.locator(".chat-contact-tabs button[aria-pressed=true]"),
+    );
+    await first.click();
+    await page.evaluate(() => window.vTodayAppearance.setLiquidGlass(false));
+    await pointer(button, "pointerdown");
+    await pointer(button, "pointermove", 18, 8);
+    await pointer(button, "pointerup");
+    await expect(button).not.toHaveAttribute("data-liquid-pull", /.+/);
+    expect(errors).toEqual([]);
+  });
   test("Liquid Glass capsule follows a held tab and settles at the dropped tab", async ({
     page,
     browserName,
@@ -552,6 +728,11 @@ test.describe("Liquid Glass at high pixel density", () => {
     await expect
       .poll(async () => Math.abs((await center(lens)).x - dropX))
       .toBeLessThan(2);
+    // Measure the steady silhouette once the velocity impulse has decayed.
+    await expect(lens).toHaveCSS(
+      "transform",
+      /^(none|matrix\(1, 0, 0, 1, 0, 0\))$/,
+    );
     const region = await lens.boundingBox();
     const dock = await page.locator("#navigation").boundingBox();
     expect(dock.y - region.y).toBeGreaterThanOrEqual(5);

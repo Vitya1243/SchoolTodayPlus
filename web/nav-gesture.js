@@ -48,9 +48,8 @@ export function capsuleGesture(nav, lens, activate) {
       nav.dataset.navGesture === "settling" &&
       contact.button === contact.active;
     const first = box.left + inset + step / 2;
-    const origin = continuing
-      ? lens.getBoundingClientRect().left + lens.offsetWidth / 2 - first
-      : start;
+    const lifted = continuing && lens.getBoundingClientRect();
+    const origin = continuing ? lifted.left + lifted.width / 2 - first : start;
     contact.step = step;
     contact.origin = origin;
     contact.lifted = true;

@@ -1,3 +1,4 @@
+import { glassButtons, glassMotion } from "./liquid-motion.js";
 import { displacement, lensPixels } from "./liquid-optics.js";
 import {
   glassMirror,
@@ -208,19 +209,22 @@ function paneFilter(
   );
 }
 
-function lightOnContact() {
+function lightOnContact(motion) {
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const glows = new Map();
   let pressed;
   function release() {
     if (!pressed) return;
+    motion.release();
     const { node } = pressed;
     node.removeAttribute("data-liquid-pressed");
-    if (!glows.has(node)) node.removeAttribute("data-liquid-row");
+    if (!glows.has(node) && !node.hasAttribute("data-liquid-pull"))
+      node.removeAttribute("data-liquid-row");
     pressed = null;
   }
   function clear() {
     release();
+    motion.clear();
     for (const [node, animation] of glows) {
       animation.cancel();
       node.removeAttribute("data-liquid-row");
@@ -228,9 +232,21 @@ function lightOnContact() {
     glows.clear();
   }
   function start(event) {
-    if (!event.isPrimary || event.button !== 0) return;
+    if (!event.isPrimary) {
+      clear();
+      return;
+    }
+    if (event.button !== 0) return;
     release();
-    const node = event.target.closest?.(contactSelector);
+    const node =
+      event.target.closest?.(contactSelector) ||
+      event.target.closest?.(glassButtons);
+    if (
+      event.target.closest?.(
+        ".attachment-viewer,:disabled,[aria-disabled=true]",
+      )
+    )
+      return;
     if (!node) return;
     const { left, top, width, height } = node.getBoundingClientRect();
     if (!width || !height) return;
@@ -247,10 +263,11 @@ function lightOnContact() {
       percent(event.clientY - top, height),
     );
     node.setAttribute("data-liquid-pressed", "");
-    pressed = { node, id: event.pointerId };
+    pressed = { node, id: event.pointerId, left, top, width, height };
     glows.get(node)?.cancel();
     glows.delete(node);
     if (reducedMotion.matches) return;
+    motion.start(event, node);
     // One easing curve drives expansion all the way across the surface.
     // The colours peak early and fade independently of the radius.
     const animation = node.animate(
@@ -294,8 +311,23 @@ function lightOnContact() {
     animation.onfinish = () => {
       if (glows.get(node) !== animation) return;
       glows.delete(node);
-      node.removeAttribute("data-liquid-row");
+      if (!node.hasAttribute("data-liquid-pull"))
+        node.removeAttribute("data-liquid-row");
     };
+  }
+  function move(event) {
+    if (pressed?.id !== event.pointerId || reducedMotion.matches) return;
+    if (!motion.move(event)) return;
+    const { node, left, top, width, height } = pressed;
+    const clamp = (value) => Math.min(1, Math.max(0, value)) * 100 + "%";
+    node.style.setProperty(
+      "--liquid-light-x",
+      clamp((event.clientX - left) / width),
+    );
+    node.style.setProperty(
+      "--liquid-light-y",
+      clamp((event.clientY - top) / height),
+    );
   }
   function end(event) {
     if (pressed?.id !== event.pointerId) return;
@@ -310,15 +342,19 @@ function lightOnContact() {
   }
   const passiveCapture = { passive: true, capture: true };
   document.addEventListener("pointerdown", start, passiveCapture);
+  document.addEventListener("pointermove", move, passiveCapture);
   document.addEventListener("pointerup", end, passiveCapture);
   document.addEventListener("pointercancel", end, passiveCapture);
+  document.addEventListener("lostpointercapture", end, passiveCapture);
   window.addEventListener("blur", clear);
   reducedMotion.addEventListener("change", clear);
   return () => {
     clear();
     document.removeEventListener("pointerdown", start, true);
+    document.removeEventListener("pointermove", move, true);
     document.removeEventListener("pointerup", end, true);
     document.removeEventListener("pointercancel", end, true);
+    document.removeEventListener("lostpointercapture", end, true);
     window.removeEventListener("blur", clear);
     reducedMotion.removeEventListener("change", clear);
   };
@@ -377,13 +413,22 @@ export function installLiquidGlass() {
     typeof IntersectionObserver === "function" &&
     (CSS.supports("mask-image", "url(#liquid)") ||
       CSS.supports("-webkit-mask-image", "url(#liquid)"));
-  let controls, stopLighting;
+  let controls, stopLighting, springFrame;
+  const motion = glassMotion(wake);
+  function wake() {
+    if (controls) controls.schedule();
+    else if (!springFrame) springFrame = requestAnimationFrame(step);
+  }
+  function step() {
+    springFrame = 0;
+    if (motion.frame()) wake();
+  }
 
   function sync() {
     const enabled =
       root.dataset.glass === "on" && !media.some((query) => query.matches);
     root.toggleAttribute("data-liquid", enabled);
-    if (enabled) stopLighting ||= lightOnContact();
+    if (enabled) stopLighting ||= lightOnContact(motion);
     else {
       stopLighting?.();
       stopLighting = null;
@@ -391,6 +436,7 @@ export function installLiquidGlass() {
     const refraction =
       window.vTodayAppearance?.glassTuning?.().refraction ?? 60;
     if (!enabled || !refraction) {
+      motion.clear();
       controls?.stop();
       controls = null;
     } else {
@@ -399,7 +445,8 @@ export function installLiquidGlass() {
         blur: parseFloat(root.style.getPropertyValue("--glass-blur") || "1.2"),
       };
       if (controls) controls.update(tuning);
-      else if (native || mirror) controls = mount(native, mirror, tuning);
+      else if (native || mirror)
+        controls = mount(native, mirror, tuning, motion);
     }
   }
   for (const query of media) query.addEventListener("change", sync);
@@ -408,7 +455,7 @@ export function installLiquidGlass() {
   sync();
 }
 
-function mount(native, mirror, tuning) {
+function mount(native, mirror, tuning, motion) {
   const view = document.getElementById("view");
   const shell = view.closest(".app-shell");
   const viewport = window.visualViewport;
@@ -587,6 +634,19 @@ function mount(native, mirror, tuning) {
         );
         const visible = style.visibility === "visible";
         const bounds = !backdrop && visible && node.getBoundingClientRect();
+        // Keep the mirrored scene centred on the stretched optical surface.
+        const stretched =
+          bounds && (capsule || node.hasAttribute("data-liquid-pull"));
+        const left =
+          bounds &&
+          bounds.left +
+            node.clientLeft +
+            (stretched ? (bounds.width - node.offsetWidth) / 2 : 0);
+        const top =
+          bounds &&
+          bounds.top +
+            node.clientTop +
+            (stretched ? (bounds.height - node.offsetHeight) / 2 : 0);
         return {
           node,
           backdrop,
@@ -594,10 +654,10 @@ function mount(native, mirror, tuning) {
           lift: capsule ? Number(style.opacity) : null,
           size: { width, height },
           box: bounds && {
-            left: bounds.left + node.clientLeft,
-            top: bounds.top + node.clientTop,
-            right: bounds.left + node.clientLeft + width,
-            bottom: bounds.top + node.clientTop + height,
+            left,
+            top,
+            right: left + width,
+            bottom: top + height,
           },
           radius,
         };
@@ -750,6 +810,7 @@ function mount(native, mirror, tuning) {
 
   function tick(now) {
     frame = 0;
+    const springActive = motion.frame();
     const trackingScene = !native || capsuleActive;
     if (trackingScene) {
       const position = [
@@ -777,7 +838,9 @@ function mount(native, mirror, tuning) {
       )
         repaint = true;
     }
-    if (trackingScene && panes.size) frame = requestAnimationFrame(tick);
+    if (springActive) repaint = true;
+    if (springActive || (trackingScene && panes.size))
+      frame = requestAnimationFrame(tick);
   }
 
   function schedule() {
@@ -879,6 +942,7 @@ function mount(native, mirror, tuning) {
   window.addEventListener("pageshow", reset);
   schedule();
   return {
+    schedule,
     update(next) {
       if (next.refraction !== tuning.refraction || next.blur !== tuning.blur)
         tuning = next;

@@ -5,6 +5,30 @@ import { runInNewContext } from "node:vm";
 import { randomUUID } from "node:crypto";
 import { displacement, lensPixels } from "../web/liquid-optics.js";
 
+import { spring } from "../web/liquid-motion.js";
+
+test("glass springs preserve momentum and match between 60 and 120 Hz", () => {
+  const trace = (hz) => {
+    const axis = { value: 0, velocity: 0 };
+    const samples = [];
+    for (const target of [1, -1, 0]) {
+      for (let frame = 1; frame <= hz / 10; frame++) {
+        spring(axis, target, 1 / hz);
+        if (frame % (hz / 60) === 0) samples.push(axis.value);
+      }
+    }
+    assert.ok(Math.abs(axis.value) < 0.1);
+    for (let frame = 0; frame < hz; frame++) spring(axis, 0, 1 / hz);
+    assert.deepEqual(axis, { value: 0, velocity: 0 });
+    return samples;
+  };
+  const sixty = trace(60);
+  const fast = trace(120);
+  assert.ok(sixty.every((v, i) => Math.abs(v - fast[i]) < 1e-6));
+  const axis = { value: 0.25, velocity: 10 };
+  assert.ok(spring(axis, -1, 1 / 120) > 0.25);
+});
+
 const source = readFileSync(
   new URL("../web/appearance.js", import.meta.url),
   "utf8",

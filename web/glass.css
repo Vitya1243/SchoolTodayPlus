@@ -77,12 +77,13 @@
   ) {
   --liquid-contact: color-mix(
     in srgb,
-    var(--liquid-touch) var(--liquid-core, 0%),
+    var(--liquid-touch) max(var(--liquid-core, 0%), var(--pull-light, 0%)),
     transparent
   );
   --liquid-bloom: color-mix(
     in srgb,
-    var(--liquid-touch) var(--liquid-halo, 0%),
+    var(--liquid-touch)
+      max(var(--liquid-halo, 0%), calc(var(--pull-light, 0%) * 0.6)),
     transparent
   );
   --liquid-reach: var(--liquid-spread, 0.42);
@@ -223,11 +224,12 @@
     var(--surface) calc(var(--liquid-opacity) * 0.23),
     transparent
   );
-  --liquid-lighting: linear-gradient(
+  --lens-sheen: linear-gradient(
     168deg,
     color-mix(in srgb, var(--liquid-edge-light) 20%, transparent),
     transparent 32%
   );
+  --liquid-lighting: var(--lens-sheen);
 }
 :root[data-liquid]
   .nav-lens[data-liquid-filter="pane"]:has(
@@ -434,5 +436,68 @@
     --liquid-core: 36%;
     --liquid-halo: 25%;
     --liquid-spread: 1;
+  }
+}
+
+/* Leave transforms used by taps, opening sheets and navigation intact. */
+@media (prefers-reduced-motion: no-preference) {
+  /* Floating controls have no swipe or scroll of their own. Keep panning
+     available on cards, lists, date strips and sheet handles. */
+  :root[data-liquid]
+    :is(
+      .diary-toolbar .icon-button,
+      .chat-new-message,
+      .chat-input-line button
+    ) {
+    touch-action: pinch-zoom;
+  }
+  :root[data-liquid]
+    .date-strip[data-selection]:has(.selected[data-liquid-pull])::before {
+    transform: translateX(calc(var(--active-day) * (100% + 3px)))
+      translate(var(--pull-x), var(--pull-y))
+      scale(var(--pull-sx), var(--pull-sy));
+    transition: none;
+  }
+  :root[data-liquid]
+    .chat-contact-tabs:has([aria-pressed="true"][data-liquid-pull])::before {
+    transform: translateX(calc(var(--active-contact) * (100% + 4px)))
+      translate(var(--pull-x), var(--pull-y))
+      scale(var(--pull-sx), var(--pull-sy));
+    transition: none;
+  }
+  :root[data-liquid] [data-liquid-pull="surface"] {
+    --liquid-reach: max(1, var(--liquid-spread));
+    translate: var(--pull-x) var(--pull-y);
+    scale: var(--pull-sx) var(--pull-sy);
+  }
+  :root[data-liquid]
+    [data-liquid-pull="surface"]:is(
+      .icon-button,
+      .date-button,
+      .chat-send,
+      .chat-icon,
+      .lab-icon-button
+    ) {
+    background-image: radial-gradient(
+      ellipse closest-side at 50% 50%,
+      color-mix(in srgb, var(--liquid-touch) var(--pull-light), transparent),
+      transparent 100%
+    );
+  }
+  :root[data-liquid]
+    #navigation[data-style]
+    .bottom-nav[data-liquid-pull="lens"][data-nav-gesture="dragging"]::before {
+    transform: translateX(var(--nav-lens-x)) translateX(var(--pull-x))
+      scale(var(--pull-sx), var(--pull-sy));
+  }
+  :root[data-liquid] .bottom-nav[data-liquid-pull="lens"] .nav-lens {
+    transform: translateX(var(--pull-x)) scale(var(--pull-sx), var(--pull-sy));
+    --liquid-lighting:
+      radial-gradient(
+        ellipse 80% 70% at calc(50% - var(--pull-x) * 24) 12%,
+        color-mix(in srgb, var(--liquid-touch) var(--pull-light), transparent),
+        transparent
+      ),
+      var(--lens-sheen);
   }
 }
