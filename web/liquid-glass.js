@@ -12,8 +12,12 @@ import {
 const namespace = "http://www.w3.org/2000/svg";
 const modalSelector =
   "dialog[open]:not(.attachment-viewer, .lab-overlay:not(.lab-sheet))";
+// The refresh control moves into the diary when that tab opens. Only the
+// controls currently in the section header own individual optical surfaces.
+const headerSelector =
+  ".app-header:not([hidden]) :is(.section-title, .icon-button):not([hidden])";
 const primarySelector =
-  "#navigation, .app-header:not([hidden]), .diary-top, .chat-input-line";
+  "#navigation, .diary-top, .chat-input-line, " + headerSelector;
 const capsuleSelector = ".nav-lens";
 const opticalSelector = primarySelector + ", " + capsuleSelector;
 const rowSelector =
@@ -547,7 +551,7 @@ function mount(native, mirror, tuning, motion) {
       !native || capsuleActive
         ? glassSources(
             shell,
-            shell.querySelectorAll(opticalSelector + ", dialog"),
+            shell.querySelectorAll(opticalSelector + ", .app-header, dialog"),
           )
         : new Map();
     for (const node of sources.keys()) {
@@ -654,15 +658,17 @@ function mount(native, mirror, tuning, motion) {
       const profile =
         node.id === "navigation"
           ? "dock"
-          : node.matches(".app-header, .diary-top")
-            ? "diary"
-            : node.matches(".chat-input-line")
-              ? "composer"
-              : node.id === "lesson-sheet"
-                ? "sheet"
-                : node.matches(capsuleSelector)
-                  ? "capsule"
-                  : undefined;
+          : node.matches(".section-title, .icon-button")
+            ? "pill"
+            : node.matches(".diary-top")
+              ? "diary"
+              : node.matches(".chat-input-line")
+                ? "composer"
+                : node.id === "lesson-sheet"
+                  ? "sheet"
+                  : node.matches(capsuleSelector)
+                    ? "capsule"
+                    : undefined;
       const asset = mapFor(size, radius, profile, backdrop);
       liveAssets.add(asset);
       if (!asset.urls || !visible) continue;
@@ -914,6 +920,15 @@ function mount(native, mirror, tuning, motion) {
           ],
         },
   );
+  // The native renderer normally observes only the view. The header lives
+  // outside it and can change its buttons without changing the page.
+  if (native)
+    changes.observe(document.getElementById("app-header"), {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["hidden"],
+    });
   const dialogs = new MutationObserver(reset);
   dialogs.observe(document.body, {
     attributes: true,

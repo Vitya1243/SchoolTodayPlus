@@ -41,9 +41,11 @@ export function lensPixels(width, height, radius, rim, depth, profile) {
   const corners = (Array.isArray(radius) ? radius : Array(4).fill(radius)).map(
     (corner) => Math.min(corner, halfX, halfY),
   );
+  const pill = profile === "pill";
+  const diameter = Math.min(width, height);
   const reach =
-    profile === "diary"
-      ? Math.max(rim, height * 0.61)
+    profile === "diary" || pill
+      ? Math.max(rim, (pill ? diameter : height) * 0.61)
       : profile === "sheet"
         ? rim + 18
         : Math.max(rim, height * 0.84);
@@ -54,8 +56,8 @@ export function lensPixels(width, height, radius, rim, depth, profile) {
       const d = ((i + 0.5) * span) / count;
       return ray(d) - ray(span - d);
     });
-  const axisX = profile && axis(columns, width);
-  const axisY = profile && axis(rows, height);
+  const axisX = profile && !pill && axis(columns, width);
+  const axisY = profile && !pill && axis(rows, height);
   const units = 255 / displacement;
 
   // Between the rounded ends each scanline has identical side rays.
@@ -85,7 +87,16 @@ export function lensPixels(width, height, radius, rim, depth, profile) {
       let bendX = 0,
         bendY = 0,
         weight = 0;
-      if (profile && distance > 0) {
+      if (pill && distance > 0) {
+        // Project along the normal to the capsule's centre segment. For a
+        // circle this is purely radial. Opposing rays cancel at the axis.
+        const shift = length
+          ? ((ray(distance) - ray(diameter - distance)) * units) / length
+          : 0;
+        bendX = -Math.sign(px) * ox * shift;
+        bendY = -Math.sign(py) * oy * shift;
+        weight = smoothstep(distance / 2);
+      } else if (profile && distance > 0) {
         // Superpose the two sides of each axis. Their rays meet continuously
         // at the centre and don't flip abruptly across equal-distance lines.
         const arc = smoothstep(ox / 8) * smoothstep(oy / 8);

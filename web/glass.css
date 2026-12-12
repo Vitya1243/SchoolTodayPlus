@@ -45,7 +45,12 @@
 /* Resolve static lighting on the header glass itself. The nested day
    capsule uses the global intensity, as do the other surfaces. */
 :root[data-liquid],
-:root[data-liquid] :where(.app-header, .diary-top, .diary-top .date-strip) {
+:root[data-liquid]
+  :where(
+    .app-header :is(.section-title, .icon-button),
+    .diary-top,
+    .diary-top .date-strip
+  ) {
   --surface-ambient: var(--glass-ambient, 30%);
   --liquid-edge-light: color-mix(
     in srgb,
@@ -76,7 +81,7 @@
 :root[data-liquid]
   :where(
     #navigation,
-    .app-header,
+    .app-header :is(.section-title, .icon-button),
     .diary-top,
     .chat-input-line,
     dialog[open],
@@ -129,7 +134,7 @@
 }
 
 :root[data-liquid] #navigation,
-:root[data-liquid] .app-header,
+:root[data-liquid] .app-header :is(.section-title, .icon-button),
 :root[data-liquid] .diary-top,
 :root[data-liquid] .other-ui .chat-input-line {
   background-color: var(--liquid-base);
@@ -142,7 +147,7 @@
 }
 /* Keep contrast close to the glyphs. A second fill across the entire tab
    bar hides the lens, especially when combined with the active capsule. */
-:root[data-liquid] :is(.bottom-nav button, .app-header, .diary-top) {
+:root[data-liquid] :is(.bottom-nav button, .section-title, .diary-top) {
   text-shadow:
     0 0 1px var(--surface),
     0 0 3px var(--surface),
@@ -153,22 +158,22 @@
     drop-shadow(0 1px 2px var(--surface));
 }
 
-:root[data-liquid] .app-header {
-  --header-inset: 6px;
-}
 :root[data-liquid] .diary-top {
   --diary-glass-outset: 8px;
   margin-inline: calc(-1 * var(--diary-glass-outset));
   padding-inline: var(--diary-glass-outset);
-}
-:root[data-liquid] :is(.app-header, .diary-top) {
   --surface-ambient: calc(var(--glass-ambient, 30%) * 0.2);
   border-radius: 16px;
   box-shadow:
     var(--liquid-rim),
     0 6px 18px -12px var(--liquid-shadow);
 }
-
+:root[data-liquid] .app-header :is(.section-title, .icon-button) {
+  --surface-ambient: calc(var(--glass-ambient, 30%) * 0.65);
+  box-shadow:
+    var(--liquid-rim),
+    0 3px 12px -5px var(--liquid-shadow);
+}
 /* Extend the scrollport under both panels and reserve their space at the
    end of the history so the newest message rests above the composer. */
 :root[data-liquid].chat-screen #main-content {
@@ -187,9 +192,9 @@
 /* Expand the history under the title without shifting the first message
    or changing its scroll range. Leave room for a visible status notice. */
 :root[data-liquid].chat-screen .app-shell:has(> #notice:empty) .chat-history {
-  margin-top: calc(-1 * var(--section-height, 58px));
-  padding-top: calc(10px + var(--section-height, 58px));
-  scroll-padding-top: var(--section-height, 58px);
+  margin-top: calc(-1 * var(--section-height, 52px));
+  padding-top: calc(10px + var(--section-height, 52px));
+  scroll-padding-top: var(--section-height, 52px);
 }
 :root[data-liquid].chat-screen .chat-history::after {
   content: "";
@@ -403,7 +408,7 @@
   :root[data-liquid]
     :is(
       #navigation,
-      .app-header,
+      .app-header :is(.section-title, .icon-button),
       .diary-top,
       .other-ui .chat-input-line,
       dialog[open]:not(.attachment-viewer, .lab-overlay:not(.lab-sheet))
@@ -459,7 +464,7 @@
 :root[data-liquid]
   :is(
     #navigation,
-    .app-header,
+    .app-header :is(.section-title, .icon-button),
     .diary-top,
     .other-ui .chat-input-line,
     dialog[open]
@@ -484,6 +489,7 @@
     button[data-primary]:not(:disabled),
   :root[data-liquid][data-elastic]
     :is(
+      .app-header :is(.section-title, .icon-button),
       .diary-toolbar .icon-button,
       .chat-new-message,
       .chat-input-line button
@@ -519,7 +525,7 @@
   }
   :root[data-liquid]
     [data-liquid-pull="surface"]:is(
-      .icon-button,
+      .icon-button:not(.app-header .icon-button),
       .date-button,
       .chat-send,
       .chat-icon,

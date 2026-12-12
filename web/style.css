@@ -93,8 +93,7 @@ b {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 15px 20px 10px;
-  gap: 12px;
+  gap: 8px;
 }
 .title-row {
   display: flex;
@@ -112,7 +111,6 @@ b {
   margin-bottom: 3px;
 }
 .app-header h1 {
-  font-size: 19px;
   letter-spacing: -0.5px;
   line-height: 1.3;
   overflow-wrap: anywhere;
@@ -1799,9 +1797,6 @@ dialog p {
   }
 }
 @media (max-width: 360px) {
-  .app-header {
-    padding: 13px 13px 9px;
-  }
   #main-content {
     padding-left: 13px;
     padding-right: 13px;
@@ -1832,12 +1827,6 @@ dialog p {
   .bottom-nav button {
     font-size: 10px;
   }
-  .header-actions {
-    gap: 0;
-  }
-  .app-header h1 {
-    font-size: 21px;
-  }
   .icon-button {
     width: 36px;
     height: 36px;
@@ -1849,36 +1838,60 @@ dialog p {
   padding-left: env(safe-area-inset-left);
   padding-right: env(safe-area-inset-right);
 }
-/* Keep the real controls in a single fixed layer. Preserve their original
-   inline positions when the glass rim is inset from the shell edges. */
+/* The fixed row reserves space but never paints a shared backdrop. */
 .app-header {
   position: fixed;
   z-index: 4;
   top: env(safe-area-inset-top);
   width: calc(
     min(100%, var(--shell-width)) - env(safe-area-inset-left) -
-      env(safe-area-inset-right) - 2 *
-      (var(--shell-border, 0px) + var(--header-inset, 0px))
+      env(safe-area-inset-right) - 2 * var(--shell-border, 0px)
   );
-  margin-inline: var(--header-inset, 0px);
-  padding: 8px calc(14px - var(--header-inset, 0px)) 6px;
-  min-height: 52px;
-  background: var(--bg);
+  padding: 4px 12px;
+  pointer-events: none;
 }
-.app-header .title-row > div {
+.app-header :is(.section-title, .icon-button) {
+  position: relative;
+  pointer-events: auto;
+  min-height: 44px;
+  border: 0;
+  border-radius: 999px;
+  background-color: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.app-header .section-title {
+  display: flex;
+  align-items: center;
   min-width: 0;
+  padding: 6px 15px;
+}
+.app-header .icon-button {
+  width: 44px;
+  height: 44px;
+  color: var(--ink);
+}
+.app-header .header-actions {
+  gap: 8px;
+}
+.app-header .header-actions:not(:has(> button:not([hidden]))) {
+  display: none;
+}
+.app-header h1 {
+  min-width: 0;
+  font-size: 18px;
+  text-wrap: balance;
+}
+.chat-screen .section-title:has(.chat-avatar) {
+  padding: 5px 14px 5px 5px;
 }
 html:not(.chat-screen) .app-shell:has(> #app-header:not([hidden])) {
-  padding-top: calc(env(safe-area-inset-top) + var(--section-height, 58px));
+  padding-top: calc(env(safe-area-inset-top) + var(--section-height, 52px));
 }
 html:not(.native-page, .chat-screen):has(#app-header:not([hidden])),
 html.native-page:not(.chat-screen):has(#app-header:not([hidden])) body {
   scroll-padding-top: calc(
-    env(safe-area-inset-top) + var(--section-height, 58px)
+    env(safe-area-inset-top) + var(--section-height, 52px)
   );
-}
-.app-header h1 {
-  font-size: 19px;
 }
 #main-content {
   padding-left: 14px;

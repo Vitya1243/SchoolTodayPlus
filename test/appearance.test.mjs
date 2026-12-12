@@ -142,6 +142,30 @@ test("continuous glass carries coverage through the centre and joins opposing ra
   }
 });
 
+test("header buttons are radial and meet the straight sides of a title capsule continuously", () => {
+  const sample = (width) => {
+    const { pixels } = lensPixels(width, 44, 999, 23, 41, "pill");
+    return (x, y) => {
+      const offset = (y * width + x) * 4;
+      return [...pixels.slice(offset, offset + 3)];
+    };
+  };
+  const button = sample(44);
+  const title = sample(132);
+  assert.equal(button(0, 0)[2], 0);
+  assert.ok(button(21, 6)[1] > 140);
+  for (let y = 0; y < 44; y++) {
+    for (let x = 0; x < 22; x++) {
+      const [dx, dy, coverage] = button(x, y);
+      assert.deepEqual(button(y, x), [dy, dx, coverage]);
+      assert.deepEqual(title(x, y), button(x, y));
+      assert.deepEqual(title(x + 110, y), button(x + 22, y));
+    }
+    assert.deepEqual(title(22, y), title(75, y));
+    assert.equal(title(75, y)[0], 128);
+  }
+});
+
 test("the lesson lens has continuous coverage without a rectangular inner mask", () => {
   const map = lensPixels(390, 300, [18, 18, 0, 0], 23, 41, "sheet");
   const sample = (x, y, channel = 2) =>

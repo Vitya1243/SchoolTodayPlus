@@ -443,6 +443,59 @@ test.describe("Liquid Glass at high pixel density", () => {
     await expect(page.locator("#workspace")).not.toHaveClass(/login-arrival/);
     const tabs = page.getByRole("navigation", { name: "Основні розділи" });
     const header = page.locator("#app-header");
+    const title = header.locator(".section-title");
+    const checkLenses = async (count) => {
+      await expect(header).not.toHaveAttribute("data-liquid-filter", /.+/);
+      await expect(header).toHaveCSS("backdrop-filter", "none");
+      await expect(header).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      const kind = browserName === "webkit" ? "pane" : "backdrop";
+      await expect(
+        header.locator('[data-liquid-filter="' + kind + '"]'),
+      ).toHaveCount(count);
+      const parts = await header.evaluate((node) =>
+        [...node.querySelectorAll("[data-liquid-filter]")].map((el) => {
+          const rect = el.getBoundingClientRect();
+          return {
+            x: rect.x,
+            right: rect.right,
+            w: rect.width,
+            h: rect.height,
+            r: parseFloat(getComputedStyle(el).borderRadius),
+            button: el.matches("button"),
+            filter: (
+              el.querySelector(":scope > .liquid-pane") || el
+            ).style.getPropertyValue("--liquid-optical-filter"),
+          };
+        }),
+      );
+      expect(new Set(parts.map((p) => p.filter)).size).toBe(count);
+      for (const [i, part] of parts.entries()) {
+        expect(part.h).toBe(44);
+        if (part.button) expect(part.w).toBe(44);
+        expect(part.r).toBeGreaterThanOrEqual(22);
+        if (i) expect(part.x - parts[i - 1].right).toBeGreaterThanOrEqual(7);
+      }
+    };
+    const pull = async (lens) => {
+      const box = await lens.boundingBox();
+      const x = box.x + box.width / 2,
+        y = box.y + box.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await expect(lens).toHaveAttribute("data-liquid-pressed", "");
+      await page.mouse.move(x, y + 58, { steps: 4 });
+      await expect
+        .poll(() =>
+          lens.evaluate((el) =>
+            parseFloat(getComputedStyle(el).getPropertyValue("--pull-sy")),
+          ),
+        )
+        .toBeGreaterThan(1.01);
+      await expect(header.locator("[data-liquid-pull]")).toHaveCount(1);
+      await expect(header.locator("[data-liquid-pressed]")).toHaveCount(1);
+      await page.mouse.up();
+      await expect(lens).not.toHaveAttribute("data-liquid-pull", /.+/);
+    };
     const boxes = () =>
       header.evaluate((node) =>
         [node.querySelector("h1"), node.querySelector(".header-actions")].map(
@@ -492,11 +545,9 @@ test.describe("Liquid Glass at high pixel density", () => {
       expect(await scroll(128)).toBe(128);
       expect(await boxes()).toEqual(original);
       await glass(true);
-      await expect(header).toHaveAttribute(
-        "data-liquid-filter",
-        browserName === "webkit" ? "pane" : "backdrop",
-      );
-      await expect(header).not.toHaveCSS("backdrop-filter", "none");
+      await checkLenses(2);
+      expect(panel.height).toBe(52);
+      expect((await title.boundingBox()).width).toBeLessThan(panel.width / 2);
       expect(await boxes()).toEqual(original);
       expect(await scroll(null)).toBe(128);
       expect((await view.boundingBox()).y).toBeCloseTo(start.y - 128, 1);
@@ -504,7 +555,26 @@ test.describe("Liquid Glass at high pixel density", () => {
         path: info.outputPath("section-header-" + i + ".png"),
         scale: "css",
       });
+      if (name === "Успішність") {
+        await scroll(0);
+        await page.getByRole("button", { name: /Біологія/ }).click();
+        await expect(header.locator("h1")).toHaveText("Біологія");
+        await expect(page.locator(".grade-list")).toBeVisible();
+        await checkLenses(3);
+        await page.screenshot({
+          path: info.outputPath("biology.png"),
+          scale: "css",
+        });
+        await pull(header.locator("#refresh"));
+        await pull(title);
+        await pull(header.locator("#back"));
+        await header.locator("#back").click();
+        await expect(header.locator("h1")).toHaveText(name);
+        await checkLenses(2);
+        await expect.poll(boxes).toEqual(original);
+      }
       if (name === "Інше") {
+        await pull(header.locator(".header-actions button:visible"));
         await header
           .getByRole("button", { name: "Сповіщення School Today" })
           .click();
@@ -519,10 +589,23 @@ test.describe("Liquid Glass at high pixel density", () => {
       await scroll(1e5);
       expect(await boxes()).toEqual(original);
       await glass(false);
-      await expect(header).not.toHaveAttribute("data-liquid-filter", /.+/);
+      await expect(
+        header.locator("[data-liquid-filter], .liquid-pane"),
+      ).toHaveCount(0);
       expect(await boxes()).toEqual(original);
       await scroll(0);
     }
+    await glass(true);
+    await page
+      .getByRole("button", { name: "Налаштування SchoolToday+" })
+      .click();
+    await expect(title).toHaveText(/Налаштування SchoolToday/);
+    await expect(header.locator("#refresh")).toBeHidden();
+    await checkLenses(2);
+    await page.screenshot({
+      path: info.outputPath("settings-header.png"),
+      scale: "css",
+    });
     // Text zoom and long nested titles must leave the first notice accessible.
     await header.locator("h1").evaluate((title) => {
       title.textContent = "Довгий заголовок розділу ".repeat(4);
@@ -544,6 +627,10 @@ test.describe("Liquid Glass at high pixel density", () => {
     await tabs.getByRole("button", { name: "Щоденник" }).click();
     await expect(header).toBeHidden();
     await expect(header.locator(".liquid-pane")).toHaveCount(0);
+    await expect(page.locator(".diary-top #refresh")).not.toHaveAttribute(
+      "data-liquid-filter",
+      /.+/,
+    );
     await expect(page.locator(".diary-top")).toHaveAttribute(
       "data-liquid-filter",
       /.+/,
@@ -2376,9 +2463,20 @@ test.describe("Liquid Glass at high pixel density", () => {
       )
       .toBeLessThan(0.1);
     await capture(page, info, "liquid-glass-custom");
-    const section = page.locator("#app-header");
-    await assertDisplacement(section, 57.6);
-    const headerBox = await section.boundingBox();
+    const section = page.locator("#app-header .section-title");
+    const checkBending = async (lens, amount, context) => {
+      await assertDisplacement(lens, amount);
+      const box = await lens.boundingBox();
+      const region = {
+        left: Math.ceil(box.x + 6),
+        top: Math.ceil(box.y + 4),
+        width: Math.floor(box.width - 12),
+        height: Math.floor(box.height - 8),
+      };
+      expect(await innerPanelDifference(lens, region), context).toBeGreaterThan(
+        0.015,
+      );
+    };
     await page.evaluate(() => {
       const probe = document.createElement("div");
       probe.id = "header-probe";
@@ -2387,17 +2485,12 @@ test.describe("Liquid Glass at high pixel density", () => {
       document.querySelector("#view").prepend(probe);
       window.scrollTo(0, 120);
     });
-    const sectionArea = {
-      left: Math.ceil(headerBox.x + 40),
-      top: Math.ceil(headerBox.y + 3),
-      width: Math.floor(headerBox.width - 80),
-      height: Math.floor(headerBox.height - 6),
-    };
-    if (!native) await expect(section.locator(".liquid-pane")).toBeVisible();
-    expect(
-      await innerPanelDifference(section, sectionArea),
-      "Section header bends the list",
-    ).toBeGreaterThan(0.015);
+    await checkBending(section, 57.6, "Title bends the subject list");
+    await checkBending(
+      page.locator("#refresh"),
+      57.6,
+      "Refresh bends the subject list",
+    );
     await page.evaluate(() => {
       window.scrollTo(0, 0);
       document.getElementById("header-probe").remove();
@@ -2492,8 +2585,12 @@ test.describe("Liquid Glass at high pixel density", () => {
     ).toBe(true);
     // The nested history extends behind the pinned title too. Check pixels
     // against the same frame with displacement bypassed on that lens alone.
-    const chatHeader = page.locator("#app-header");
-    await assertDisplacement(chatHeader);
+    const chatHeader = section;
+    await expect(chatHeader.locator(".chat-avatar")).toBeVisible();
+    await page.screenshot({
+      path: info.outputPath("chat-header.png"),
+      scale: "css",
+    });
     const topBox = await chatHeader.boundingBox();
     const band = page.locator(".chat-row").nth(14);
     await band.evaluate((row, top) => {
@@ -2511,16 +2608,8 @@ test.describe("Liquid Glass at high pixel density", () => {
         );
       })
       .toBe(true);
-    const sample = {
-      left: Math.ceil(topBox.x + 38),
-      top: Math.ceil(topBox.y + 4),
-      width: Math.floor(topBox.width - 76),
-      height: Math.floor(topBox.height - 8),
-    };
-    expect(
-      await innerPanelDifference(chatHeader, sample),
-      "Header bends the chat row",
-    ).toBeGreaterThan(0.015);
+    await checkBending(chatHeader, 72, "Title bends the chat row");
+    await checkBending(page.locator("#back"), 72, "Back bends the chat row");
     await band.evaluate((row) => {
       row.style.removeProperty("background");
       row.style.removeProperty("min-height");
