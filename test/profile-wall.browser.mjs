@@ -45,13 +45,14 @@ function answerSource() {
       ]
     : [];
   return `<div class="modal-content"><div class="modal-body">
-  <div class="outside-form"><div class="form-control" disabled>Виконай вправи 21–24 та поясни розв’язання.</div></div>
-  <div class="outside-form"><textarea name="HomeworkAnswer">${text}</textarea></div>
-  <form method="post" action="/PupilLesson/HomeworkAnswer">
+  <div class="form-group outside-form"><label class="control-label">Завдання</label><div class="form-control" disabled>Виконай вправи 21–24 та поясни розв’язання.</div></div>
+  <div class="form-group outside-form"><label class="control-label">Відповідь</label><textarea name="HomeworkAnswer">${text}</textarea></div>
+  <div class="form-group"><label class="control-label">Файли</label>
+  <form id="dropzone-area" method="post" action="/PupilLesson/HomeworkAnswer">
   <input type="hidden" name="HomeworkAnswer"><input type="hidden" name="RemovedFiles">
   <input type="hidden" name="__RequestVerificationToken" value="synthetic-only"></form>
-  <div id="dropzone-area"></div><button id="btnSaveHomeworkAnswer">Save</button>
-  </div></div><script>var myArray=${JSON.stringify(files)}; var options={paramName:"file"};</script>`;
+  </div><button id="btnSaveHomeworkAnswer">Save</button>
+  </div></div><script>var myArray=${JSON.stringify(files)}; var options={paramName:"file",maxFilesize:8,acceptedFiles:"image/*,.txt"}; function isValidAnswerOrFiles(){}</script>`;
 }
 let app, image, chatImage;
 let rejectedWrites = 0;
@@ -295,6 +296,9 @@ test.beforeAll(async () => {
         uploadedProfilePhoto = true;
         return html('<input type="hidden" name="IsValid" value="true">');
       }
+      if (lessonCase && url.pathname === "/PupilLesson/LessonView")
+        return html(`<div class="modal-content"><div class="modal-header"><h5 class="modal-title">Лінійні рівняння</h5><a class="btn-lesson-fullscreen" href="/PupilLesson/LessonFull?id=123">На весь екран</a></div>
+        <div class="modal-body"><div id="TabEditor" data-lesson-pages-viewer><p>Як переносити доданки</p><iframe class="note-video-clip" src="https://www.youtube.com/embed/example"></iframe></div></div></div>`);
       if (lessonCase && url.pathname === "/PupilLesson/HomeworkAnswer") {
         if (opts.method === "POST") {
           lessonCase.posts++;
@@ -348,6 +352,10 @@ test.beforeAll(async () => {
           lessonCase
             ? book
                 .replace("Викладач із прикладу", "Марта Приклад")
+                .replace(
+                  "Опрацюй тему та виконай вправи 21–24.",
+                  'Опрацюй тему та виконай вправи 21–24.<img src="https://schoolappweb.blob.core.windows.net/sample/task.jpg" alt="Приклад вправи">',
+                )
                 .replace("Викладач із прикладу", "Олена Нова")
             : book,
         );
@@ -497,11 +505,21 @@ test.describe("Liquid Glass at high pixel density", () => {
       const sheet = page.locator("#lesson-sheet");
       await page.locator(".lesson-tap").first().press("Enter");
       await expect(sheet).toBeVisible();
+      await expect(sheet.locator(".homework-photo img")).toBeVisible();
+      await sheet.locator(".homework-photo button").click();
+      await expect(
+        page.locator(".attachment-gallery[open] img").first(),
+      ).toBeVisible();
+      await page
+        .locator('.attachment-gallery [aria-label="Закрити фото"]')
+        .click();
+      await expect(page.locator(".attachment-gallery[open]")).toHaveCount(0);
       await capture(page, info, "lesson-plain");
       await page.evaluate(() => window.vTodayAppearance.setLiquidGlass(true));
       const contact = sheet.getByRole("button", { name: "Написати вчителю" });
       const filter = browserName === "webkit" ? "pane" : "backdrop";
-      await expect(contact).toHaveAttribute("data-liquid-filter", filter);
+      await expect(contact).not.toHaveAttribute("data-liquid-filter", filter);
+      await expect(sheet.locator(".lesson-initials")).toHaveCount(0);
       await expect(page.locator("#close-lesson")).toHaveAttribute(
         "data-liquid-filter",
         filter,
@@ -528,10 +546,40 @@ test.describe("Liquid Glass at high pixel density", () => {
       await page.getByRole("button", { name: "До уроку" }).click();
       await expect(sheet).toBeVisible();
       expect(messageWrites).toBe(writes);
+      await sheet.locator(".lesson-materials").click();
+      const reader = page.locator(".lesson-reader");
+      await expect(reader.locator("h2")).toHaveText("Лінійні рівняння");
+      await expect(reader.locator("a")).toHaveAttribute(
+        "href",
+        "https://www.youtube.com/watch?v=example",
+      );
+      await reader.getByRole("button", { name: "На весь екран" }).click();
+      await expect(reader.locator("dialog")).toContainText(
+        "Як переносити доданки",
+      );
+      await capture(page, info, "lesson-materials");
+      await reader.getByRole("button", { name: "Згорнути" }).click();
+      await expect(reader.locator("dialog")).toHaveCount(0);
+      await page.locator("#back").click();
+      await expect(sheet).toBeVisible();
       await sheet.locator(".lesson-answer").click();
       const editor = page.locator(".answer-editor");
       const input = editor.locator("textarea");
       await expect(input).toBeVisible();
+      const assignment = page.locator(".answer-screen > .source-document");
+      await expect(assignment).toContainText("Виконай вправи");
+      await expect(assignment.locator(".homework-photo img")).toBeVisible();
+      await expect(assignment).not.toContainText(/Завдання|Відповідь|Файли/);
+      await expect(editor.locator("input[type=file]")).toHaveAttribute(
+        "accept",
+        "image/*,.txt",
+      );
+      await input.fill("1");
+      await editor.locator(".answer-submit").click();
+      await expect(editor.locator(".answer-status-line")).toContainText(
+        "5 літер",
+      );
+      expect(lessonCase.posts).toBe(0);
       await input.fill("Отримала x = 7.");
       const size = page.viewportSize();
       await page.setViewportSize({ ...size, height: size.height - 315 });
@@ -539,6 +587,15 @@ test.describe("Liquid Glass at high pixel density", () => {
       await expect(input).toBeInViewport();
       await page.setViewportSize(size);
       const file = editor.locator("input[type=file]");
+      await file.setInputFiles({
+        name: "unsupported.bin",
+        mimeType: "application/octet-stream",
+        buffer: Buffer.from("test"),
+      });
+      await expect(editor.locator(".answer-status-line")).toContainText(
+        "формат файлу",
+      );
+      await expect(editor.locator(".answer-file-open")).toHaveCount(0);
       await file.setInputFiles({
         name: "Розв’язання.txt",
         mimeType: "text/plain",

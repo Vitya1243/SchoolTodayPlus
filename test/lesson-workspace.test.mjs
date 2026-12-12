@@ -4,7 +4,10 @@ import { parseDocument, Resources } from "../src/document.mjs";
 import { SchoolClient } from "../src/school-client.mjs";
 import { teacherRecipient, recipientValues } from "../web/recipients.js";
 import { formNodes } from "../web/ui.js";
-import { answerMatches } from "../web/homework-answer.js";
+import { inlineAttachments } from "../web/attachment-model.js";
+import { parseDaybook } from "../src/student-view.mjs";
+import { daybookFixture } from "./student-fixtures.mjs";
+import { answerMatches, meaningfulAnswer } from "../web/homework-answer.js";
 
 const teacher = { value: "21", label: "Мар’яна Зразкова" };
 function directory(options, category = "teachers", method = "GET") {
@@ -110,4 +113,115 @@ test("closed answers stay readable without a write form or active markup", () =>
     assert.deepEqual(formNodes(model.tree), []);
     assert.match(JSON.stringify(model.tree), /Текст <img>/);
   }
+});
+
+function documentFor(path, body, head = "", scripts = "") {
+  const client = new SchoolClient();
+  client.ownPupil = "123";
+  return parseDocument(
+    `<div class="modal-content"><div class="modal-header">${head}</div><div class="modal-body">${body}</div></div>${scripts}`,
+    {
+      url: "https://school-today.com/PupilLesson/" + path,
+      resources: new Resources(client),
+      ownPupil: "123",
+    },
+  );
+}
+
+test("answer editor keeps the assignment, limits, deadline and saved work separate", () => {
+  const model = documentFor(
+    "HomeworkAnswer",
+    `<div class="form-group outside-form"><label class="control-label">Завдання</label>
+  <div class="form-control" disabled>Вправа 4<img src="https://schoolappweb.blob.core.windows.net/test/one.jpg"></div></div>
+  <div class="form-group outside-form"><label class="control-label">Термін</label><input disabled class="form-control" value="До середи"></div>
+  <div class="alert">Перевір результат</div>
+  <div class="form-group outside-form"><label class="control-label">Відповідь</label><textarea name="HomeworkAnswer">Моє розв’язання</textarea></div>
+  <div class="form-group"><label class="control-label">Файли</label><form method="POST" id="dropzone-area"><input type="hidden" name="HomeworkAnswer"><input type="hidden" name="RemovedFiles"></form></div>
+  <button id="btnSaveHomeworkAnswer">Зберегти</button>`,
+    "",
+    `<script>
+  var myArray=[{id:"file1",name:"one.txt",path:"https://schoolappweb.blob.core.windows.net/test/one.txt"}];
+  const options={paramName:"file",acceptedFiles:"image/*,.txt", maxFilesize:8};
+  function isValidAnswerOrFiles(){}
+  </script>`,
+  );
+  const tree = JSON.stringify(model.tree);
+  assert.doesNotMatch(tree, /"value":"(Завдання|Відповідь|Файли)"/);
+  for (const text of [
+    "Вправа 4",
+    "До середи",
+    "Перевір результат",
+    "Моє розв’язання",
+  ])
+    assert.equal(tree.split(text).length, 2);
+  const [editor] = formNodes(model.tree);
+  assert.deepEqual(editor.answerRules, { meaningfulText: true, maxMiB: 8 });
+  assert.equal(
+    editor.fields.find((f) => f.type === "file").accept,
+    "image/*,.txt",
+  );
+  const files = inlineAttachments({ homework: model });
+  assert.equal(files.find((x) => !x.answerFileId).mediaType, "image");
+  assert.equal(files.find((x) => x.answerFileId === "file1").label, "one.txt");
+  assert.equal(meaningfulAnswer("<b>я</b> 12!"), false);
+  assert.equal(meaningfulAnswer("це 14"), true);
+  assert.equal(meaningfulAnswer("ґіїє2"), true);
+  assert.equal(meaningfulAnswer("1234"), false);
+});
+
+test("lesson reader only exposes the source topic, material and safe video links", () => {
+  const model = documentFor(
+    "LessonView",
+    `<hr><div id="TabEditor" data-lesson-pages-viewer>
+ <p>Пояснення</p><a href="https://example.invalid/topic">Посилання</a>
+ <iframe class="note-video-clip" src="https://www.youtube.com/embed/abc"></iframe>
+ <iframe class="note-video-clip" src="javascript:alert(1)"></iframe>
+ <iframe src="https://example.invalid/untrusted"></iframe></div>`,
+    '<h5 class="modal-title">Рівняння</h5><a class="btn-lesson-fullscreen" href="/PupilLesson/LessonFull?id=1">На весь екран</a>',
+  );
+  assert.deepEqual(model.lessonMaterial, {
+    title: "Рівняння",
+    fullscreen: true,
+  });
+  assert.equal(model.metadata.unsupportedControls, 0);
+  const tree = JSON.stringify(model.tree);
+  assert.match(tree, /Пояснення/);
+  assert.match(tree, /youtube.com\/watch\?v=abc/);
+  assert.doesNotMatch(
+    tree,
+    /iframe|javascript|untrusted|На весь екран|LessonFull/,
+  );
+  const empty = documentFor(
+    "LessonView",
+    '<div id="TabEditor"></div>',
+    '<h5 class="modal-title">Тема</h5>',
+  );
+  assert.deepEqual(empty.lessonMaterial, { title: "Тема", fullscreen: false });
+});
+
+test("a next-lesson action never takes the place of the current reply", () => {
+  const client = new SchoolClient();
+  client.ownPupil = "123";
+  const resources = new Resources(client);
+  const action = (n) =>
+    `<button class="btnAnswer" data-url="/PupilLesson/HomeworkAnswer?id=${n}">Відповісти</button>`;
+  const html = daybookFixture(undefined, true)
+    .replace("Наступна вправа", action(1))
+    .replace("на сьогодні</div>", "на сьогодні</div>" + action(2));
+  const lesson = parseDaybook(html, {
+    resources,
+    ownPupil: "123",
+    url: "https://school-today.com/PupilDaybook",
+  }).days[0].lessons[0];
+  assert.equal(
+    new URL(resources.get(lesson.answer.id).url).searchParams.get("id"),
+    "2",
+  );
+  assert.deepEqual(lesson.homeworkAttachments, [lesson.answer.id]);
+  const onlyNext = parseDaybook(html.replace(action(2), ""), {
+    resources,
+    ownPupil: "123",
+    url: "https://school-today.com/PupilDaybook",
+  }).days[0].lessons[0];
+  assert.equal(onlyNext.answer, null);
 });

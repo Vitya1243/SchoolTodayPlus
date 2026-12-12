@@ -177,7 +177,17 @@ export function parseDaybook(html, options) {
                 .filter((a) => a.value)
             : [];
           const attendance = parseAttendance($, q);
-          const answer = q.find(".btnAnswer[data-url]").first();
+          const blocks = sourceHomeworkBlocks($, q);
+          const current = blocks.find((part) => part.direction === "current");
+          // A split lesson can offer independent replies. A single legacy
+          // action outside the column belongs to the lesson as a whole.
+          const buttons = q.find(".btnAnswer[data-url]");
+          const standalone =
+            buttons.length === 1 && !buttons.closest(".homework-column").length;
+          const answer =
+            current?.legacy || standalone
+              ? buttons.first()
+              : current?.block.find(".btnAnswer[data-url]").first() || $();
           const answerLink = readLink(
             $,
             answer,
@@ -219,13 +229,16 @@ export function parseDaybook(html, options) {
               field.options?.find((o) => o.selected)?.value ?? field.value,
             ])
             .sort(([a], [b]) => a.localeCompare(b));
-          lesson.homeworkAssignments = sourceHomeworkBlocks($, q).map(
+          lesson.homeworkAssignments = blocks.map(
             ({ direction, block, legacy }) => ({
               direction,
               homework: fragment($, block, options),
               homeworkAttachments: [
                 ...new Set(
-                  (legacy ? q : block)
+                  (legacy || (direction === "current" && standalone)
+                    ? q
+                    : block
+                  )
                     .find(".btnAnswer[data-url]")
                     .toArray()
                     .map(

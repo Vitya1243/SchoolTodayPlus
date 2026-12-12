@@ -162,10 +162,21 @@ export function adaptSourceForms($, url) {
       $("#dropzone-area").length
     ) {
       form.attr("enctype", "multipart/form-data");
+      const maxMiB = Number(
+        scripts.match(/\bmaxFilesize\s*:\s*(\d+)\s*[,}]/)?.[1],
+      );
+      const accept = scripts.match(
+        /\bacceptedFiles\s*:\s*['"]([\w.*/, +\-]+)['"]/,
+      )?.[1];
+      form[0].answerRules = {
+        meaningfulText: /function\s+isValidAnswerOrFiles\s*\(/.test(scripts),
+        maxMiB: maxMiB > 0 && maxMiB < 24 ? maxMiB : undefined,
+      };
       form.append(
         $("<input>").attr({
           type: "file",
           name: "file",
+          accept: accept || "",
           multiple: "multiple",
           "aria-label": "Файли відповіді",
           "data-indexed-upload": "true",

@@ -9,6 +9,7 @@ import { AppError } from "./errors.mjs";
 import * as cheerio from "cheerio";
 import {
   MESSENGER_VERSION,
+  messageThreadUrl,
   parseMessages,
   ownMessageSender,
   parseMessageOperation,
@@ -544,6 +545,11 @@ export class Features {
     const result = await s.cache.load(
       "resource:" +
         id +
+        (["/PupilLesson/LessonView", "/PupilLesson/HomeworkAnswer"].includes(
+          new URL(r.url).pathname,
+        )
+          ? ":lesson-content-v2"
+          : "") +
         (new URL(r.url).pathname === "/Course/Item" ? ":course-lazy-v1" : "") +
         (new URL(r.url).pathname === "/PupilDaybook" ? ":homework-v2" : "") +
         (["/Messages", "/Messages/LoadMore"].includes(new URL(r.url).pathname)
@@ -671,6 +677,20 @@ export class Features {
       );
       if (p.customType !== undefined)
         url.searchParams.set("IsCustomPeriod", String(type === p.customType));
+    }
+    // School Today repeats senderID in a hidden field after recipientID.
+    // Register the same GET as the composer, regardless of form field order.
+    if (
+      url.pathname === "/Messages" &&
+      url.searchParams.size === 2 &&
+      url.searchParams.has("senderID") &&
+      url.searchParams.has("recipientID")
+    ) {
+      const sender = url.searchParams.get("senderID");
+      const recipient = url.searchParams.get("recipientID");
+      if (!/^\d+$/.test(sender) || !/^[1-9]\d*$/.test(recipient))
+        throw new AppError("filter-value-not-offered", 403);
+      url.search = new URL(messageThreadUrl(sender, recipient), url).search;
     }
     const navigationResourceId = s.resources.add(url.href, {
       kind: "page",

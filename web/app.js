@@ -15,7 +15,7 @@ import {
 } from "./mobile.js";
 import { resolveGradeLink } from "./grade-links.js";
 import { createAttachments } from "./attachments.js";
-import { legacyHomework } from "./attachment-model.js";
+import { inlineAttachments, legacyHomework } from "./attachment-model.js";
 import { mountPushSettings, syncPushAccount, clearPushDevice } from "./push.js";
 import { settingsTitles, mountSettings } from "./settings.js";
 import { activitySession } from "./activity.js";
@@ -1964,6 +1964,18 @@ async function warmAttachments(version) {
     }
   }
 }
+// Some teacher photos are only in the corresponding daybook block.
+function assignmentFiles(id) {
+  for (const { result } of [...memory.views.values()].reverse()) {
+    if (result.value.kind !== "daybook") continue;
+    for (const day of result.value.days)
+      for (const lesson of day.lessons)
+        for (const part of lesson.homeworkAssignments || [])
+          if (part.homeworkAttachments?.includes(id))
+            return inlineAttachments(part);
+  }
+  return [];
+}
 function display(
   result,
   {
@@ -2041,6 +2053,7 @@ function display(
   }
   const subject = result.value.subjects?.find((s) => s.key === current.subject);
   const title =
+    (result.value.lessonMaterial ? "Деталі уроку" : null) ||
     (current.context === "answer" || result.value.homeworkAnswer
       ? "Відповідь"
       : null) ||
@@ -2098,6 +2111,10 @@ function display(
       ? cached.node
       : renderMobile(result.value, actions, {
           ...current,
+          assignmentFiles:
+            current.context === "answer"
+              ? assignmentFiles(current.id)
+              : undefined,
           session,
           accountClass,
           showWeekends: preferences.showWeekends,
@@ -2459,7 +2476,18 @@ async function lessonDestination(lesson, kind) {
   let target;
   if (kind === "teacher") {
     const inbox = { type: "section", id: "messages", primary: "other" };
-    const result = await readTarget(inbox, true);
+    const cachedInbox = memory.get(inbox);
+    const saved = cachedInbox?.result;
+    const age = Date.now() - Date.parse(saved?.updatedAt);
+    const result =
+      saved &&
+      !cachedInbox.offline &&
+      !saved.stale &&
+      age >= 0 &&
+      age < memory.ttl &&
+      saved.value.contactFilters?.length
+        ? saved
+        : await readTarget(inbox);
     if (!active()) return;
     if (result.stale || result.value.kind !== "messages") throw Error();
     const choice = teacherRecipient(result.value, lesson.teacher);
@@ -2491,6 +2519,16 @@ async function lessonDestination(lesson, kind) {
       };
       memory.put(target, result);
     }
+  } else if (kind === "materials") {
+    target = {
+      type: "resource",
+      id: lesson.details.id,
+      primary: primaryFor(route),
+      fromLesson: true,
+      context: "lesson-material",
+    };
+    if (!offline && navigator.onLine && !memory.get(target))
+      await readTarget(target);
   } else {
     target = {
       type: "resource",

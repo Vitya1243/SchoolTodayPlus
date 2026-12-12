@@ -214,7 +214,13 @@ export function parseDocument(
       ).length
     ) {
       closedAnswer = true;
-      editor.replaceWith($("<p>").text(editor.val()));
+      const reply = $("<section>");
+      if (editor.val()?.trim())
+        reply.append(
+          $("<strong>").text("Моя відповідь"),
+          $("<p>").text(editor.val()),
+        );
+      editor.replaceWith(reply);
     }
   }
   if (
@@ -247,6 +253,67 @@ export function parseDocument(
   if (!root.length) root = $("main").first();
   if (!root.length) root = $(".modal-content").first();
   if (!root.length) root = $("body");
+  const lessonView =
+    interactive && new URL(url).pathname === "/PupilLesson/LessonView";
+  const modal =
+    !homeworkAnswer && !lessonView
+      ? $()
+      : root.is(".modal-content")
+        ? root
+        : root.find(".modal-content").first();
+  const body = modal.children(".modal-body").first();
+  if (homeworkAnswer && body.length) {
+    root = body;
+    // The source keeps its editor outside the upload form. adaptSourceForms
+    // already bound it to that form. Preserve deadlines and validation alerts.
+    root
+      .find(
+        ".form-group > label.control-label, .outside-form > label.control-label",
+      )
+      .each((_, label) => {
+        if (/^(Завдання|Відповідь|Файли)\s*:?$/i.test($(label).text().trim()))
+          $(label).remove();
+      });
+    root
+      .find(".outside-form input.form-control:disabled:not([type=hidden])")
+      .each((_, input) => {
+        $(input).replaceWith($("<span>").text($(input).val()));
+      });
+  }
+  let lessonMaterial;
+  const viewer = lessonView
+    ? body.find("#TabEditor,[data-lesson-pages-viewer]")
+    : $();
+  if (viewer.length) {
+    root = body;
+    root.children("hr").remove();
+    lessonMaterial = {
+      title: modal.find(".modal-header .modal-title").first().text().trim(),
+      fullscreen: !!modal.find(".modal-header .btn-lesson-fullscreen[href]")
+        .length,
+    };
+    // Keep video playback external. Never execute embedded material.
+    viewer.find("iframe.note-video-clip[src]").each((i, frame) => {
+      const href = externalUrl($(frame).attr("src"), url);
+      if (!href) return;
+      const link = new URL(href);
+      if (link.protocol !== "https:" || link.origin === SCHOOL_ORIGIN) return;
+      const youtube =
+        ["youtube.com", "www.youtube.com", "www.youtube-nocookie.com"].includes(
+          link.hostname,
+        ) && link.pathname.match(/^\/embed\/([\w-]+)$/);
+      $(frame).replaceWith(
+        $("<a>")
+          .attr(
+            "href",
+            youtube ? "https://www.youtube.com/watch?v=" + youtube[1] : href,
+          )
+          .text(
+            "Переглянути відео " + (i + 1) + (youtube ? " на YouTube" : ""),
+          ),
+      );
+    });
+  }
   const handle = (value, kind, label) => {
     try {
       const absolute = new URL(value, url);
@@ -275,6 +342,7 @@ export function parseDocument(
     const q = $(e);
     if (
       !interactive ||
+      lessonMaterial ||
       q.closest(
         ".message-content,.badge-message,.st-editor-content,.summernote-content,[data-user-content]",
       ).length
@@ -375,6 +443,9 @@ export function parseDocument(
       id,
       method,
       fields: editable,
+      ...(homeworkAnswer && e.answerRules
+        ? { answerRules: e.answerRules }
+        : {}),
       buttons: buttons.length
         ? buttons
         : [
@@ -633,6 +704,7 @@ export function parseDocument(
   return {
     kind: "document",
     ...(homeworkAnswer ? { homeworkAnswer: true } : {}),
+    ...(lessonMaterial ? { lessonMaterial } : {}),
     title,
     tree,
     metadata,

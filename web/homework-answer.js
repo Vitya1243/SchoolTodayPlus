@@ -100,12 +100,41 @@ export function answerMatches(before, model, values, uploads) {
   );
 }
 
+// School Today's editor permits a short reply when it contains two words,
+// or when the answer includes a new or retained file.
+export function meaningfulAnswer(value) {
+  const words = String(value || "")
+    .replace(/<[^>]*>/g, " ")
+    .split(/\s+/)
+    .map((word) => (word.match(/[A-Za-zА-Яа-яЁёІіЇїЄєҐґ0-9]/g) || []).length);
+  return (
+    words.reduce((a, b) => a + b, 0) >= 5 ||
+    words.filter((n) => n >= 2).length >= 2
+  );
+}
+function accepted(file, accept) {
+  return (
+    !accept ||
+    accept
+      .toLowerCase()
+      .split(",")
+      .some((part) => {
+        const item = part.trim();
+        if (!item) return false;
+        if (item.startsWith(".")) return file.name.toLowerCase().endsWith(item);
+        return item.endsWith("/*")
+          ? file.type.startsWith(item.slice(0, -1))
+          : file.type === item;
+      })
+  );
+}
 export function answerForm(definition, actions, field, formValues) {
   const form = el("form", undefined, "answer-editor");
   form.dataset.operation = "write";
   form.addEventListener("submit", (e) => e.preventDefault());
   const controls = el("fieldset");
   const editor = textarea(definition);
+  const rules = definition.answerRules || {};
   const existing = !!editor?.value?.trim() || savedFiles(definition).length > 0;
   const legend = el("legend", existing ? "Моя відповідь" : "Твоя відповідь");
   const note = el("p", "", "answer-status-line");
@@ -152,6 +181,7 @@ export function answerForm(definition, actions, field, formValues) {
     } else if (f.type === "file") {
       const picker = field(f).querySelector("input");
       picker.hidden = true;
+      if (f.accept) picker.accept = f.accept;
       picker.required = false;
       picker.setAttribute("aria-label", f.label || "Вибір файлів");
       const add = round("paperclip", "Додати вкладення", () => picker.click());
@@ -162,6 +192,16 @@ export function answerForm(definition, actions, field, formValues) {
         const combined = [...files.map((i) => i.file), ...picked];
         if (!f.multiple && files.some((i) => i.field === f.name))
           return show("Спочатку прибери вибраний файл.", true);
+        if (picked.some((i) => !accepted(i, f.accept)))
+          return show("School Today не підтримує цей формат файлу.", true);
+        if (
+          rules.maxMiB &&
+          picked.some((i) => i.size > rules.maxMiB * 1024 * 1024)
+        )
+          return show(
+            "Максимальний розмір файлу — " + rules.maxMiB + " МБ.",
+            true,
+          );
         if (combined.some((i) => !i.size))
           return show("Порожній файл неможливо надіслати.", true);
         if (
@@ -169,7 +209,12 @@ export function answerForm(definition, actions, field, formValues) {
           combined.some((i) => i.size > 25_000_000) ||
           combined.reduce((sum, i) => sum + i.size, 0) > 29_000_000
         )
-          return show("До 5 файлів, до 25 МБ кожен і до 29 МБ разом.", true);
+          return show(
+            "До 5 файлів, до " +
+              (rules.maxMiB || 25) +
+              " МБ кожен і до 29 МБ разом.",
+            true,
+          );
         files.push(...picked.map((file) => ({ field: f.name, file })));
         show("");
         draw();
@@ -235,6 +280,19 @@ export function answerForm(definition, actions, field, formValues) {
           )
         )
           return show("У відповіді немає змін.");
+        if (
+          rules.meaningfulText &&
+          editor &&
+          !files.length &&
+          !savedFiles(definition).some(
+            (file) => ![values.RemovedFiles || []].flat().includes(file.value),
+          ) &&
+          !meaningfulAnswer(values.HomeworkAnswer)
+        )
+          return show(
+            "Введи 5 літер або цифр, два слова від 2 символів кожне чи додай файл.",
+            true,
+          );
         controls.disabled = true;
         form.setAttribute("aria-busy", "true");
         show(files.length ? "Завантажуємо вкладення…" : "Готуємо відповідь…");

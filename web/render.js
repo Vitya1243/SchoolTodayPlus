@@ -168,6 +168,7 @@ export function render(
   root.className = model.kind + "-view";
   const attachment = (node) => {
     const view = actions.attachment(node);
+    if (answer || model.lessonMaterial) view.prepareThumbnail?.(85, "detail");
     if (attachmentKey)
       view.dataset.inlineAttachmentKey = attachmentKey + "|" + node.id;
     return view;
@@ -199,6 +200,13 @@ export function render(
     return b;
   };
   function node(n) {
+    if (
+      answer &&
+      actions.attachment &&
+      !n.answerFileId &&
+      (n.type === "image" || (n.type === "link" && n.kind === "file"))
+    )
+      return document.createTextNode("");
     if (attachments === "hidden" && n.type === "image")
       return document.createTextNode("");
     if (n.type === "text") return document.createTextNode(n.value || "");
@@ -496,7 +504,12 @@ export function render(
   } else if (model.kind === "document") {
     root.className = "source-document";
     for (const n of model.tree || []) root.append(node(n));
-    if (!root.textContent.trim() && !root.querySelector("img"))
+    if (
+      !answer &&
+      !model.lessonMaterial &&
+      !root.textContent.trim() &&
+      !root.querySelector("img")
+    )
       root.append(element("p", "Джерело повернуло порожній вміст."));
     if (model.metadata?.unsupportedControls) {
       const p = element(

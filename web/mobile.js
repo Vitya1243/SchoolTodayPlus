@@ -1,5 +1,7 @@
 import {
   homeworkHasText,
+  inlineAttachments,
+  fileKey,
   homeworkParts,
   homeworkAttachmentKey,
   legacyHomework,
@@ -595,11 +597,13 @@ export function renderLesson(
   const feedback = detail && el("p", "", "lesson-feedback");
   const destination = (kind, control) => async () => {
     if (card.hasAttribute("aria-busy")) return;
-    if (!actions.lessonDestination) return actions.resource(lesson.answer.id);
+    if (!actions.lessonDestination)
+      return actions.resource(
+        kind === "materials" ? lesson.details.id : lesson.answer.id,
+      );
     card.setAttribute("aria-busy", "true");
     control.setAttribute("aria-busy", "true");
-    feedback.textContent =
-      kind === "teacher" ? "Шукаємо вчителя…" : "Завантажуємо відповідь…";
+    feedback.textContent = "";
     try {
       await actions.lessonDestination(lesson, kind);
       feedback.textContent = "";
@@ -607,50 +611,45 @@ export function renderLesson(
       feedback.textContent =
         kind === "teacher"
           ? "Не вдалося відкрити список одержувачів. Спробуй ще раз."
-          : "Відповідь недоступна. Перевір з’єднання і спробуй ще раз.";
+          : "Не вдалося завантажити матеріали. Спробуй ще раз.";
     } finally {
       card.removeAttribute("aria-busy");
       control.removeAttribute("aria-busy");
     }
   };
-  if (detail) {
-    const meta = el("div", undefined, "lesson-detail-meta");
-    if (lesson.number)
-      meta.append(
-        el("span", "Урок " + lesson.number.replace(/урок/iu, "").trim()),
-      );
-    if (lesson.start)
-      meta.append(
-        icon("clock"),
-        el(
-          "span",
-          lesson.start +
-            (lesson.end && lesson.end !== lesson.start ? "–" + lesson.end : ""),
-        ),
-      );
-    if (/^\d{4}-\d{2}-\d{2}$/.test(date))
-      meta.append(el("span", dateLabel(date), "lesson-date"));
-    if (meta.children.length) card.append(meta);
-    if (lesson.teacher) {
-      const teacher = el("div", undefined, "lesson-detail-teacher");
-      const avatar = el("span", initials(lesson.teacher), "lesson-initials");
-      avatar.setAttribute("aria-hidden", "true");
-      const copy = el("div");
-      copy.append(el("small", "Викладач"), el("strong", lesson.teacher));
-      teacher.append(avatar, copy);
-      if (!lesson.personal && actions.lessonDestination) {
-        const contact = button("", null, "glass-control lesson-contact");
-        delete contact.dataset.read;
-        contact.title = "Написати вчителю";
-        contact.setAttribute("aria-label", contact.title);
-        contact.append(icon("message"));
-        contact.addEventListener("click", destination("teacher", contact));
-        teacher.append(contact);
-      }
-      card.append(teacher);
-    }
-    feedback.setAttribute("role", "status");
-    card.append(feedback);
+  if (detail)
+    card.append(
+      el(
+        "p",
+        [
+          lesson.number
+            ? "Урок " + lesson.number.replace(/урок/iu, "").trim()
+            : "",
+          lesson.start
+            ? lesson.start +
+              (lesson.end && lesson.end !== lesson.start
+                ? "–" + lesson.end
+                : "")
+            : "",
+          /^\d{4}-\d{2}-\d{2}$/.test(date) ? dateLabel(date) : "",
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        "lesson-detail-meta",
+      ),
+    );
+  if (detail && lesson.teacher) {
+    const teacher = el("div", undefined, "lesson-detail-teacher");
+    if (!lesson.personal && actions.lessonDestination) {
+      const contact = button(lesson.teacher, null, "lesson-contact");
+      contact.setAttribute("aria-label", "Написати вчителю");
+      contact.title = "Написати вчителю";
+      contact.append(icon("message"));
+      contact.addEventListener("click", destination("teacher", contact));
+      delete contact.dataset.read;
+      teacher.append(contact);
+    } else teacher.textContent = lesson.teacher;
+    card.append(teacher);
   }
   if (lesson.personal) card.classList.add("personal-card");
   if (!detail) {
@@ -713,10 +712,8 @@ export function renderLesson(
             : undefined,
         ),
       );
-      if (detail)
-        item.append(
-          el("span", grade.type || "Оцінка", "lesson-assessment-type"),
-        );
+      if (detail && grade.type)
+        item.append(el("span", grade.type, "lesson-assessment-type"));
       grades.append(item);
     }
     if (attendance) grades.append(attendance);
@@ -743,8 +740,7 @@ export function renderLesson(
       el("span", lesson.personal ? "Нотатки" : "Тема", "field-caption"),
       render(lesson.topic, actions, { fileAttachments: detail }),
     );
-    if (detail && right.children.length) head.prepend(topic);
-    else card.append(topic);
+    card.append(topic);
   }
   const showNext = actions.showNextHomework?.() !== false;
   const homeworkLesson =
@@ -838,13 +834,13 @@ export function renderLesson(
   }
   if (foot.children.length) card.append(foot);
   if (detail)
-    for (const grade of [...assessments].reverse()) {
+    for (const grade of assessments) {
       if (grade.comment || grade.description) {
         const note = el("div", undefined, "lesson-grade-note");
         note.append(el("h4", `${grade.type || "Оцінка"} · ${grade.value}`));
         if (grade.description) note.append(el("p", grade.description));
         if (grade.comment) note.append(el("p", grade.comment));
-        head.after(note);
+        card.append(note);
       }
     }
   if (!detail) {
@@ -881,22 +877,23 @@ export function renderLesson(
     const reply = button(
       lesson.hasAnswer ? "Переглянути відповідь" : "Відповісти",
       null,
-      "lesson-answer",
+      "text-button lesson-answer",
     );
-    reply.prepend(icon(lesson.hasAnswer ? "checkDouble" : "send"));
     reply.addEventListener("click", destination("answer", reply));
     links.append(reply);
   }
   if (lesson.details) {
     const details = button(
       "Деталі уроку",
-      () => actions.resource(lesson.details.id),
-      "lesson-materials",
+      null,
+      "text-button lesson-materials",
     );
-    details.prepend(icon("daybook"));
+    details.addEventListener("click", destination("materials", details));
     links.append(details);
   }
   if (links.children.length) card.append(links);
+  feedback.setAttribute("role", "status");
+  card.append(feedback);
   return card;
 }
 function renderPerformance(model, actions, { subject: key } = {}) {
@@ -1096,7 +1093,84 @@ function renderSecondary(model, actions, options) {
   prepare();
   return root;
 }
+function lessonMaterials(model, actions) {
+  const page = el("article", undefined, "lesson-reader");
+  const { title, fullscreen } = model.lessonMaterial;
+  const header = el("header");
+  header.append(el("h2", title || "Матеріали уроку"));
+  page.append(header);
+  const content = render(model, actions, { attachments: true });
+  if (
+    !content.textContent.trim() &&
+    !content.querySelector("img,button,video,audio,table")
+  ) {
+    page.append(el("p", "Додаткових матеріалів немає.", "muted"));
+    return page;
+  }
+  page.append(content);
+  if (fullscreen) {
+    const expand = button(
+      "На весь екран",
+      () => {
+        const dialog = el(
+          "dialog",
+          undefined,
+          "attachment-viewer material-reader",
+        );
+        const bar = el("header", undefined, "attachment-viewer-header");
+        bar.append(
+          el("strong", title || "Матеріали уроку"),
+          button("Згорнути", () => dialog.close(), "text-button"),
+        );
+        dialog.setAttribute("aria-label", "Матеріали уроку");
+        const scroll = window.scrollY;
+        dialog.append(bar, content);
+        page.append(dialog);
+        const close = () => dialog.close();
+        window.addEventListener("popstate", close, { once: true });
+        dialog.addEventListener(
+          "close",
+          () => {
+            window.removeEventListener("popstate", close);
+            page.append(content);
+            dialog.remove();
+            content.scrollTop = 0;
+            if (page.isConnected) {
+              expand.focus({ preventScroll: true });
+              window.scrollTo({ top: scroll, behavior: "instant" });
+            }
+          },
+          { once: true },
+        );
+        dialog.showModal();
+      },
+      "text-button",
+    );
+    header.append(expand);
+  }
+  return page;
+}
+
+function assignmentGallery(content, model, actions, extra = []) {
+  if (!actions.attachment) return;
+  const files = new Map();
+  for (const file of [...inlineAttachments({ homework: model }), ...extra])
+    if (!file.answerFileId && !files.has(fileKey(file)))
+      files.set(fileKey(file), file);
+  if (!files.size) return;
+  const list = el("div", undefined, "homework-file-list attachment-grid");
+  const group = [...files.values()];
+  for (const file of group) {
+    const node = actions.attachment(file, group);
+    list.append(node);
+    node.prepareThumbnail?.(85, "detail");
+  }
+  content.append(list);
+}
+
 export function renderMobile(model, actions, options = {}) {
+  if (model.kind === "document" && model.lessonMaterial)
+    return lessonMaterials(model, actions);
   if (
     model.kind === "document" &&
     (options.context === "answer" || model.homeworkAnswer)
@@ -1120,6 +1194,7 @@ export function renderMobile(model, actions, options = {}) {
       }
     }
     for (const editor of editors) editor.remove();
+    assignmentGallery(content, model, actions, options.assignmentFiles);
     const caption = el("header", undefined, "answer-caption");
     caption.append(
       icon("daybook"),

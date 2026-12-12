@@ -37,7 +37,7 @@ const hidden = (name, value) => ({
   type: "hidden",
   hidden: true,
 });
-const messageThreadUrl = (sender, recipient) =>
+export const messageThreadUrl = (sender, recipient) =>
   "/Messages?senderID=" + sender + "&recipientID=" + recipient;
 
 export function parseMessageOperation(html, options) {
