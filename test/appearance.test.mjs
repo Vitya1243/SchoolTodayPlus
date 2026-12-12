@@ -5,7 +5,7 @@ import { runInNewContext } from "node:vm";
 import { randomUUID } from "node:crypto";
 import { displacement, lensPixels } from "../web/liquid-optics.js";
 
-import { spring } from "../web/liquid-motion.js";
+import { spring, lensShape, pullAmount } from "../web/liquid-motion.js";
 
 test("glass springs preserve momentum and match between 60 and 120 Hz", () => {
   const trace = (hz) => {
@@ -27,6 +27,37 @@ test("glass springs preserve momentum and match between 60 and 120 Hz", () => {
   assert.ok(sixty.every((v, i) => Math.abs(v - fast[i]) < 1e-6));
   const axis = { value: 0.25, velocity: 10 };
   assert.ok(spring(axis, -1, 1 / 120) > 0.25);
+});
+
+test("default lens strain matches the previous maximum through a flick, reversal and recovery", () => {
+  const axis = { value: 0, velocity: 0 };
+  for (const speed of [2, -3, 0]) {
+    for (let frame = 0; frame < (speed ? 12 : 90); frame++) {
+      const x = spring(axis, Math.tanh(speed / 1.05), 1 / 120);
+      const { sx, sy, tx } = lensShape(x, 1);
+      assert.equal(sx, 1 + 0.146 * 2 * Math.abs(x));
+      assert.equal(sy, 1 - 0.08 * 2 * Math.abs(x));
+      assert.equal(tx, -1.3 * x);
+    }
+  }
+  assert.equal(axis.value, 0);
+  assert.equal(lensShape(1, 0).sx, 1);
+  assert.ok(lensShape(1, 2).sx > lensShape(1, 1).sx);
+  assert.ok(lensShape(1, 2).sx < 1.42);
+});
+
+test("pulls retain useful range past 40px with progressively increasing resistance", () => {
+  for (const mobility of [0, 0.5, 1]) {
+    const amount = (distance) => pullAmount(distance, mobility);
+    assert.equal(amount(2), 0);
+    assert.ok(amount(120) - amount(40) > 0.15);
+    let lastGain = Infinity;
+    for (let offset = 2; offset < 300; offset += 10) {
+      const gain = amount(offset + 10) - amount(offset);
+      assert.ok(gain > 0 && gain < lastGain);
+      lastGain = gain;
+    }
+  }
 });
 
 const source = readFileSync(
@@ -368,7 +399,7 @@ test("glass tuning accepts zero, restores per-field defaults and resets independ
   const key = "vtoday-liquid-glass-tuning-v1";
   const s = boot({ glass: "optics", stored: "dark" });
   const standard =
-    '{"refraction":60,"blur":15,"opacity":70,"highlights":50,"ambient":16,"elasticity":100}';
+    '{"refraction":60,"blur":15,"opacity":70,"highlights":50,"ambient":30,"elasticity":100}';
   assert.equal(JSON.stringify(s.api.glassTuning()), standard);
   assert.equal(s.api.setGlassTuning("refraction", 0), true);
   assert.equal(s.api.setGlassTuning("highlights", 0), true);
@@ -404,7 +435,7 @@ test("glass tuning accepts zero, restores per-field defaults and resets independ
   reopened.data.set(key, '{"highlights":76,"elasticity":999}');
   reopened.listeners.storage({ key });
   assert.equal(reopened.api.glassTuning().highlights, 76);
-  assert.equal(reopened.api.glassTuning().ambient, 16);
+  assert.equal(reopened.api.glassTuning().ambient, 30);
   assert.equal(reopened.api.glassTuning().elasticity, 100);
   assert.equal(reopened.api.glassTuning().opacity, 70);
   assert.equal(s.api.resetGlassTuning(), true);

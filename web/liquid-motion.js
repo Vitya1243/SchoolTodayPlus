@@ -1,3 +1,5 @@
+import { tabIntent } from "./nav-gesture.js";
+
 // Exact damped oscillator for a constant target over one frame. Keep the
 // velocity when a contact reverses or grabs a spring that is still returning.
 export function spring(axis, target, dt) {
@@ -32,6 +34,49 @@ const selectedTab =
   ".date-strip[data-selection] .date-button.selected, .chat-contact-tabs button[aria-pressed=true]";
 const axis = () => ({ value: 0, velocity: 0, target: 0 });
 
+// Distance to half stretch grows with the surface. The remaining range
+// approaches zero gradually even on pulls several times the button width.
+export function pullAmount(distance, mobility) {
+  const travel = Math.max(0, distance - 2);
+  return travel / (travel + 34 - 18 * mobility);
+}
+
+export function lensShape(horizontal, strength) {
+  // At 100% match the old 200% stretch, with diminishing extra gain above
+  // that point. The small lag behind the finger keeps its original gain.
+  const extra = Math.max(0, strength - 1);
+  const gain = Math.min(1, strength) + extra / (1 + 1.5 * extra);
+  const strain = gain * Math.abs(horizontal);
+  return {
+    tx: -1.3 * strength * horizontal,
+    ty: 0,
+    sx: 1 + 0.292 * strain,
+    sy: 1 - 0.16 * strain,
+  };
+}
+
+function surfaceShape(
+  { width, height, mobility, dock },
+  horizontal,
+  vertical,
+  strength,
+) {
+  // Anchor large surfaces. On the dock only the cubic part of the
+  // displacement remains, so small pulls change its shape in place.
+  const load = horizontal ** 2 + vertical ** 2;
+  const travel = 6.5 * mobility + 1.2 * load;
+  const reach = Math.min(0.144, (dock ? 7 : 5.6) / width);
+  const rise = Math.min(0.144, 5.6 / height);
+  const x = Math.abs(horizontal);
+  const y = Math.abs(vertical);
+  return {
+    tx: horizontal * strength * (dock ? 1.4 * load : travel),
+    ty: vertical * strength * (dock ? 2.4 * load : travel),
+    sx: 1 + strength * reach * (x - 0.42 * y),
+    sy: 1 + strength * rise * (y - 0.42 * x),
+  };
+}
+
 // Integrate up to each input sample as well as each paint. A short flick
 // between frames must impart momentum even if the next paint is late.
 function advance(state, now) {
@@ -45,6 +90,7 @@ function advance(state, now) {
   const dt = (now - state.time) / 1000;
   spring(x, x.target, dt);
   spring(y, y.target, dt);
+  if (state.light) spring(state.light, state.light.target, dt);
   state.time = now;
 }
 
@@ -78,7 +124,7 @@ export function glassMotion(wake) {
       if (!springs.has(state.node)) continue;
       advance(state, now);
       state.resting = false;
-      if (!state.nav) state.x.target = state.y.target = 0;
+      if (!state.nav) state.x.target = state.y.target = state.light.target = 0;
     }
     contacts.clear();
     if (springs.size) wake();
@@ -90,10 +136,16 @@ export function glassMotion(wake) {
     if (springs.has(node)) advance(state, performance.now());
     state.relaxAt = undefined;
     state.x.target = state.y.target = 0;
+    if (!nav) {
+      state.light ??= axis();
+      state.light.target = 0;
+    }
     if (node.matches(selectedTab)) state.strip = node.parentElement;
     Object.assign(state, {
       nav,
       dock: node.id === "navigation",
+      intent: null,
+      mobility: 1 / (1 + (Math.max(box.width, box.height) / 130) ** 2),
       width: box.width,
       height: box.height,
       startX: event.clientX,
@@ -114,6 +166,7 @@ export function glassMotion(wake) {
       if (dock) {
         // Horizontal travel between tab centres belongs to the lens. The dock
         // takes the excess at either end, plus vertical and diagonal pulls.
+        dock.intent = "pending";
         const slots = [
           ...tab.parentElement.querySelectorAll("button[data-primary]"),
         ];
@@ -131,18 +184,19 @@ export function glassMotion(wake) {
         ".liquid-control,.diary-scale-setting,.navigation-style-setting,.theme-mode-setting",
       )
     ) {
-      const state = attach(node, event);
-      if (state?.dock) state.left = state.right = 0;
+      attach(node, event);
     }
   }
   function sample(state, event, now) {
     advance(state, now);
     let dx = event.clientX - state.startX;
-    const dy = event.clientY - state.startY;
-    if (state.dock) {
-      const along = Math.max(state.left, Math.min(state.right, dx));
-      dx =
-        dx - along + Math.sign(along) * Math.min(Math.abs(along), Math.abs(dy));
+    let dy = event.clientY - state.startY;
+    if (state.intent === "pending")
+      state.intent = tabIntent(Math.abs(dx), Math.abs(dy));
+    if (state.intent === "pending") return false;
+    if (state.intent === "slide") {
+      dx -= Math.max(state.left, Math.min(state.right, dx));
+      dy = 0;
     }
     if (state.nav) {
       // The gesture controller owns the position. Only sample velocity here.
@@ -158,8 +212,9 @@ export function glassMotion(wake) {
     } else {
       const distance = Math.hypot(dx, dy);
       if (distance <= 2 && !springs.has(state.node)) return false;
-      const resistance =
-        Math.tanh(Math.max(0, distance - 2) / 18) / (distance || 1);
+      // Contact illumination keeps its original, faster response.
+      state.light.target = Math.tanh(Math.max(0, distance - 2) / 18);
+      const resistance = pullAmount(distance, state.mobility) / (distance || 1);
       state.x.target = dx * resistance;
       state.y.target = dy * resistance;
     }
@@ -180,7 +235,7 @@ export function glassMotion(wake) {
     const now = performance.now();
     let running = false;
     for (const state of springs.values()) {
-      const { node, nav, width, height, x, y } = state;
+      const { node, nav, light, x, y } = state;
       if (!node.isConnected || node.closest("[data-dragging=true]")) {
         remove(state);
         continue;
@@ -202,44 +257,30 @@ export function glassMotion(wake) {
         x.value === x.target &&
         y.value === y.target &&
         !x.velocity &&
-        !y.velocity;
+        !y.velocity &&
+        (!light || (light.value === light.target && !light.velocity));
       if (settled && !amount && !contacts.has(state)) {
         remove(state);
         continue;
       }
       state.resting = settled && (!nav || !amount);
       if (!state.resting) running = true;
-      // Scale the displacement, not time or damping. Limit travel on the
-      // floating dock so the bottom safe area still contains the rim.
-      const travel = state.dock
-        ? Math.min(7, 5.8 * strength)
-        : Math.min(
-            14,
-            Math.min(4.5, 1 + 235 / Math.max(width, height)) * 2 * strength,
-          );
-      const reach =
-        strength *
-        (nav ? 0.146 : Math.min(0.144, (state.dock ? 3 : 5.6) / width));
-      const rise =
-        strength *
-        Math.min(0.144, 5.6 / height, (state.dock ? 18 : 12) / width);
-      const sx = 1 + reach * (Math.abs(horizontal) - 0.42 * Math.abs(vertical));
-      const sy = nav
-        ? 1 - 0.08 * strength * amount
-        : 1 + rise * (Math.abs(vertical) - 0.42 * Math.abs(horizontal));
+      const { tx, ty, sx, sy } = nav
+        ? lensShape(horizontal, strength)
+        : surfaceShape(state, horizontal, vertical, strength);
       if (!node.hasAttribute("data-liquid-pull"))
         node.setAttribute("data-liquid-pull", nav ? "lens" : "surface");
       for (const target of state.strip ? [node, state.strip] : [node]) {
         const style = target.style;
-        style.setProperty(
-          "--pull-x",
-          (horizontal * (nav ? -1.3 * strength : travel)).toFixed(3) + "px",
-        );
-        style.setProperty("--pull-y", (vertical * travel).toFixed(3) + "px");
+        style.setProperty("--pull-x", tx.toFixed(3) + "px");
+        style.setProperty("--pull-y", ty.toFixed(3) + "px");
         style.setProperty("--pull-sx", sx.toFixed(5));
         style.setProperty("--pull-sy", sy.toFixed(5));
       }
-      node.style.setProperty("--pull-light", (amount * 36).toFixed(2) + "%");
+      node.style.setProperty(
+        "--pull-light",
+        (Math.abs(light?.value ?? amount) * 36).toFixed(2) + "%",
+      );
     }
     return running;
   }

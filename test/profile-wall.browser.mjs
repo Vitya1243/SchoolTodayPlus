@@ -483,8 +483,8 @@ test.describe("Liquid Glass at high pixel density", () => {
       const [x, y, sx, sy] = await pull(element);
       expect(Math.sign(x)).toBe(Math.sign(dx));
       expect(Math.sign(y)).toBe(Math.sign(dy));
-      expect(Math.abs(x)).toBeLessThan(element === panel ? 4 : 9);
-      if (element === button) expect(Math.abs(x)).toBeGreaterThan(5);
+      expect(Math.abs(x)).toBeLessThan(element === panel ? 1 : 6);
+      if (element === button) expect(Math.abs(x)).toBeGreaterThan(2);
       expect(sx).toBeGreaterThan(1);
       expect(sx).toBeLessThan(element === panel ? 1.02 : 1.15);
       expect(sy).toBeGreaterThan(0.96);
@@ -494,6 +494,15 @@ test.describe("Liquid Glass at high pixel density", () => {
         ),
         scale: "css",
       });
+      await pointer(element, "pointermove", dx * 2, dy * 2);
+      await expect
+        .poll(async () => (await pull(element))[2])
+        .toBeGreaterThan(sx);
+      const mid = (await pull(element))[2];
+      await pointer(element, "pointermove", dx * 5, dy * 5);
+      await expect
+        .poll(async () => (await pull(element))[2])
+        .toBeGreaterThan(mid);
       await pointer(element, "pointercancel");
       await expect(element).not.toHaveAttribute("data-liquid-pull", /.+/);
       expect(
@@ -539,13 +548,14 @@ test.describe("Liquid Glass at high pixel density", () => {
             isPrimary: true,
             bubbles: true,
             clientX: x + dx,
-            clientY: y,
+            clientY: y + Math.min(12, dx * 0.22),
           }),
         );
         const style = getComputedStyle(nav);
         const { left, width } = lens.getBoundingClientRect();
         window.pullFrames.push({
           sign,
+          dockMoved: nav.parentElement.hasAttribute("data-liquid-pull"),
           shift: parseFloat(style.getPropertyValue("--pull-x")),
           scale: parseFloat(style.getPropertyValue("--pull-sx") || "1"),
           error: Math.abs(left + width / 2 - x - dx),
@@ -564,8 +574,9 @@ test.describe("Liquid Glass at high pixel density", () => {
     await page.clock.resume();
     expect(samples.some((s) => s.sign === 1 && s.shift < 0)).toBe(true);
     expect(samples.some((s) => s.sign === -1 && s.shift > 0)).toBe(true);
-    expect(Math.max(...samples.map((s) => s.scale))).toBeGreaterThan(1.08);
-    expect(Math.max(...samples.map((s) => s.scale))).toBeLessThan(1.16);
+    expect(samples.every((s) => !s.dockMoved)).toBe(true);
+    expect(Math.max(...samples.map((s) => s.scale))).toBeGreaterThan(1.16);
+    expect(Math.max(...samples.map((s) => s.scale))).toBeLessThan(1.31);
     expect(samples.every((s) => s.error < 2)).toBe(true);
     await expect.poll(async () => (await pull(tabs))[2]).toBeCloseTo(1, 3);
     await pointer(first, "pointerup");
@@ -579,12 +590,19 @@ test.describe("Liquid Glass at high pixel density", () => {
     await pointer(other, "pointerdown");
     await expect(lens).toHaveCSS("opacity", "1");
     await pointer(other, "pointermove", 19, -36);
-    await expect.poll(async () => (await pull(dock))[1]).toBeLessThan(-4);
+    await expect
+      .poll(async () => (await dock.boundingBox()).height)
+      .toBeGreaterThan(initial.height + 1);
     await expect(tabs).not.toHaveAttribute("data-nav-gesture", /.+/);
     const moved = await dock.boundingBox();
-    expect(moved.x).toBeGreaterThan(initial.x);
-    expect(moved.y).toBeLessThan(initial.y - 4);
-    expect(moved.height).toBeGreaterThan(initial.height);
+    const centerShift = (box) => [
+      box.x - initial.x + (box.width - initial.width) / 2,
+      box.y - initial.y + (box.height - initial.height) / 2,
+    ];
+    const [offsetX, offsetY] = centerShift(moved);
+    expect(Math.abs(offsetX)).toBeLessThan(0.5);
+    expect(offsetY).toBeGreaterThan(-0.8);
+    expect(offsetY).toBeLessThan(0);
     await page.screenshot({
       path: info.outputPath("dock-pull.png"),
       scale: "css",
@@ -600,12 +618,24 @@ test.describe("Liquid Glass at high pixel density", () => {
       );
     await pointer(first, "pointerdown");
     await pointer(first, "pointermove", -40, 0);
-    await expect.poll(async () => (await pull(dock))[0]).toBeLessThan(-4);
+    await expect
+      .poll(async () => (await dock.boundingBox()).width)
+      .toBeGreaterThan(initial.width + 3);
+    expect(Math.abs(centerShift(await dock.boundingBox())[0])).toBeLessThan(
+      0.5,
+    );
+    await pointer(first, "pointermove", -135, 0);
+    await expect
+      .poll(async () => (await dock.boundingBox()).width)
+      .toBeGreaterThan(initial.width + 5);
+    const shifted = centerShift(await dock.boundingBox())[0];
+    expect(shifted).toBeLessThan(-0.45);
+    expect(shifted).toBeGreaterThan(-1);
     await pointer(first, "pointercancel");
     await tune(200);
     await pointer(button, "pointerdown");
     await pointer(button, "pointermove", 24, 0);
-    await expect.poll(async () => (await pull(button))[0]).toBeGreaterThan(10);
+    await expect.poll(async () => (await pull(button))[0]).toBeGreaterThan(5);
     await tune(0);
     await expect(page.locator("[data-liquid-pull]")).toHaveCount(0);
     await pointer(button, "pointerup");
@@ -1098,10 +1128,17 @@ test.describe("Liquid Glass at high pixel density", () => {
       await expect(list).not.toHaveAttribute("data-liquid-light", "");
       await expect(sibling).not.toHaveAttribute("data-liquid-row", "");
       async function frame(ms, suffix) {
-        await selected.evaluate((row, time) => {
-          row
+        await selected.evaluate(async (row, time) => {
+          const pulse = row
             .getAnimations()
-            .find(({ id }) => id === "liquid-touch").currentTime = time;
+            .find(({ id }) => id === "liquid-touch");
+          // WebKit can still be committing the pause or painting the previous
+          // frame when the screenshot is requested immediately after a seek.
+          await pulse.ready;
+          pulse.currentTime = time;
+          await new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve)),
+          );
         }, ms);
         return page.screenshot({
           path: info.outputPath(name + "-" + suffix + ".png"),
@@ -1258,7 +1295,7 @@ test.describe("Liquid Glass at high pixel density", () => {
       await expect(blur).toHaveValue("15");
       await expect(opacity).toHaveValue("70");
       await expect(highlights).toHaveValue("50");
-      await expect(ambient).toHaveValue("16");
+      await expect(ambient).toHaveValue("30");
       await expect(elasticity).toHaveValue("100");
       expect(
         await elasticity.evaluate((node) =>
@@ -1277,8 +1314,8 @@ test.describe("Liquid Glass at high pixel density", () => {
     await expect(highlights).toHaveValue("0");
     await expect(nav).toHaveCSS("backdrop-filter", "blur(4px)");
     await expect(page.locator(".liquid-definitions")).toHaveCount(0);
-    const colorAlpha = (token) =>
-      nav.evaluate((node, property) => {
+    const colorAlpha = (token, surface = nav) =>
+      surface.evaluate((node, property) => {
         const canvas = document.createElement("canvas");
         const ctx = canvas.getContext("2d");
         ctx.fillStyle = getComputedStyle(node)
@@ -1313,6 +1350,22 @@ test.describe("Liquid Glass at high pixel density", () => {
     ).toBeVisible();
     await expect(diaryBar).toHaveCSS("border-top-left-radius", "16px");
     await expect(diaryBar).toHaveCSS("background-clip", "padding-box");
+    for (const token of ["--liquid-light", "--liquid-edge-light"]) {
+      const ambient = await colorAlpha(token);
+      expect(ambient).toBeGreaterThan(20);
+      expect(
+        Math.abs((await colorAlpha(token, diaryBar)) - ambient * 0.2),
+      ).toBeLessThanOrEqual(1);
+      expect(
+        await colorAlpha(
+          token,
+          diaryBar.locator(".date-strip[data-selection]"),
+        ),
+      ).toBe(ambient);
+    }
+    expect(await colorAlpha("--liquid-touch", diaryBar)).toBe(
+      await colorAlpha("--liquid-touch"),
+    );
     const [widerBar, ...diaryContent] = await diaryBounds();
     expect(widerBar[0]).toBeCloseTo(diaryBefore[0][0] - 8, 1);
     expect(widerBar[1]).toBeCloseTo(diaryBefore[0][1] + 8, 1);

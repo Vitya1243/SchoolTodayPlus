@@ -22,24 +22,9 @@
   --liquid-light-tone: rgb(255 255 255 / 57%);
   --liquid-contact-tone: rgb(255 255 255 / 76%);
   --liquid-paper-tone: rgb(255 255 255 / 76%);
-  --liquid-edge-light: color-mix(
-    in srgb,
-    var(--liquid-edge-tone) var(--glass-ambient, 16%),
-    transparent
-  );
-  --liquid-light: color-mix(
-    in srgb,
-    var(--liquid-light-tone) var(--glass-ambient, 16%),
-    transparent
-  );
   --liquid-touch: color-mix(
     in srgb,
     var(--liquid-contact-tone) var(--glass-highlights, 50%),
-    transparent
-  );
-  --liquid-aura: color-mix(
-    in srgb,
-    var(--mint) calc(var(--glass-ambient, 16%) * 0.085),
     transparent
   );
   --liquid-shadow: color-mix(in srgb, var(--ink) 19%, transparent);
@@ -47,12 +32,34 @@
   --liquid-paper: color-mix(in srgb, var(--surface) 94%, var(--bg));
   --liquid-paper-light: color-mix(
     in srgb,
-    var(--liquid-paper-tone) var(--glass-ambient, 16%),
+    var(--liquid-paper-tone) var(--glass-ambient, 30%),
     transparent
   );
   --liquid-capsule: color-mix(
     in srgb,
     var(--nav-active-bg) var(--liquid-opacity),
+    transparent
+  );
+  --liquid-lighting: var(--liquid-ambient);
+}
+/* Resolve static lighting on the diary glass itself. Its nested day
+   capsule uses the global intensity, as do the other surfaces. */
+:root[data-liquid],
+:root[data-liquid] :where(.diary-top, .diary-top .date-strip) {
+  --surface-ambient: var(--glass-ambient, 30%);
+  --liquid-edge-light: color-mix(
+    in srgb,
+    var(--liquid-edge-tone) var(--surface-ambient),
+    transparent
+  );
+  --liquid-light: color-mix(
+    in srgb,
+    var(--liquid-light-tone) var(--surface-ambient),
+    transparent
+  );
+  --liquid-aura: color-mix(
+    in srgb,
+    var(--mint) calc(var(--surface-ambient) * 0.085),
     transparent
   );
   --liquid-rim:
@@ -65,7 +72,6 @@
     transparent 46%,
     var(--liquid-aura)
   );
-  --liquid-lighting: var(--liquid-ambient);
 }
 :root[data-liquid]
   :where(
@@ -145,6 +151,7 @@
 }
 
 :root[data-liquid] .diary-top {
+  --surface-ambient: calc(var(--glass-ambient, 30%) * 0.2);
   --diary-glass-outset: 8px;
   margin-inline: calc(-1 * var(--diary-glass-outset));
   padding-inline: var(--diary-glass-outset);

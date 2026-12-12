@@ -1,6 +1,13 @@
 const holdDelay = 155;
 const dragThreshold = 8;
 
+// Both the lens and the dock must commit to the same gesture direction.
+export function tabIntent(dx, dy) {
+  if (dx >= dragThreshold && dx >= dy) return "slide";
+  if (dy > dragThreshold && dy > dx) return "pull";
+  return "pending";
+}
+
 export function capsuleGesture(nav, lens, activate) {
   const window = nav.ownerDocument.defaultView;
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -114,17 +121,17 @@ export function capsuleGesture(nav, lens, activate) {
       contact.x = event.clientX;
       const dx = Math.abs(event.clientX - contact.startX);
       const dy = Math.abs(event.clientY - contact.startY);
-      if (dx >= dragThreshold && dx >= dy) contact.sliding = true;
+      const intent = tabIntent(dx, dy);
+      if (intent === "slide") contact.sliding = true;
       // A vertical pull on a held, inactive tab must not activate it.
       const pullDock =
         !contact.sliding &&
         !reducedMotion.matches &&
         nav.ownerDocument.documentElement.hasAttribute("data-elastic");
-      if ((!contact.lifted || pullDock) && dy > dragThreshold && dy > dx)
-        cancel();
+      if ((!contact.lifted || pullDock) && intent === "pull") cancel();
       else if (contact.lifted)
         place(contact.origin + event.clientX - contact.startX);
-      else if (dx >= dragThreshold) lift();
+      else if (intent === "slide") lift();
     },
     { passive: true },
   );

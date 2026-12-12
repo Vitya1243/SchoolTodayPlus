@@ -240,7 +240,7 @@
     blur: 15,
     opacity: 70,
     highlights: 50,
-    ambient: 16,
+    ambient: 30,
     elasticity: 100,
   });
   const glassMaximum = (name) => (name === "elasticity" ? 200 : 100);
