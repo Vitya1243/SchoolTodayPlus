@@ -356,6 +356,7 @@ function glassControls(root, glassSwitch, status) {
   const controls = el("div", undefined, "liquid-controls");
   const content = el("div", undefined, "liquid-controls-content");
   const sliders = [];
+  const supported = appearance.glassTuning();
   controls.id = "liquid-glass-controls";
   controls.setAttribute("role", "group");
   controls.setAttribute("aria-label", "Параметри Liquid Glass");
@@ -364,14 +365,19 @@ function glassControls(root, glassSwitch, status) {
     ["refraction", "Інтенсивність заломлення"],
     ["blur", "Інтенсивність розмиття"],
     ["opacity", "Непрозорість скла"],
-    ["highlights", "Інтенсивність відблисків"],
+    ["elasticity", "Інтенсивність пружності"],
+    ["ambient", "Постійні відблиски"],
+    ["highlights", "Відблиски під час взаємодії"],
   ]) {
+    // A previously installed PWA can serve its cached appearance.js once
+    // while the replacement service worker installs the new shell.
+    if (!Object.hasOwn(supported, name)) continue;
     const label = el("label", undefined, "liquid-control");
     const range = el("input");
     const value = el("span", "", "liquid-control-value");
     range.type = "range";
     range.min = "0";
-    range.max = "100";
+    range.max = String(appearance.glassMaximum?.(name) ?? 100);
     range.step = "1";
     range.name = name;
     value.setAttribute("aria-hidden", "true");
@@ -412,7 +418,10 @@ function glassControls(root, glassSwitch, status) {
       if (value.textContent !== label) {
         value.textContent = label;
         range.setAttribute("aria-valuetext", label);
-        range.style.setProperty("--liquid-control-progress", label);
+        range.style.setProperty(
+          "--liquid-control-progress",
+          (tuning[name] / Number(range.max)) * 100 + "%",
+        );
       }
     }
   };

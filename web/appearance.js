@@ -240,17 +240,23 @@
     blur: 15,
     opacity: 70,
     highlights: 50,
+    ambient: 16,
+    elasticity: 100,
   });
-  const percent = (value) =>
-    Number.isInteger(value) && value >= 0 && value <= 100;
+  const glassMaximum = (name) => (name === "elasticity" ? 200 : 100);
+  const validTuning = (name, value) =>
+    Number.isInteger(value) && value >= 0 && value <= glassMaximum(name);
   const readGlassTuning = (stored) => {
     try {
       if (!stored || stored.length > 256) return glassDefaults;
       const data = JSON.parse(stored);
+      // The old control governed both kinds of light. Respect an explicit opt-out.
+      if (data?.highlights === 0 && !Object.hasOwn(data, "ambient"))
+        data.ambient = 0;
       return Object.fromEntries(
         Object.entries(glassDefaults).map(([key, fallback]) => [
           key,
-          percent(data?.[key]) ? data[key] : fallback,
+          validTuning(key, data?.[key]) ? data[key] : fallback,
         ]),
       );
     } catch {
@@ -410,7 +416,7 @@
       ?.setAttribute("content", theme === "dark" ? "black" : "default");
   }
   function applyGlassTuning() {
-    for (const name of ["blur", "opacity", "highlights"]) {
+    for (const name of ["blur", "opacity", "highlights", "ambient"]) {
       const value = values.glassTuning[name];
       const token = "--glass-" + name;
       if (value === glassDefaults[name]) root.style.removeProperty(token);
@@ -536,9 +542,11 @@
       return saved;
     },
     liquidGlass: () => values.glass === "optics",
+    glassMaximum,
     glassTuning: () => ({ ...values.glassTuning }),
     setGlassTuning(name, value) {
-      if (!Object.hasOwn(glassDefaults, name) || !percent(value)) return false;
+      if (!Object.hasOwn(glassDefaults, name) || !validTuning(name, value))
+        return false;
       values.glassTuning = { ...values.glassTuning, [name]: value };
       const saved = save("glassTuning");
       applyGlassTuning();

@@ -433,8 +433,11 @@ export function installLiquidGlass() {
       stopLighting?.();
       stopLighting = null;
     }
-    const refraction =
-      window.vTodayAppearance?.glassTuning?.().refraction ?? 60;
+    const { refraction = 60, elasticity = 100 } =
+      window.vTodayAppearance?.glassTuning?.() || {};
+    const elastic = enabled && elasticity > 0;
+    root.toggleAttribute("data-elastic", elastic);
+    motion.setStrength(elastic ? elasticity / 100 : 0);
     if (!enabled || !refraction) {
       motion.clear();
       controls?.stop();

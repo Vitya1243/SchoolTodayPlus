@@ -37,19 +37,24 @@ export function capsuleGesture(nav, lens, activate) {
   function lift() {
     if (!contact || contact.button.disabled || !nav.isConnected) return;
     const box = nav.getBoundingClientRect();
-    const inset = parseFloat(
-      window.getComputedStyle(nav).getPropertyValue("--nav-pill-side"),
-    );
-    const step = (box.width - inset * 2) / buttons.length;
+    const style = window.getComputedStyle(nav);
+    const inset = parseFloat(style.getPropertyValue("--nav-pill-side"));
+    // Read slot positions in layout pixels, even when re-grabbing a dock
+    // whose glass is still returning to its resting width.
+    const width = parseFloat(style.width);
+    const step = (width - inset * 2) / buttons.length;
     if (!(step > 0)) return;
     settling = null;
     const start = buttons.indexOf(contact.button) * step;
     const continuing =
       nav.dataset.navGesture === "settling" &&
       contact.button === contact.active;
-    const first = box.left + inset + step / 2;
     const lifted = continuing && lens.getBoundingClientRect();
-    const origin = continuing ? lifted.left + lifted.width / 2 - first : start;
+    const origin = continuing
+      ? ((lifted.left + lifted.width / 2 - box.left) * width) / box.width -
+        inset -
+        step / 2
+      : start;
     contact.step = step;
     contact.origin = origin;
     contact.lifted = true;
@@ -109,7 +114,14 @@ export function capsuleGesture(nav, lens, activate) {
       contact.x = event.clientX;
       const dx = Math.abs(event.clientX - contact.startX);
       const dy = Math.abs(event.clientY - contact.startY);
-      if (!contact.lifted && dy > dragThreshold && dy > dx) cancel();
+      if (dx >= dragThreshold && dx >= dy) contact.sliding = true;
+      // A vertical pull on a held, inactive tab must not activate it.
+      const pullDock =
+        !contact.sliding &&
+        !reducedMotion.matches &&
+        nav.ownerDocument.documentElement.hasAttribute("data-elastic");
+      if ((!contact.lifted || pullDock) && dy > dragThreshold && dy > dx)
+        cancel();
       else if (contact.lifted)
         place(contact.origin + event.clientX - contact.startX);
       else if (dx >= dragThreshold) lift();

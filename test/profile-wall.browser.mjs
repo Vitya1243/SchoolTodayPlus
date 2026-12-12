@@ -431,13 +431,14 @@ test.describe("Liquid Glass at high pixel density", () => {
     const errors = await login(page, false);
     await page.evaluate(() => window.vTodayAppearance.setLiquidGlass(true));
     const panel = page.locator(".diary-top");
-    const button = panel.locator(".icon-button:enabled").first();
+    // The week picker can be replaced as the calendar syncs. Refresh persists.
+    const button = panel.locator("#refresh");
     const tabs = page.getByRole("navigation", { name: "Основні розділи" });
     await expect(
       page.locator(".daybook-view .lesson-card").first(),
     ).toBeVisible();
     const lens = tabs.locator(".nav-lens");
-    await expect(button).toBeVisible();
+    await button.click({ trial: true });
     const pointer = async (node, type, dx = 0, dy = 0) =>
       node.evaluate(
         (node, { type, dx, dy }) => {
@@ -482,9 +483,10 @@ test.describe("Liquid Glass at high pixel density", () => {
       const [x, y, sx, sy] = await pull(element);
       expect(Math.sign(x)).toBe(Math.sign(dx));
       expect(Math.sign(y)).toBe(Math.sign(dy));
-      expect(Math.abs(x)).toBeLessThan(5);
+      expect(Math.abs(x)).toBeLessThan(element === panel ? 4 : 9);
+      if (element === button) expect(Math.abs(x)).toBeGreaterThan(5);
       expect(sx).toBeGreaterThan(1);
-      expect(sx).toBeLessThan(element === panel ? 1.012 : 1.08);
+      expect(sx).toBeLessThan(element === panel ? 1.02 : 1.15);
       expect(sy).toBeGreaterThan(0.96);
       await page.screenshot({
         path: info.outputPath(
@@ -562,13 +564,58 @@ test.describe("Liquid Glass at high pixel density", () => {
     await page.clock.resume();
     expect(samples.some((s) => s.sign === 1 && s.shift < 0)).toBe(true);
     expect(samples.some((s) => s.sign === -1 && s.shift > 0)).toBe(true);
-    expect(Math.max(...samples.map((s) => s.scale))).toBeGreaterThan(1.028);
-    expect(Math.max(...samples.map((s) => s.scale))).toBeLessThan(1.08);
+    expect(Math.max(...samples.map((s) => s.scale))).toBeGreaterThan(1.08);
+    expect(Math.max(...samples.map((s) => s.scale))).toBeLessThan(1.16);
     expect(samples.every((s) => s.error < 2)).toBe(true);
     await expect.poll(async () => (await pull(tabs))[2]).toBeCloseTo(1, 3);
     await pointer(first, "pointerup");
     await expect(tabs).not.toHaveAttribute("data-nav-gesture", /.+/);
     await expect(first).toHaveAttribute("aria-current", "page");
+    // A pull that starts on an inactive tab should flex the dock without
+    // committing the preview, including after a long hold.
+    const dock = page.locator("#navigation");
+    const other = tabs.getByRole("button", { name: "Інше" });
+    const initial = await dock.boundingBox();
+    await pointer(other, "pointerdown");
+    await expect(lens).toHaveCSS("opacity", "1");
+    await pointer(other, "pointermove", 19, -36);
+    await expect.poll(async () => (await pull(dock))[1]).toBeLessThan(-4);
+    await expect(tabs).not.toHaveAttribute("data-nav-gesture", /.+/);
+    const moved = await dock.boundingBox();
+    expect(moved.x).toBeGreaterThan(initial.x);
+    expect(moved.y).toBeLessThan(initial.y - 4);
+    expect(moved.height).toBeGreaterThan(initial.height);
+    await page.screenshot({
+      path: info.outputPath("dock-pull.png"),
+      scale: "css",
+    });
+    await pointer(other, "pointerup", 19, -36);
+    await expect(dock).not.toHaveAttribute("data-liquid-pull", /.+/);
+    await expect(first).toHaveAttribute("aria-current", "page");
+    expect(await dock.boundingBox()).toEqual(initial);
+    const tune = (value) =>
+      page.evaluate(
+        (value) => window.vTodayAppearance.setGlassTuning("elasticity", value),
+        value,
+      );
+    await pointer(first, "pointerdown");
+    await pointer(first, "pointermove", -40, 0);
+    await expect.poll(async () => (await pull(dock))[0]).toBeLessThan(-4);
+    await pointer(first, "pointercancel");
+    await tune(200);
+    await pointer(button, "pointerdown");
+    await pointer(button, "pointermove", 24, 0);
+    await expect.poll(async () => (await pull(button))[0]).toBeGreaterThan(10);
+    await tune(0);
+    await expect(page.locator("[data-liquid-pull]")).toHaveCount(0);
+    await pointer(button, "pointerup");
+    await pointer(first, "pointerdown");
+    await pointer(first, "pointermove", 42, 5);
+    await expect(lens).toHaveCSS("opacity", "1");
+    await expect(lens).toHaveAttribute("data-liquid-filter", "pane");
+    await expect(page.locator("[data-liquid-pull]")).toHaveCount(0);
+    await pointer(first, "pointercancel");
+    await tune(100);
     await page.evaluate(() =>
       window.vTodayAppearance.setGlassTuning("refraction", 0),
     );
@@ -1188,11 +1235,13 @@ test.describe("Liquid Glass at high pixel density", () => {
       exact: true,
     });
     const controls = page.locator("#liquid-glass-controls");
-    const [refraction, blur, opacity, highlights] = [
+    const [refraction, blur, opacity, elasticity, ambient, highlights] = [
       "Інтенсивність заломлення",
       "Інтенсивність розмиття",
       "Непрозорість скла",
-      "Інтенсивність відблисків",
+      "Інтенсивність пружності",
+      "Постійні відблиски",
+      "Відблиски під час взаємодії",
     ].map((name) => controls.getByRole("slider", { name }));
     const resetGlass = controls.getByRole("button", {
       name: "Скинути параметри скла",
@@ -1203,17 +1252,26 @@ test.describe("Liquid Glass at high pixel density", () => {
     await setting.press("Space");
     await expect(setting).toBeChecked();
     await expect(root).toHaveAttribute("data-liquid", "");
-    await expect(controls.getByRole("slider")).toHaveCount(4);
+    await expect(controls.getByRole("slider")).toHaveCount(6);
     const expectDefaults = async () => {
       await expect(refraction).toHaveValue("60");
       await expect(blur).toHaveValue("15");
       await expect(opacity).toHaveValue("70");
       await expect(highlights).toHaveValue("50");
+      await expect(ambient).toHaveValue("16");
+      await expect(elasticity).toHaveValue("100");
+      expect(
+        await elasticity.evaluate((node) =>
+          node.style.getPropertyValue("--liquid-control-progress"),
+        ),
+      ).toBe("50%");
     };
     await expectDefaults();
     await refraction.press("Home");
     await blur.fill("50");
     await highlights.press("Home");
+    await elasticity.press("Home");
+    await expect(root).not.toHaveAttribute("data-elastic", "");
     await opacity.press("Home");
     await expect(refraction).toHaveValue("0");
     await expect(highlights).toHaveValue("0");
@@ -1230,7 +1288,14 @@ test.describe("Liquid Glass at high pixel density", () => {
         return ctx.getImageData(0, 0, 1, 1).data[3];
       }, token);
     expect(await colorAlpha("background-color")).toBe(0);
+    expect(await colorAlpha("--liquid-light")).toBeGreaterThan(0);
+    expect(await colorAlpha("--liquid-touch")).toBe(0);
+    await ambient.press("Home");
+    await highlights.press("End");
     expect(await colorAlpha("--liquid-light")).toBe(0);
+    expect(await colorAlpha("--liquid-touch")).toBeGreaterThan(0);
+    await elasticity.press("End");
+    await expect(elasticity).toHaveValue("200");
     await opacity.press("End");
     await expect.poll(() => colorAlpha("background-color")).toBe(255);
     await resetGlass.click();
@@ -2094,6 +2159,8 @@ test.describe("Liquid Glass at high pixel density", () => {
     await blur.fill("58");
     await opacity.fill("61");
     await highlights.fill("30");
+    await elasticity.fill("162");
+    await ambient.fill("7");
     await page.reload();
     await expect(root).toHaveAttribute("data-liquid", "");
     await openAppearance();
@@ -2102,6 +2169,8 @@ test.describe("Liquid Glass at high pixel density", () => {
     await expect(blur).toHaveValue("58");
     await expect(opacity).toHaveValue("61");
     await expect(highlights).toHaveValue("30");
+    await expect(elasticity).toHaveValue("162");
+    await expect(ambient).toHaveValue("7");
     await resetGlass.click();
     await expectDefaults();
     await page.emulateMedia({ contrast: "more", reducedMotion: "reduce" });

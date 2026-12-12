@@ -367,10 +367,17 @@ test("glass follows cross-tab/bfcache updates and remains usable when persistenc
 test("glass tuning accepts zero, restores per-field defaults and resets independently", () => {
   const key = "vtoday-liquid-glass-tuning-v1";
   const s = boot({ glass: "optics", stored: "dark" });
-  const standard = '{"refraction":60,"blur":15,"opacity":70,"highlights":50}';
+  const standard =
+    '{"refraction":60,"blur":15,"opacity":70,"highlights":50,"ambient":16,"elasticity":100}';
   assert.equal(JSON.stringify(s.api.glassTuning()), standard);
   assert.equal(s.api.setGlassTuning("refraction", 0), true);
   assert.equal(s.api.setGlassTuning("highlights", 0), true);
+  assert.equal(s.api.setGlassTuning("ambient", 21), true);
+  assert.equal(s.styles.get("--glass-ambient"), "21%");
+  assert.equal(s.api.setGlassTuning("elasticity", 0), true);
+  assert.equal(s.api.setGlassTuning("elasticity", 200), true);
+  for (const invalid of [-1, 201, 30.5, "100", NaN])
+    assert.equal(s.api.setGlassTuning("elasticity", invalid), false);
   assert.equal(s.api.setGlassTuning("opacity", 100), true);
   assert.equal(s.api.setGlassTuning("blur", 50), true);
   assert.equal(s.styles.get("--glass-blur"), "4px");
@@ -384,12 +391,21 @@ test("glass tuning accepts zero, restores per-field defaults and resets independ
   assert.equal(reopened.api.glassTuning().refraction, 0);
   assert.equal(reopened.api.glassTuning().highlights, 0);
   assert.equal(reopened.api.glassTuning().opacity, 100);
+  assert.equal(reopened.api.glassTuning().ambient, 21);
+  assert.equal(reopened.api.glassTuning().elasticity, 200);
   assert.equal(reopened.api.glassTuning().blur, 50);
   reopened.data.set(key, '{"blur":"25","highlights":0,"refraction":-1}');
   reopened.listeners.storage({ key });
   assert.equal(reopened.api.glassTuning().blur, 15);
   assert.equal(reopened.api.glassTuning().highlights, 0);
   assert.equal(reopened.api.glassTuning().refraction, 60);
+  assert.equal(reopened.api.glassTuning().ambient, 0);
+  assert.equal(reopened.api.glassTuning().elasticity, 100);
+  reopened.data.set(key, '{"highlights":76,"elasticity":999}');
+  reopened.listeners.storage({ key });
+  assert.equal(reopened.api.glassTuning().highlights, 76);
+  assert.equal(reopened.api.glassTuning().ambient, 16);
+  assert.equal(reopened.api.glassTuning().elasticity, 100);
   assert.equal(reopened.api.glassTuning().opacity, 70);
   assert.equal(s.api.resetGlassTuning(), true);
   assert.equal(JSON.stringify(s.api.glassTuning()), standard);

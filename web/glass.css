@@ -24,12 +24,12 @@
   --liquid-paper-tone: rgb(255 255 255 / 76%);
   --liquid-edge-light: color-mix(
     in srgb,
-    var(--liquid-edge-tone) var(--glass-highlights, 50%),
+    var(--liquid-edge-tone) var(--glass-ambient, 16%),
     transparent
   );
   --liquid-light: color-mix(
     in srgb,
-    var(--liquid-light-tone) var(--glass-highlights, 50%),
+    var(--liquid-light-tone) var(--glass-ambient, 16%),
     transparent
   );
   --liquid-touch: color-mix(
@@ -39,7 +39,7 @@
   );
   --liquid-aura: color-mix(
     in srgb,
-    var(--mint) calc(var(--glass-highlights, 50%) * 0.085),
+    var(--mint) calc(var(--glass-ambient, 16%) * 0.085),
     transparent
   );
   --liquid-shadow: color-mix(in srgb, var(--ink) 19%, transparent);
@@ -47,7 +47,7 @@
   --liquid-paper: color-mix(in srgb, var(--surface) 94%, var(--bg));
   --liquid-paper-light: color-mix(
     in srgb,
-    var(--liquid-paper-tone) var(--glass-highlights, 50%),
+    var(--liquid-paper-tone) var(--glass-ambient, 16%),
     transparent
   );
   --liquid-capsule: color-mix(
@@ -443,7 +443,11 @@
 @media (prefers-reduced-motion: no-preference) {
   /* Floating controls have no swipe or scroll of their own. Keep panning
      available on cards, lists, date strips and sheet handles. */
-  :root[data-liquid]
+  :root[data-liquid][data-elastic]
+    #navigation[data-style]
+    .bottom-nav
+    button[data-primary]:not(:disabled),
+  :root[data-liquid][data-elastic]
     :is(
       .diary-toolbar .icon-button,
       .chat-new-message,
@@ -464,6 +468,10 @@
       translate(var(--pull-x), var(--pull-y))
       scale(var(--pull-sx), var(--pull-sy));
     transition: none;
+  }
+  /* The dock already translates -50% from its left anchor. */
+  :root[data-liquid] #navigation[data-liquid-pull] {
+    transform-origin: left center;
   }
   :root[data-liquid] [data-liquid-pull="surface"] {
     --liquid-reach: max(1, var(--liquid-spread));
