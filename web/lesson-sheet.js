@@ -77,6 +77,8 @@ export function createLessonSheet(
         "--dismiss-opacity",
         String(dragOpacity * (1 - progress)),
       );
+      if (dialog.dataset.liquidFilter === "pane")
+        dialog.dispatchEvent(new win.Event("vtoday-sheet-move"));
     },
     onEnd: (gesture) =>
       gesture.dismiss ? onDismiss(gesture) : returnPanel(gesture),

@@ -278,7 +278,15 @@ export function glassMirror(target, svg, dock) {
   scene.className = "optics-scene";
   shadow.append(scene);
   target.prepend(layer);
-  return { layer, defs, sample, scene, pieces: new Map(), dockVectors };
+  return {
+    layer,
+    defs,
+    sample,
+    scene,
+    pieces: new Map(),
+    parked: new Map(),
+    dockVectors,
+  };
 }
 
 export function updateDockVectors(state, dock, lens) {
@@ -420,9 +428,14 @@ export function updateGlassMirror(state, root, pieces, lens, revisions) {
     state.scene.setAttribute("data-liquid", "");
   const classes = "optics-scene " + html.className;
   if (state.scene.className !== classes) state.scene.className = classes;
+  // A drag repeatedly crosses the same few cards. Retain detached copies
+  // only while the source remains in the measured neighborhood. A new
+  // source index or revision must never restore an obsolete replica.
   const visible = new Set();
+  const candidates = new Set();
   let previous = null;
   for (const { source, box, clip } of pieces) {
+    candidates.add(source);
     if (
       clip.right <= lens.left ||
       clip.left >= lens.right ||
@@ -435,6 +448,11 @@ export function updateGlassMirror(state, root, pieces, lens, revisions) {
     const revision = source.revision ?? revisions.get(node);
     const size = Math.round(box.width) + "/" + Math.round(box.height);
     let record = state.pieces.get(node);
+    if (!record && state.parked.has(source)) {
+      record = state.parked.get(source);
+      state.parked.delete(source);
+      state.pieces.set(node, record);
+    }
     if (
       !record ||
       record.revision !== revision ||
@@ -444,6 +462,7 @@ export function updateGlassMirror(state, root, pieces, lens, revisions) {
       record?.piece.remove();
       record = {
         ...mirror(source, root, box),
+        source,
         revision,
         size,
         surface: source.surface,
@@ -462,15 +481,28 @@ export function updateGlassMirror(state, root, pieces, lens, revisions) {
       clip.top - lens.top,
       clip.right - clip.left,
       clip.bottom - clip.top,
-    ].join("/");
-    if (placement === record.placement) continue;
+    ];
+    const old = record.placement;
     record.placement = placement;
-    placePiece(record.piece, record.position, { box, clip }, lens);
+    if (old && placement.every((v, i) => i === 4 || i === 5 || v === old[i])) {
+      if (placement[4] !== old[4])
+        record.piece.style.marginLeft = pixel(placement[4]);
+      if (placement[5] !== old[5])
+        record.piece.style.marginTop = pixel(placement[5]);
+    } else placePiece(record.piece, record.position, { box, clip }, lens);
   }
+  for (const source of state.parked.keys())
+    if (!candidates.has(source)) state.parked.delete(source);
   for (const [node, record] of state.pieces) {
     if (visible.has(node)) continue;
     record.piece.remove();
     state.pieces.delete(node);
+    if (
+      !record.source.revision &&
+      candidates.has(record.source) &&
+      state.parked.size < 8
+    )
+      state.parked.set(record.source, record);
   }
   const hidden = !visible.size;
   if (state.layer.hidden !== hidden) state.layer.hidden = hidden;

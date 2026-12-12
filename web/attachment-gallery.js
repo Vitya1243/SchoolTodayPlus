@@ -426,8 +426,11 @@ export function openAttachmentGallery({
       if (zoomed || raf !== null) return;
       raf = requestAnimationFrame(() => {
         raf = null;
-        const next =
-          first + Math.round(scroller.scrollLeft / scroller.clientWidth);
+        // A queued scroll may run after close() hides the dialog, before
+        // its close event. A zero-width page has no meaningful index.
+        const width = scroller.clientWidth;
+        if (!dialog.open || !width) return;
+        const next = first + Math.round(scroller.scrollLeft / width);
         if (next !== current) select(next);
       });
     },

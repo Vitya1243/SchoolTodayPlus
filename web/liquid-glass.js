@@ -44,54 +44,30 @@ function svg(name, attrs, ...children) {
 }
 
 function lensFilter(id, lens, url, { refraction, blur }) {
+  // Blink resolves displacement scale as a scalar. Normalizing R and G
+  // independently in bounding-box units distorted wide, short panels.
   const { width, height } = lens;
-  const span = Math.min(width, height);
-  const region = { x: 0, y: 0, width: 1, height: 1 };
-  const normalize = (channel, extent) => {
-    const slope = span / extent;
-    return svg("feFunc" + channel, {
-      type: "linear",
-      slope,
-      intercept: (1 - slope) / 2,
-    });
-  };
+  const region = { x: 0, y: 0, width, height };
   return svg(
     "filter",
     {
       id,
       ...region,
-      filterUnits: "objectBoundingBox",
-      primitiveUnits: "objectBoundingBox",
+      filterUnits: "userSpaceOnUse",
+      primitiveUnits: "userSpaceOnUse",
       "color-interpolation-filters": "sRGB",
     },
-    svg("feFlood", {
-      ...region,
-      "flood-color": "#808080",
-      result: "neutral",
-    }),
     svg("feImage", {
       ...region,
       preserveAspectRatio: "none",
       href: url,
       result: "map",
     }),
-    svg(
-      "feMerge",
-      { ...region, result: "field" },
-      svg("feMergeNode", { in: "neutral" }),
-      svg("feMergeNode", { in: "map" }),
-    ),
-    svg(
-      "feComponentTransfer",
-      { ...region, in: "field", result: "optics" },
-      normalize("R", width),
-      normalize("G", height),
-    ),
     svg("feDisplacementMap", {
       ...region,
       in: "SourceGraphic",
-      in2: "optics",
-      scale: refraction / span,
+      in2: "map",
+      scale: refraction,
       xChannelSelector: "R",
       yChannelSelector: "G",
       result: "bent",
@@ -127,7 +103,7 @@ function lensFilter(id, lens, url, { refraction, blur }) {
     svg("feGaussianBlur", {
       ...region,
       in: "sample",
-      stdDeviation: `${blur / width} ${blur / height}`,
+      stdDeviation: blur,
       edgeMode: "duplicate",
     }),
   );
@@ -388,7 +364,7 @@ function lensImages(lens, radius, profile, native) {
   // Apply the same optical coverage after displacement in WebKit.
   const pixels = new Uint8ClampedArray(image.pixels.length);
   for (let i = 0; i < pixels.length; i += 4) {
-    pixels.fill(255, i, i + 3);
+    pixels[i] = pixels[i + 1] = pixels[i + 2] = 255;
     pixels[i + 3] = image.pixels[i + 2];
   }
   const images = [rays, canvasImage({ ...image, pixels })];
@@ -477,6 +453,7 @@ function mount(native, mirror, tuning, motion) {
     dock,
     dockButtons = [],
     sources = new Map(),
+    ordered,
     chat = null,
     chatContent = null,
     frame = 0,
@@ -492,6 +469,7 @@ function mount(native, mirror, tuning, motion) {
   const intersect = mirror
     ? new IntersectionObserver(
         (entries) => {
+          ordered = null;
           for (const { target, isIntersecting } of entries) {
             if (isIntersecting && sources.has(target)) nearby.add(target);
             else nearby.delete(target);
@@ -577,6 +555,7 @@ function mount(native, mirror, tuning, motion) {
     for (const node of fresh.keys())
       if (!sources.has(node)) intersect.observe(node);
     sources = fresh;
+    ordered = null;
   }
 
   function paint() {
@@ -587,14 +566,16 @@ function mount(native, mirror, tuning, motion) {
     const active = new Set(),
       liveAssets = new Set();
     const bounds = new Map();
-    const pieces = sources.size
-      ? [...nearby]
-          .map((node) => sources.get(node))
-          .filter((source) => source?.node.isConnected)
-          .sort((a, b) => a.z - b.z || a.order - b.order)
-          .map((source) => visiblePiece(source, bounds))
-          .filter(Boolean)
-      : [];
+    ordered ??= [...nearby]
+      .map((node) => sources.get(node))
+      .filter(Boolean)
+      .sort((a, b) => a.z - b.z || a.order - b.order);
+    const pieces = [];
+    for (const source of ordered) {
+      if (!source.node.isConnected) continue;
+      const piece = visiblePiece(source, bounds);
+      if (piece) pieces.push(piece);
+    }
     // Only the raised lens sees the dock. Keep the original lenses' scene
     // free of their own foreground, including the capsule and its mirror.
     const navPhase = dockButtons[0]?.parentElement.dataset.navGesture;
@@ -728,6 +709,21 @@ function mount(native, mirror, tuning, motion) {
         pane.asset = asset;
         pane.tuning = tuning;
       }
+      if (profile === "sheet" && pane.layer) {
+        // The displacement image always covers the full sheet. Bound only
+        // the offscreen work, preserving the complete blur and ray footprint.
+        const edge = Math.max(
+          innerHeight,
+          (viewport?.offsetTop || 0) + (viewport?.height || 0),
+        );
+        const guard = Math.ceil(tuning.refraction / 2 + 4 * tuning.blur + 2);
+        const height = Math.min(
+          size.height,
+          Math.max(guard, Math.ceil(edge - box.top) + guard),
+        );
+        if (pane.filter.getAttribute("height") !== String(height))
+          pane.filter.setAttribute("height", height);
+      }
       if (lift !== null) {
         // Flatten the lens as it seats so the live and optical glyphs line up
         // before the optical image disappears.
@@ -775,6 +771,7 @@ function mount(native, mirror, tuning, motion) {
   }
 
   function touchMotion(event) {
+    if (!frame) schedule();
     touchingPage =
       event.type === "touchstart" ||
       event.type === "touchmove" ||
@@ -800,7 +797,7 @@ function mount(native, mirror, tuning, motion) {
       viewport?.offsetLeft,
     ];
     for (const node of [view, chatContent, ...targets]) {
-      if (!node) continue;
+      if (!node || (node === sheet && node.dataset.dragging)) continue;
       const { left, top } = node.getBoundingClientRect();
       positions.push(left, top);
     }
@@ -814,6 +811,7 @@ function mount(native, mirror, tuning, motion) {
   function tick(now) {
     frame = 0;
     const springActive = motion.frame();
+    if (springActive) repaint = true;
     const trackingScene = !native || capsuleActive;
     if (trackingScene) {
       const position = [
@@ -842,7 +840,12 @@ function mount(native, mirror, tuning, motion) {
         repaint = true;
     }
     if (springActive) repaint = true;
-    if (springActive || (trackingScene && panes.size))
+    if (
+      springActive ||
+      (trackingScene &&
+        panes.size &&
+        (repaint || touchingPage || now < motionUntil))
+    )
       frame = requestAnimationFrame(tick);
   }
 
@@ -868,6 +871,7 @@ function mount(native, mirror, tuning, motion) {
     }
   }
   const changes = new MutationObserver((records) => {
+    const changed = new Set();
     for (const record of records) {
       if (record.target.closest?.(".liquid-pane")) continue;
       if (
@@ -877,11 +881,12 @@ function mount(native, mirror, tuning, motion) {
         )
       )
         continue;
-      if (!native || capsuleActive) invalidate(record.target);
+      if (!native || capsuleActive) changed.add(record.target);
       if (record.type === "childList" || record.attributeName === "hidden")
         dirty = true;
       schedule();
     }
+    for (const target of changed) invalidate(target);
   });
   changes.observe(
     native ? view : shell,
@@ -913,9 +918,12 @@ function mount(native, mirror, tuning, motion) {
     subtree: true,
   });
   const sheet = document.getElementById("lesson-sheet");
-  const drag = new MutationObserver(schedule);
-  if (!native && sheet)
-    drag.observe(sheet, { attributes: true, attributeFilter: ["style"] });
+  // The drag callback already runs in rAF. Sampling its transform from a
+  // later observer/rAF pair would trail the finger by a whole frame.
+  const syncDrag = () => {
+    if (targets[0] === sheet) paint();
+  };
+  if (!native) sheet?.addEventListener("vtoday-sheet-move", syncDrag);
   const mediaLoaded = (event) => {
     invalidate(event.target);
     schedule();
@@ -958,7 +966,7 @@ function mount(native, mirror, tuning, motion) {
       intersect?.disconnect();
       changes.disconnect();
       dialogs.disconnect();
-      drag.disconnect();
+      sheet?.removeEventListener("vtoday-sheet-move", syncDrag);
       shell.removeEventListener("vtoday-nav-lens-change", capsuleChanged);
       shell.removeEventListener("load", mediaLoaded, true);
       shell.removeEventListener("input", mediaLoaded, true);

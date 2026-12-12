@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { displacement, lensPixels } from "../web/liquid-optics.js";
 
 import {
@@ -1014,4 +1014,20 @@ test("dark background validation, cross-tab updates and unavailable storage stay
   assert.equal(denied.api.setBackground("warm", "dark"), false);
   denied.listeners.pageshow();
   assert.equal(denied.styles.get("--bg"), "#221c1a");
+});
+
+test("the full-size lesson ray field matches the original trace byte for byte", () => {
+  const { pixels, columns, rows } = lensPixels(
+    758,
+    414,
+    [18, 18, 0, 0],
+    23,
+    41,
+    "sheet",
+  );
+  assert.deepEqual([columns, rows], [512, 280]);
+  assert.equal(
+    createHash("sha256").update(pixels).digest("hex"),
+    "67308c4e1bd0e846713a3a178a4b37c7a0a58dcfd29ce07545099c505928c0cf",
+  );
 });

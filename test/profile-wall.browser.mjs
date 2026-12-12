@@ -423,6 +423,102 @@ test.describe("Liquid Glass at high pixel density", () => {
       await use(viewport.width < 500 ? 3 : viewport.width < 1000 ? 2 : 1);
     },
   });
+  test("Liquid Glass keeps the lesson mirror aligned during a live drag", async ({
+    page,
+    browserName,
+  }, info) => {
+    await page.clock.setFixedTime(new Date("2026-10-12T12:00:00Z"));
+    await page.addInitScript(() => {
+      const attach = Element.prototype.attachShadow;
+      window.sheetScenes = new WeakMap();
+      Element.prototype.attachShadow = function (options) {
+        const shadow = attach.call(this, options);
+        if (this.classList.contains("liquid-pane-renderer"))
+          window.sheetScenes.set(this, shadow);
+        return shadow;
+      };
+    });
+    const errors = await login(page, false);
+    await page.locator(".daybook-view").evaluate((view) => {
+      window.vTodayAppearance.setLiquidGlass(true);
+      const stripe = document.createElement("div");
+      stripe.className = "drag-probe";
+      Object.assign(stripe.style, {
+        position: "fixed",
+        bottom: "26px",
+        left: "20%",
+        width: "60%",
+        height: "65px",
+        background:
+          "repeating-linear-gradient(120deg,#004170 0 12px,#f99416 12px 24px)",
+        pointerEvents: "none",
+      });
+      view.append(stripe);
+    });
+    await expect(page.locator("html")).toHaveCSS(
+      "overscroll-behavior-y",
+      "none",
+    );
+    await page.locator(".lesson-tap").first().click();
+    const sheet = page.locator("#lesson-sheet");
+    await expect(sheet).toHaveAttribute(
+      "data-liquid-filter",
+      browserName === "chromium" ? "backdrop" : "pane",
+    );
+    await expect(sheet).not.toHaveAttribute("data-motion", /.+/);
+    await expect(sheet.locator("#lesson-content")).toHaveCSS(
+      "overscroll-behavior-y",
+      "none",
+    );
+    const header = sheet.locator(".sheet-header");
+    const box = await header.boundingBox();
+    const x = box.x + 30,
+      y = box.y + 10;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    if (browserName === "webkit") {
+      await sheet.evaluate((node) => {
+        window.offsetErrors = [];
+        node.addEventListener("vtoday-sheet-move", () => {
+          const scene = window.sheetScenes.get(
+            node.querySelector(".liquid-pane-renderer"),
+          );
+          const copy = scene.querySelector(".drag-probe");
+          const top =
+            document.querySelector(".drag-probe").getBoundingClientRect().top -
+            node.getBoundingClientRect().top -
+            node.clientTop;
+          window.offsetErrors.push(
+            copy
+              ? Math.abs(
+                  parseFloat(copy.closest(".optics-piece").style.marginTop) -
+                    top,
+                )
+              : Infinity,
+          );
+        });
+      });
+    }
+    for (const dy of [25, 65, 100, 60, 24]) {
+      await page.mouse.move(x, y + dy);
+      await expect
+        .poll(async () => Math.abs((await header.boundingBox()).y - box.y - dy))
+        .toBeLessThan(1);
+      if (dy === 100)
+        await page.screenshot({ path: info.outputPath("lesson-drag.png") });
+    }
+    if (browserName === "webkit") {
+      const deltas = await page.evaluate(() => window.offsetErrors);
+      expect(deltas.length).toBeGreaterThanOrEqual(5);
+      expect(Math.max(...deltas)).toBeLessThan(0.6);
+    }
+    await page.mouse.up();
+    await expect(sheet).toBeVisible();
+    await expect(sheet).not.toHaveAttribute("data-dragging", /.+/);
+    await sheet.getByRole("button", { name: "Закрити урок" }).click();
+    await expect(sheet).not.toBeVisible();
+    expect(errors).toEqual([]);
+  });
   test("Liquid Glass springs follow pulls, damp reversals and leave navigation usable", async ({
     page,
   }, info) => {
@@ -1091,6 +1187,7 @@ test.describe("Liquid Glass at high pixel density", () => {
     await point("touchMove", middle.x + 12, middle.y);
     await expect(tabs).toHaveAttribute("data-nav-gesture", "dragging");
     await point("touchMove", target.x - 8, middle.y);
+    await expect(other).toHaveClass(/nav-drag-target/);
     await point("touchEnd", target.x - 8, middle.y);
     await expect(other).toHaveAttribute("aria-current", "page");
     await expect(tabs).not.toHaveAttribute("data-nav-gesture", /.+/);
@@ -1135,6 +1232,15 @@ test.describe("Liquid Glass at high pixel density", () => {
       await selected.evaluate((row) =>
         row.scrollIntoView({ block: "center", behavior: "instant" }),
       );
+      // White light over a near-white hover fill can round to the same
+      // 8-bit color. Give both sample rows the same neutral test surface
+      // without changing the glow, its opacity or the sibling threshold.
+      if (colorScheme === "light" && name.startsWith("settings-")) {
+        for (const row of [selected, sibling])
+          await row.evaluate((node) => {
+            node.style.backgroundColor = "rgb(210 216 220)";
+          });
+      }
       const box = await selected.boundingBox();
       const siblingBox = await sibling.boundingBox();
       if (
@@ -1181,6 +1287,13 @@ test.describe("Liquid Glass at high pixel density", () => {
           // frame when the screenshot is requested immediately after a seek.
           await pulse.ready;
           pulse.currentTime = time;
+          // Exclude the independent pressed-button scale from both shots.
+          await Promise.all(
+            row
+              .getAnimations()
+              .filter((a) => a.transitionProperty === "transform")
+              .map((a) => a.finished.catch(() => {})),
+          );
           await new Promise((resolve) =>
             requestAnimationFrame(() => requestAnimationFrame(resolve)),
           );
@@ -1191,8 +1304,7 @@ test.describe("Liquid Glass at high pixel density", () => {
         });
       }
       const dark = await frame(0, "rest");
-      const lit = await frame(115, "light");
-      if (name === "subjects") await frame(315, "fade");
+      let lit;
       const pixels = (frame, bounds) =>
         sharp(frame)
           .extract({
@@ -1216,7 +1328,14 @@ test.describe("Liquid Glass at high pixel density", () => {
           ) / before.length
         );
       };
-      expect(await difference(box)).toBeGreaterThan(0.6);
+      // Capture the same paused instant until the compositor has presented it.
+      await expect
+        .poll(async () => {
+          lit = await frame(115, "light");
+          return difference(box);
+        })
+        .toBeGreaterThan(0.6);
+      if (name === "subjects") await frame(315, "fade");
       expect(await difference(siblingBox)).toBeLessThan(0.5);
       await page.mouse.move(box.x + box.width * 0.3, box.y - 2);
       await page.mouse.up();
@@ -1481,9 +1600,9 @@ test.describe("Liquid Glass at high pixel density", () => {
             const scale = Number(
               filter.querySelector("feDisplacementMap").getAttribute("scale"),
             );
-            return pane
-              ? scale
-              : scale * Math.min(node.offsetWidth, node.offsetHeight);
+            if (filter.getAttribute("primitiveUnits") !== "userSpaceOnUse")
+              return 0;
+            return scale;
           }),
         )
         .toBeCloseTo(amount, 2);
@@ -1697,6 +1816,10 @@ test.describe("Liquid Glass at high pixel density", () => {
     );
     await expect.poll(() => colorAlpha("--liquid-contact")).toBe(0);
     await page.emulateMedia({ reducedMotion: "reduce" });
+    // A zero 8-bit canvas alpha can still leave fractional CSS alpha in
+    // the gradient until the last frame of the pressure spring.
+    await expect(nav).not.toHaveAttribute("data-liquid-pull", /.+/);
+    await expect(nav).not.toHaveAttribute("data-liquid-pressed", /.+/);
     const material = await navStyle();
     // Switch directions on consecutive frames. The lens definition belongs
     // to the panel and stays at the same URL throughout the scroll.
@@ -2295,13 +2418,18 @@ test("touch hides automatic focus rings and keyboard navigation restores them", 
 }, info) => {
   await page.clock.setFixedTime(new Date("2026-10-12T12:00:00Z"));
   const errors = await login(page, false);
+  // macOS WebKit uses Option+Tab to include buttons in keyboard traversal.
+  const tab =
+    process.platform === "darwin" && info.project.use.browserName === "webkit"
+      ? "Alt+Tab"
+      : "Tab";
   const lesson = page.getByRole("group", { name: "Алгебра. Відкрити урок" });
   const sheet = page.locator("#lesson-sheet");
   const close = sheet.getByRole("button", { name: "Закрити урок" });
 
   if (info.project.use.hasTouch) {
     // A preceding physical key press must not leak its ring into modal autofocus.
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(tab);
     await lesson.getByText("Алгебра", { exact: true }).tap();
     await expect(close).toBeFocused();
     await expect(close).toHaveCSS("outline-style", "none");
@@ -2317,7 +2445,7 @@ test("touch hides automatic focus rings and keyboard navigation restores them", 
     const cancel = confirmation.getByRole("button", { name: "Скасувати" });
     await expect(cancel).toBeFocused();
     await expect(cancel).toHaveCSS("outline-style", "none");
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(tab);
     const confirm = confirmation.getByRole("button", { name: "Підтвердити" });
     await expect(confirm).toBeFocused();
     await expect(confirm).toHaveCSS("outline-style", "solid");
@@ -2327,8 +2455,8 @@ test("touch hides automatic focus rings and keyboard navigation restores them", 
   await expect(async () => {
     // An initial background diary refresh can replace the article during Tab.
     await lesson.focus();
-    await page.keyboard.press("Shift+Tab");
-    await page.keyboard.press("Tab");
+    await page.keyboard.press("Shift+" + tab);
+    await page.keyboard.press(tab);
     await expect(lesson).toBeFocused({ timeout: 350 });
     await expect(lesson).toHaveCSS("outline-style", "solid", { timeout: 350 });
     await page.keyboard.press("Enter");
@@ -4407,24 +4535,28 @@ test("modern messenger reconciles server writes without remounting the conversat
     await expect(photo).toHaveCSS("outline-width", "1px");
     await expect(photo).toHaveCSS("outline-offset", "-1px");
     await expect(photo).toHaveAttribute("draggable", "false");
-    const renderedPhoto = await photo.evaluate((img) => {
-      const b = img.getBoundingClientRect();
-      const button = getComputedStyle(img.closest("button"));
-      return {
-        width: b.width,
-        height: b.height,
-        expected: img.naturalWidth / img.naturalHeight,
-        border: button.borderWidth,
-        padding: button.padding,
-      };
-    });
-    expect(renderedPhoto.width).toBeGreaterThan(180);
-    expect(renderedPhoto.width / renderedPhoto.height).toBeCloseTo(
-      renderedPhoto.expected,
-      1,
-    );
-    expect(renderedPhoto.border).toBe("0px");
-    expect(renderedPhoto.padding).toBe("0px");
+    // The upload can resolve during the bubble's entrance transform.
+    // Check the final rendered dimensions after the animation settles.
+    await expect(async () => {
+      const renderedPhoto = await photo.evaluate((img) => {
+        const b = img.getBoundingClientRect();
+        const button = getComputedStyle(img.closest("button"));
+        return {
+          width: b.width,
+          height: b.height,
+          expected: img.naturalWidth / img.naturalHeight,
+          border: button.borderWidth,
+          padding: button.padding,
+        };
+      });
+      expect(renderedPhoto.width).toBeGreaterThan(180);
+      expect(renderedPhoto.width / renderedPhoto.height).toBeCloseTo(
+        renderedPhoto.expected,
+        1,
+      );
+      expect(renderedPhoto.border).toBe("0px");
+      expect(renderedPhoto.padding).toBe("0px");
+    }).toPass({ timeout: 5000 });
     const photoBubble = photo.locator(
       "xpath=ancestor::article[contains(@class,'chat-bubble')]",
     );

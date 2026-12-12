@@ -22,6 +22,12 @@ export default defineConfig({
         isMobile: hasTouch,
         hasTouch,
         colorScheme,
+        // Exercise the full macOS Chromium compositor in headless mode too.
+        ...(browserName === "chromium" &&
+        process.platform === "darwin" &&
+        !process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE
+          ? { channel: "chromium" }
+          : {}),
         launchOptions:
           browserName === "chromium" &&
           process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE

@@ -58,8 +58,21 @@ export function lensPixels(width, height, radius, rim, depth, profile) {
   const axisY = profile && axis(rows, height);
   const units = 255 / displacement;
 
+  // Between the rounded ends each scanline has identical side rays.
+  // Reuse only when both vertical rays are exactly zero and neither arc
+  // nor the coverage ramp can contribute. Keep the original sample grid.
+  const flat = Math.max(reach, ...corners, 2);
+  let straightRow;
   for (let y = 0; y < rows; y++) {
     const py = ((y + 0.5) * height) / rows - halfY;
+    if (profile && !spectrum && halfY - Math.abs(py) >= flat) {
+      const stride = columns * 4;
+      if (straightRow !== undefined) {
+        pixels.copyWithin(y * stride, straightRow, straightRow + stride);
+        continue;
+      }
+      straightRow = y * stride;
+    }
     for (let x = 0; x < columns; x++) {
       const px = ((x + 0.5) * width) / columns - halfX;
       const corner = corners[py < 0 ? (px < 0 ? 0 : 1) : px < 0 ? 3 : 2];
@@ -67,7 +80,7 @@ export function lensPixels(width, height, radius, rim, depth, profile) {
         qy = Math.abs(py) - halfY + corner,
         ox = Math.max(qx, 0),
         oy = Math.max(qy, 0),
-        length = Math.hypot(ox, oy),
+        length = ox && oy ? Math.hypot(ox, oy) : ox + oy,
         distance = corner - length - Math.min(Math.max(qx, qy), 0);
       let bendX = 0,
         bendY = 0,

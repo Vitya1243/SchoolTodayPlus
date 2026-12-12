@@ -48,7 +48,15 @@ export function capsuleGesture(nav, lens, activate) {
         ? `calc(${offset}px + ${(pickup.x - offset) / pickup.remaining ** 2}px * (1 - var(--nav-lens-lift)) * (1 - var(--nav-lens-lift)))`
         : offset + "px",
     );
-    const button = buttons[Math.round(offset / step)];
+    // While re-grabbing, the animated pill can still be a whole slot
+    // away from the active button. Keep its live visual origin, but pick
+    // the destination relative to the slot where the finger landed.
+    const target = x - contact.origin + contact.slot;
+    const index = Math.max(
+      0,
+      Math.min(buttons.length - 1, Math.round(target / step)),
+    );
+    const button = buttons[index];
     contact.destination = button.disabled ? contact.active : button;
     highlight(contact.destination);
     syncLens();
@@ -93,6 +101,7 @@ export function capsuleGesture(nav, lens, activate) {
     }
     contact.step = step;
     contact.origin = origin;
+    contact.slot = start;
     contact.lifted = true;
     nav.dataset.navGesture = "dragging";
     place(origin + contact.x - contact.startX);

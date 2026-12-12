@@ -80,7 +80,8 @@
     .chat-input-line,
     dialog[open],
     [data-liquid-light]
-  ) {
+  ),
+:root[data-liquid] [data-liquid-row]:not(.grade-entry)::before {
   --liquid-contact: color-mix(
     in srgb,
     var(--liquid-touch) max(var(--liquid-core, 0%), var(--pull-light, 0%)),
@@ -318,10 +319,21 @@
     linear-gradient(153deg, var(--liquid-aura), transparent 62px);
   box-shadow: inset 0 1px 0 var(--liquid-paper-light);
 }
-/* Paint over the pressed row's own fill and let the list clip its corners. */
+/* WebKit can keep a button’s own gradient at its initial value while
+   interpolating custom properties. Resolve the same light on a child
+   layer, above the fill but behind the text and controls. */
 :root[data-liquid] [data-liquid-row]:not(.grade-entry) {
+  position: relative;
+  isolation: isolate;
+}
+:root[data-liquid] [data-liquid-row]:not(.grade-entry)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
   background-image: var(--liquid-glow);
-  background-clip: padding-box;
 }
 :root[data-liquid]
   :is(
@@ -480,8 +492,12 @@
   :root[data-liquid] #navigation[data-liquid-pull] {
     transform-origin: left center;
   }
-  :root[data-liquid] [data-liquid-pull="surface"] {
+  :root[data-liquid] [data-liquid-pull="surface"],
+  :root[data-liquid]
+    [data-liquid-pull="surface"][data-liquid-row]:not(.grade-entry)::before {
     --liquid-reach: max(1, var(--liquid-spread));
+  }
+  :root[data-liquid] [data-liquid-pull="surface"] {
     translate: var(--pull-x) var(--pull-y);
     scale: var(--pull-sx) var(--pull-sy);
   }
@@ -517,4 +533,28 @@
       ),
       var(--lens-sheen);
   }
+}
+
+/* The mirror samples the scene behind its host. Keep the animated
+   lighting on the overlay so every glow/scrim update doesn't invalidate
+   all SVG descendants. These layers exist only on active mirrored panes. */
+.liquid-pane::after {
+  will-change: transform;
+}
+.liquid-pane-svg {
+  will-change: transform;
+  --liquid-core: 0%;
+  --liquid-halo: 0%;
+  --liquid-spread: 0.42;
+  --liquid-light-x: 50%;
+  --liquid-light-y: 50%;
+  --liquid-contact: transparent;
+  --liquid-bloom: transparent;
+  --liquid-glow: none;
+  --liquid-lighting: none;
+  --liquid-reach: 0.42;
+  --dismiss-opacity: 1;
+}
+.liquid-pane {
+  will-change: transform;
 }

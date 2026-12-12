@@ -10,6 +10,7 @@
   box-sizing: border-box;
 }
 html {
+  overscroll-behavior-y: none;
   overflow-x: clip;
   -webkit-tap-highlight-color: transparent;
 }
@@ -954,7 +955,7 @@ body:has(.login-shell:not([hidden])) {
   height: var(--visible-height, 100dvh);
   min-height: 0;
   overflow-y: auto;
-  overscroll-behavior-y: contain;
+  overscroll-behavior-y: none;
   scroll-padding-block: max(16px, env(safe-area-inset-bottom));
 }
 .login-shell {
@@ -2231,7 +2232,7 @@ textarea {
   overflow-y: auto;
   min-height: 0;
   padding: 0 14px calc(14px + env(safe-area-inset-bottom));
-  overscroll-behavior: contain;
+  overscroll-behavior: contain none;
 }
 #lesson-content .lesson-card {
   border: 0;
@@ -2998,7 +2999,7 @@ textarea {
   display: grid;
   place-items: center;
   padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
-  overscroll-behavior: contain;
+  overscroll-behavior: contain none;
 }
 .attachment-viewer-body > img {
   display: block;
@@ -3270,7 +3271,7 @@ textarea {
   padding: 14px 16px calc(20px + env(safe-area-inset-bottom));
   max-height: inherit;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: contain none;
 }
 .personal-panel h2 {
   font-size: 19px;
@@ -3665,7 +3666,7 @@ html.install-screen body > dialog {
   overflow-x: auto;
   overflow-y: hidden;
   scroll-snap-type: x mandatory;
-  overscroll-behavior: contain;
+  overscroll-behavior: contain none;
   touch-action: pan-x pinch-zoom;
   scrollbar-width: none;
 }
@@ -4663,7 +4664,7 @@ html.chat-screen::before {
 }
 .chat-history {
   overflow-y: auto;
-  overscroll-behavior-y: contain;
+  overscroll-behavior-y: none;
   min-height: 0;
   padding: 12px 0;
   scrollbar-width: thin;
@@ -6539,7 +6540,7 @@ html.chat-screen::before {
   display: grid;
   max-height: 48dvh;
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: contain none;
 }
 .lab-picker-option {
   display: flex;
