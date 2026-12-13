@@ -171,6 +171,16 @@ export class PushManager {
           .catch(() => {});
     }
   }
+  updateCategories(p, selected) {
+    for (const k of CATEGORIES)
+      if (!p.categories[k] && selected[k]) delete p.snapshots[k];
+    if (CATEGORIES.some((k) => !p.categories[k] && selected[k]))
+      delete p.snapshots.feed;
+    p.categories = selected;
+    p.outbox = p.outbox.filter(
+      (e) => e.category === "test" || selected[e.category],
+    );
+  }
   async api(s, action, data = {}) {
     if (action === "status") return this.status(s);
     if (action === "disable") {
@@ -192,8 +202,7 @@ export class PushManager {
         throw new AppError("push-invalid-subscription");
       }
       const selected = categories(data.categories || DEFAULT_CATEGORIES);
-      if (!Object.values(selected).some(Boolean))
-        throw new AppError("push-select-category");
+      const monitoring = Object.values(selected).some(Boolean);
       const old = await this.state(s);
       const control = await this.control();
       if (control.subscribes >= 10)
@@ -215,15 +224,13 @@ export class PushManager {
             events: [],
             created: this.now(),
           };
-      if (same)
-        for (const k of CATEGORIES)
-          if (!p.categories[k] && selected[k]) delete p.snapshots[k];
+      if (same) this.updateCategories(p, selected);
       Object.assign(p, {
         subscription,
         categories: selected,
         enabled: true,
-        status: "initializing",
-        nextCheck: this.now() + 10_000,
+        status: monitoring ? "initializing" : "paused",
+        nextCheck: monitoring ? this.now() + 10_000 : null,
       });
       await this.quota().join(
         this.key(),
@@ -234,26 +241,26 @@ export class PushManager {
         ),
       );
       await this.save(p);
-      await this.schedule(p.nextCheck);
+      if (p.nextCheck) await this.schedule(p.nextCheck);
       return this.status(s);
     }
     const p = await this.state(s);
     if (!p?.enabled) throw new AppError("push-not-enabled", 409);
     if (action === "preferences") {
       const selected = categories(data.categories);
-      if (!Object.values(selected).some(Boolean)) {
-        await this.revoke(s);
-        return this.status(s);
+      // Pausing all sources preserves the device binding and test delivery.
+      const monitoring = Object.values(selected).some(Boolean);
+      const resume = monitoring && !Object.values(p.categories).some(Boolean);
+      if (!monitoring) {
+        p.status = "paused";
+        p.nextCheck = null;
+      } else if (resume) {
+        p.status = "initializing";
+        p.nextCheck = this.now() + 10_000;
       }
-      for (const k of CATEGORIES)
-        if (!p.categories[k] && selected[k]) delete p.snapshots[k];
-      if (CATEGORIES.some((k) => !p.categories[k] && selected[k]))
-        delete p.snapshots.feed;
-      p.categories = selected;
-      p.outbox = p.outbox.filter(
-        (e) => e.category === "test" || selected[e.category],
-      );
+      this.updateCategories(p, selected);
       await this.save(p);
+      if (resume) await this.schedule(p.nextCheck);
       return this.status(s);
     }
     if (action === "test") {
@@ -362,6 +369,7 @@ export class PushManager {
         event.attempts >= 3
       ) {
         p.outbox = p.outbox.filter((e) => e.id !== event.id);
+        await this.save(p);
         continue;
       }
       if (event.retryAt > this.now()) continue;
@@ -392,8 +400,9 @@ export class PushManager {
     return true;
   }
   nextWake(p) {
+    if (!p.nextCheck && !p.outbox.length) return null;
     return Math.min(
-      p.nextCheck,
+      p.nextCheck ?? Infinity,
       ...p.outbox.map((e) =>
         Math.max(this.now() + 1000, e.retryAt || this.now() + 1000),
       ),
@@ -411,14 +420,17 @@ export class PushManager {
       await this.revoke();
       return null;
     }
+    const paused = !Object.values(p.categories).some(Boolean);
+    if (paused && !p.outbox.length) return null;
     if (!this.configured()) {
       p.status = "configuration-error";
-      p.nextCheck = this.now() + 60 * MINUTE;
+      const retry = this.now() + 60 * MINUTE;
+      p.nextCheck = paused ? null : retry;
       await this.save(p);
-      return p.nextCheck;
+      return retry;
     }
     if (!(await this.drain(p))) return null;
-    if (p.nextCheck > this.now()) return this.nextWake(p);
+    if (paused || p.nextCheck > this.now()) return this.nextWake(p);
     if (shouldYield()) {
       p.nextCheck = this.now() + MINUTE;
       await this.save(p);

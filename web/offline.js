@@ -190,7 +190,7 @@ export async function getCompletionQueue(scope) {
     db.close();
   }
 }
-export async function savePreferences(scope, value) {
+async function savePreferenceRecord(key, value) {
   const epoch = writeEpoch;
   const db = await open();
   if (epoch !== writeEpoch) {
@@ -200,14 +200,7 @@ export async function savePreferences(scope, value) {
   try {
     await new Promise((resolve, reject) => {
       const tx = db.transaction("meta", "readwrite");
-      tx.objectStore("meta").put(
-        {
-          showWeekends: value.showWeekends === true,
-          markHomework: value.markHomework !== false,
-          showNextHomework: value.showNextHomework !== false,
-        },
-        "preferences:" + scope,
-      );
+      tx.objectStore("meta").put(value, key);
       tx.oncomplete = resolve;
       tx.onerror = () => reject(tx.error);
     });
@@ -215,20 +208,51 @@ export async function savePreferences(scope, value) {
     db.close();
   }
 }
-export async function getPreferences(scope) {
+async function readPreferenceRecord(key) {
   const db = await open();
   try {
     return await new Promise((resolve, reject) => {
-      const r = db
-        .transaction("meta")
-        .objectStore("meta")
-        .get("preferences:" + scope);
-      r.onsuccess = () => resolve(r.result || { showWeekends: false });
+      const r = db.transaction("meta").objectStore("meta").get(key);
+      r.onsuccess = () => resolve(r.result);
       r.onerror = () => reject(r.error);
     });
   } finally {
     db.close();
   }
+}
+
+export function savePreferences(scope, value) {
+  return savePreferenceRecord("preferences:" + scope, {
+    showWeekends: value.showWeekends === true,
+    markHomework: value.markHomework !== false,
+    showNextHomework: value.showNextHomework !== false,
+  });
+}
+export async function getPreferences(scope) {
+  return (
+    (await readPreferenceRecord("preferences:" + scope)) || {
+      showWeekends: false,
+    }
+  );
+}
+
+// Never put a binding, endpoint or subscription keys into the display cache.
+export function savePushPreferences(
+  scope,
+  { enabled, grades, homework, messages, timetable },
+) {
+  return savePreferenceRecord("push:" + scope, {
+    enabled: !!enabled,
+    categories: {
+      grades: !!grades,
+      homework: !!homework,
+      messages: !!messages,
+      timetable: !!timetable,
+    },
+  });
+}
+export function getPushPreferences(scope) {
+  return readPreferenceRecord("push:" + scope);
 }
 
 // Navigation metadata shares the same account scope and logout transaction as

@@ -33,7 +33,7 @@ const excluded =
   ".attachment-viewer,.wall-reaction-choice,.source-document,.lesson-homework";
 export const glassButtons =
   ".icon-button,.date-button,.chat-send,.chat-input-line .chat-icon,.chat-contact-tabs button,.wall-reaction-chip," +
-  ".wall-reaction-trigger,.accent-option,.other-month-day,.lab-icon-button";
+  ".wall-reaction-trigger,.other-month-day,.lab-icon-button";
 const selectedTab =
   ".date-strip[data-selection] .date-button.selected, .chat-contact-tabs button[aria-pressed=true]";
 const axis = () => ({ value: 0, velocity: 0, target: 0 });

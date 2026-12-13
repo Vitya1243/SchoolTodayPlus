@@ -378,7 +378,6 @@
     .chat-selection,
     .chat-reply-bar,
     .profile-photo-tools,
-    .accent-option[aria-pressed="true"],
     .other-month-day.selected,
     .wall-reaction-chip.selected
   ) {

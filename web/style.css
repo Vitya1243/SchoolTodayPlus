@@ -2467,7 +2467,6 @@ textarea {
   min-height: 52px;
   gap: 10px;
 }
-.accent-picker .accent-option[aria-pressed="true"],
 .accent-custom.selected {
   background: var(--mint-soft);
   border-color: var(--mint);
@@ -2484,11 +2483,12 @@ textarea {
   color: var(--swatch-ink);
   overflow: hidden;
 }
-.accent-standard::before {
-  content: "";
-  position: absolute;
-  inset: 0 0 0 50%;
-  background: var(--swatch-secondary);
+.accent-standard {
+  background: linear-gradient(
+    90deg,
+    var(--swatch) 50%,
+    var(--swatch-secondary) 50%
+  );
 }
 .accent-swatch .icon {
   position: relative;
@@ -3180,52 +3180,6 @@ textarea {
   .lesson-grade-item {
     max-width: 75px;
   }
-}
-:root .push-settings {
-  margin-block: 20px;
-  padding: 16px;
-  background: var(--surface);
-  border: 1px solid var(--border, var(--personal-border));
-  border-radius: 14px;
-}
-.push-settings h3 {
-  margin: 0 0 8px;
-  font-size: 17px;
-}
-.push-categories {
-  border: 0;
-  padding: 0;
-  margin: 14px 0;
-}
-.push-categories legend {
-  font-size: 14px;
-  font-weight: 600;
-}
-.push-option {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 44px;
-}
-.push-option input {
-  width: 20px;
-  height: 20px;
-  margin: 0;
-  accent-color: var(--checkbox-accent);
-}
-.push-buttons {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-}
-.push-buttons button {
-  min-height: 44px;
-  white-space: normal;
-  text-align: left;
-}
-.push-note {
-  line-height: 1.5;
-  font-size: 14px;
 }
 :is(.date-button, .date-preview-day).today:not(.selected) {
   background: var(--today-bg);
@@ -8199,22 +8153,24 @@ html.session-resuming dialog::backdrop {
 /* Native range input owns dragging and keyboard handling. The painted track
    follows its thumb centre, including at both ends and at 200% elasticity. */
 .pref-range {
-  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
   grid-column: 1/-1;
   height: 44px;
   margin-inline: -3px;
 }
 .pref-range::before,
 .pref-thumb {
-  position: absolute;
-  inset: 50% 12px auto;
+  grid-area: 1 / 1;
+  margin-inline: 12px;
+  min-width: 0;
   pointer-events: none;
 }
 .pref-range::before {
   content: "";
   height: 7px;
   border-radius: 10px;
-  transform: translateY(-50%);
   background: linear-gradient(
     to right,
     var(--primary-bg) 0 var(--liquid-control-progress),
@@ -8222,10 +8178,13 @@ html.session-resuming dialog::backdrop {
   );
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 6%, transparent);
 }
+.pref-thumb {
+  height: 0;
+}
 .pref-thumb::before {
   content: "";
-  position: absolute;
-  left: var(--liquid-control-progress);
+  display: block;
+  margin-left: var(--liquid-control-progress);
   width: 27px;
   height: 21px;
   border-radius: 20px;
@@ -8237,8 +8196,8 @@ html.session-resuming dialog::backdrop {
   transform: translate(-50%, -50%);
 }
 .pref-range input[type="range"] {
-  position: absolute;
-  inset: 0;
+  grid-area: 1 / 1;
+  min-width: 0;
   width: 100%;
   height: 100%;
   appearance: none;
@@ -8264,7 +8223,7 @@ html.session-resuming dialog::backdrop {
   outline-offset: 3px;
 }
 .pref-range:has(input:active)::before {
-  transform: translateY(-50%) scaleY(1.22);
+  transform: scaleY(1.22);
 }
 .pref-range input:active + .pref-thumb::before {
   transform: translate(-50%, -50%) scale(1.24, 1.32);
@@ -8738,8 +8697,7 @@ html.native-page:is(.sheet-open, .personal-open):has(#workspace:not([hidden]))
   padding: 0;
   border: 0;
 }
-.settings-view
-  :is(.pref-title, .accent-picker legend, .push-categories legend) {
+.settings-view :is(.pref-title, .accent-picker legend) {
   font-size: 13px;
   line-height: 1.3;
   color: var(--muted);
@@ -9007,6 +8965,7 @@ html.native-page:is(.sheet-open, .personal-open):has(#workspace:not([hidden]))
   border-radius: 15px;
 }
 .settings-view .accent-choices {
+  --sample-size: clamp(24px, 7.5vw, 32px);
   display: flex;
   justify-content: space-evenly;
   gap: 0;
@@ -9018,7 +8977,7 @@ html.native-page:is(.sheet-open, .personal-open):has(#workspace:not([hidden]))
 .settings-view .accent-choices button.accent-option {
   display: grid;
   place-items: center;
-  flex: auto;
+  flex: 1 1 0;
   min-width: 0;
   min-height: 44px;
   gap: 0;
@@ -9027,22 +8986,10 @@ html.native-page:is(.sheet-open, .personal-open):has(#workspace:not([hidden]))
   background: transparent;
   box-shadow: none;
 }
-.settings-view .accent-option > span:last-child {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  clip-path: inset(50%);
-  overflow: hidden;
-}
 .settings-view .accent-swatch {
-  width: clamp(24px, 7.5vw, 32px);
-  height: auto;
-  aspect-ratio: 1;
+  width: var(--sample-size);
+  height: var(--sample-size);
   box-shadow: inset 0 0 0 1px #8895aa4a;
-}
-.settings-view .accent-option[aria-pressed="true"] .accent-swatch {
-  outline: 2px solid var(--blue);
-  outline-offset: 2px;
 }
 .settings-view .background-choices .accent-swatch {
   width: clamp(35px, 10vw, 44px);
@@ -9188,38 +9135,56 @@ html.native-page:is(.sheet-open, .personal-open):has(#workspace:not([hidden]))
 .settings-view .session-confirm {
   padding: 10px 12px;
 }
-:root .settings-view .push-settings {
-  padding: 0;
-  margin: 0;
-  background: transparent;
-  border: 0;
+.settings-view .push-master {
+  background: var(--surface);
+  border-radius: 16px;
+  font-weight: 650;
+  align-items: flex-start;
+  padding-block: 13px;
 }
-.settings-view .push-settings h3 {
-  font-size: 17px;
-  margin: 10px 8px 0;
+.settings-view .push-master .push-note {
+  margin: 4px 0 0;
+  font-weight: 400;
+}
+.settings-view .push-master input[type="checkbox"] {
+  top: 24px;
 }
 .settings-view .push-categories {
-  position: relative;
-  padding: 0;
   min-width: 0;
-  margin: 38px 0 10px;
+  padding: 0;
+  margin: 12px 0;
+  border: 0;
 }
-.settings-view .push-categories legend {
-  position: absolute;
-  bottom: 100%;
-  left: 0;
+.settings-view .push-settings .push-test {
+  border-radius: 24px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 30%, transparent);
 }
-.settings-view .push-buttons {
-  display: grid;
-  gap: 3px;
+.push-test .icon {
+  transform-origin: 50% 15%;
 }
-.settings-view .push-buttons button {
-  text-align: center;
-  border-radius: 16px;
-  background: var(--surface);
+@media (prefers-reduced-motion: no-preference) {
+  .push-test[aria-busy] .icon {
+    animation: push-ring 680ms ease-in-out infinite;
+  }
+  .push-test + .settings-note:not(:empty) {
+    animation: push-feedback 230ms ease-out;
+  }
 }
-.settings-view .push-buttons .primary-button {
-  background: var(--primary-bg);
+@keyframes push-ring {
+  18%,
+  54% {
+    transform: rotate(19deg);
+  }
+  36%,
+  72% {
+    transform: rotate(-16deg);
+  }
+}
+@keyframes push-feedback {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
 }
 .pref-usage {
   padding: 14px;
@@ -9368,12 +9333,6 @@ html.native-page:is(.sheet-open, .personal-open):has(#workspace:not([hidden]))
   box-shadow: none;
 }
 
-.settings-view .push-buttons .text-button {
-  color: var(--blue);
-}
-.settings-view .push-buttons .text-button:last-child {
-  color: var(--danger-ink);
-}
 .settings-view .pref-example .lesson-time {
   color: var(--muted);
 }
@@ -9478,29 +9437,32 @@ html[data-standalone="ios"] .system-edge {
   position: relative;
   padding-inline: 0;
 }
-.settings-view .accent-option[aria-pressed="true"] .accent-swatch {
-  outline: none;
-}
-.accent-choices::before {
-  content: "";
+.accent-marker {
   position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(100% / var(--choices));
+  display: grid;
+  place-items: center;
   pointer-events: none;
-  top: 50%;
-  left: calc((var(--selected, 0) + 0.5) * 100% / var(--choices, 7));
-  width: calc(clamp(24px, 7.5vw, 32px) + 6px);
-  aspect-ratio: 1;
+  transform: translateX(calc(var(--selected, 0) * 100%));
+}
+.accent-ring {
+  width: calc(var(--sample-size) + 10px);
+  height: calc(var(--sample-size) + 10px);
+  box-sizing: border-box;
   border: 2px solid var(--blue);
   border-radius: 50%;
-  transform: translate(-50%, -50%);
 }
-.background-choices::before {
-  width: calc(clamp(35px, 10vw, 44px) + 5px);
-  height: 34px;
+.background-choices .accent-ring {
+  width: calc(clamp(35px, 10vw, 44px) + 9px);
+  height: 38px;
   border-radius: 14px;
 }
-.accent-choices.custom-picked::before {
+.custom-picked .accent-marker {
   opacity: 0;
-  transform: translate(-50%, -50%) scale(0.68);
+}
+.custom-picked .accent-ring {
+  transform: scale(0.68);
 }
 .settings-view .accent-option .icon {
   visibility: visible;
@@ -9526,6 +9488,9 @@ html[data-standalone="ios"] .system-edge {
   display: grid;
   place-items: center;
 }
+.color-editor > * {
+  grid-area: 1 / 1;
+}
 .settings-view .color-editor .accent-custom-editor {
   width: 44px;
   height: 44px;
@@ -9545,9 +9510,7 @@ html[data-standalone="ios"] .system-edge {
   height: 18px;
   padding: 3px;
   pointer-events: none;
-  position: absolute;
-  right: 0;
-  bottom: 0;
+  place-self: end;
   box-shadow: 0 1px 3px #17263830;
   stroke-width: 2.2;
 }
@@ -9599,7 +9562,7 @@ html[data-standalone="ios"] .system-edge {
 .settings-view .liquid-control + .liquid-control {
   border-top: 1px solid var(--line);
 }
-.settings-view :is(.pref-action, .push-buttons button, .session-confirm button),
+.settings-view :is(.pref-action, .session-confirm button),
 :is(#appearance-reset, #custom-color-editor) .dialog-actions button {
   display: flex;
   gap: 7px;
@@ -9625,20 +9588,11 @@ html[data-standalone="ios"] .system-edge {
   height: 17px;
   stroke-width: 2.1;
 }
-.settings-view .push-buttons {
-  gap: 8px;
-}
-.settings-view .push-buttons button.primary-button,
 :is(#appearance-reset, #custom-color-editor) .dialog-actions .primary-button {
   background: var(--primary-bg);
   color: var(--on-accent);
 }
-.settings-view
-  :is(
-    button.danger-text,
-    .appearance-reset-section button,
-    .push-buttons .text-button:last-child
-  ) {
+.settings-view :is(button.danger-text, .appearance-reset-section button) {
   background: color-mix(in srgb, var(--danger-ink) 9%, var(--surface));
   color: var(--danger-ink);
 }
@@ -9681,21 +9635,6 @@ html[data-standalone="ios"] .system-edge {
   border-right-color: transparent;
   border-radius: 50%;
 }
-.settings-view[data-syncing] :is(.push-categories, .pref-card) {
-  position: relative;
-}
-.settings-view[data-syncing] :is(.push-categories, .pref-card)::after {
-  content: "";
-  position: absolute;
-  bottom: 0;
-  left: 14%;
-  height: 2px;
-  width: 72%;
-  border-radius: 4px;
-  pointer-events: none;
-  background: linear-gradient(90deg, transparent, var(--blue), transparent);
-  opacity: 0.6;
-}
 @media (prefers-reduced-motion: no-preference) {
   .settings-view {
     --settle: cubic-bezier(0.18, 0.82, 0.25, 1.13);
@@ -9726,10 +9665,13 @@ html[data-standalone="ios"] .system-edge {
       transform 305ms cubic-bezier(0.23, 0.78, 0.28, 1.18),
       background-color 185ms ease;
   }
-  .accent-choices::before {
+  .accent-marker {
     transition:
-      left 300ms var(--settle),
-      opacity 140ms ease,
+      transform 300ms var(--settle),
+      opacity 140ms ease;
+  }
+  .accent-ring {
+    transition:
       transform 245ms var(--settle),
       border-color 150ms ease;
   }
@@ -9741,7 +9683,6 @@ html[data-standalone="ios"] .system-edge {
   .settings-view
     :is(
       .pref-action,
-      .push-buttons button,
       .session-confirm button,
       .color-editor,
       .accent-custom-remove,
@@ -9756,7 +9697,6 @@ html[data-standalone="ios"] .system-edge {
   .settings-view
     :is(
       .pref-action,
-      .push-buttons button,
       .session-confirm button,
       .accent-custom-select
     ):active:not(:disabled),
@@ -9779,27 +9719,12 @@ html[data-standalone="ios"] .system-edge {
   .settings-view .session-confirm button[aria-busy]::before {
     animation: pref-turn 720ms linear infinite;
   }
-  .settings-view[data-syncing] :is(.push-categories, .pref-card)::after {
-    animation: pref-pending 1s ease-in-out 160ms infinite both;
-  }
 }
 @keyframes pref-turn {
   to {
     transform: rotate(1turn);
   }
 }
-@keyframes pref-pending {
-  0%,
-  100% {
-    opacity: 0;
-    transform: scaleX(0.15);
-  }
-  50% {
-    opacity: 0.7;
-    transform: scaleX(1);
-  }
-}
-
 .settings-view .storage-actions {
   overflow: hidden;
 }
@@ -9807,8 +9732,7 @@ html[data-standalone="ios"] .system-edge {
   margin-top: 12px;
 }
 .settings-view .pref-action:hover,
-.settings-view .session-confirm button:hover,
-.settings-view .push-buttons button:hover {
+.settings-view .session-confirm button:hover {
   text-decoration: none;
 }
 .settings-view .pref-usage strong {

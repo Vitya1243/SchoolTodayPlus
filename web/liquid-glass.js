@@ -26,7 +26,7 @@ const lightSelector =
   ", " +
   modalSelector +
   ", .wall-reaction-picker, .chat-new-message, .chat-selection, .chat-reply-bar, " +
-  ".homework-toggle, .profile-photo-tools, .accent-option, .other-month-day, .wall-reaction-chip, " +
+  ".homework-toggle, .profile-photo-tools, .other-month-day, .wall-reaction-chip, " +
   ".daybook-view .lesson-card, .subject-summary, .profile-identity, .wall-post, " +
   ".other-book, .other-record, .managed-session, .lab-material-body";
 const contactSelector = rowSelector + ", " + lightSelector;
@@ -975,6 +975,15 @@ function mount(native, mirror, tuning, motion) {
     invalidate(event.target);
     schedule();
   };
+  // Overlays are measured once when a piece is cloned. A moving settings
+  // indicator may have been sampled mid-transition, including in a parked piece.
+  const settled = (event) => {
+    if (
+      event.propertyName === "transform" &&
+      event.target.matches(".accent-marker, .pref-marker, .accent-swatch")
+    )
+      mediaLoaded(event);
+  };
   const capsuleChanged = (event) => {
     const active = mirror && event.target.hasAttribute("data-nav-gesture");
     if (capsuleActive !== active) {
@@ -987,6 +996,7 @@ function mount(native, mirror, tuning, motion) {
   const touchEvents = ["touchstart", "touchmove", "touchend", "touchcancel"];
   if (!native) {
     shell.addEventListener("load", mediaLoaded, true);
+    shell.addEventListener("transitionend", settled, true);
     shell.addEventListener("input", mediaLoaded, true);
     shell.addEventListener("change", mediaLoaded, true);
     document.addEventListener("scroll", scrollMotion, motionEvents);
@@ -1016,6 +1026,7 @@ function mount(native, mirror, tuning, motion) {
       sheet?.removeEventListener("vtoday-sheet-move", syncDrag);
       shell.removeEventListener("vtoday-nav-lens-change", capsuleChanged);
       shell.removeEventListener("load", mediaLoaded, true);
+      shell.removeEventListener("transitionend", settled, true);
       shell.removeEventListener("input", mediaLoaded, true);
       shell.removeEventListener("change", mediaLoaded, true);
       viewport?.removeEventListener("resize", schedule);

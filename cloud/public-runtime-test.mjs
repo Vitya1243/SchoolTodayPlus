@@ -523,6 +523,17 @@ try {
     0,
     "initial alarm must not notify old data",
   );
+  const pausedCategories = Object.fromEntries(
+    Object.keys(categories).map((key) => [key, false]),
+  );
+  const pausedPush = await a.json("/api/push/preferences", {
+    method: "POST",
+    data: { categories: pausedCategories },
+  });
+  assert.equal(pausedPush.status, 200);
+  assert.equal(pausedPush.data.enabled, true);
+  assert.equal(pausedPush.data.binding, pushState.binding);
+  assert.equal(pausedPush.data.nextCheck, null);
   const pushTest = await a.json("/api/push/test", { method: "POST", data: {} });
   assert.equal(pushTest.status, 200, JSON.stringify(pushTest.data));
   assert.equal(pushTest.data.scheduled, true);
@@ -539,7 +550,16 @@ try {
     409,
   );
   await restart();
-  assert.equal((await a.json("/api/push/status")).data.enabled, true);
+  const restoredPush = (await a.json("/api/push/status")).data;
+  assert.equal(restoredPush.enabled, true);
+  assert.deepEqual(restoredPush.categories, pausedCategories);
+  const resumedPush = await a.json("/api/push/preferences", {
+    method: "POST",
+    data: { categories },
+  });
+  assert.equal(resumedPush.status, 200);
+  assert.ok(resumedPush.data.nextCheck);
+  assert.equal(resumedPush.data.binding, pushState.binding);
   assert.equal(
     (await a.json("/api/auth/logout", { method: "POST", data: {} })).status,
     200,

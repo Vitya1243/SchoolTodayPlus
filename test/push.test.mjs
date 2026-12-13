@@ -168,9 +168,9 @@ function setup() {
       },
     });
   let manager = make();
-  const advance = async () => {
+  const advance = async (ms = 600000) => {
     const state = await vault.get("push-state");
-    now = Math.max(now + 600000, state.nextCheck);
+    now = Math.max(now + ms, state.nextCheck);
     return manager.check();
   };
   return {
@@ -519,4 +519,46 @@ test("grade multiset handles equal values, reorder, disappearing data and term c
     }).count,
     0,
   );
+});
+
+test("pausing every category keeps the binding, drains tests only and resumes with a fresh baseline", async () => {
+  const t = setup();
+  const none = Object.fromEntries(
+    Object.keys(DEFAULT_CATEGORIES).map((key) => [key, false]),
+  );
+  const first = await t.manager.api(t.s, "subscribe", {
+    subscription: t.sub,
+    categories: none,
+  });
+  assert.equal(first.enabled, true);
+  assert.equal(await t.advance(), null);
+  assert.equal(t.stats().sourceCalls, 0);
+  await t.manager.api(t.s, "preferences", { categories: DEFAULT_CATEGORIES });
+  await t.advance();
+  const calls = t.stats().sourceCalls;
+  assert.ok(calls > 0);
+  const paused = await t.manager.api(t.s, "preferences", { categories: none });
+  assert.equal(paused.enabled, true);
+  assert.equal(paused.binding, first.binding);
+  assert.deepEqual(paused.categories, none);
+  assert.equal(paused.nextCheck, null);
+  t.change();
+  t.restart();
+  assert.equal(await t.advance(), null);
+  assert.equal(t.stats().sourceCalls, calls);
+  await t.manager.api(t.s, "test");
+  const queued = await t.vault.get("push-state");
+  assert.equal(queued.outbox.length, 1);
+  assert.ok(Number.isFinite(t.manager.nextWake(queued)));
+  assert.equal(await t.advance(16000), null);
+  assert.equal(t.sent.length, 1);
+  assert.equal(decryptDelivery(t.sent[0], t.receiver, t.sub).category, "test");
+  assert.equal(t.stats().sourceCalls, calls);
+  const resumed = await t.manager.api(t.s, "preferences", {
+    categories: DEFAULT_CATEGORIES,
+  });
+  assert.ok(resumed.nextCheck > t.stats().now);
+  await t.advance();
+  assert.equal(t.sent.length, 1);
+  assert.ok(t.stats().sourceCalls > calls);
 });

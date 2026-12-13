@@ -202,8 +202,20 @@ function colorEditor(input) {
   return holder;
 }
 function selectSwatch(choices, index) {
-  choices.style.setProperty("--choices", choices.childElementCount);
-  choices.style.setProperty("--selected", Math.max(index, 0));
+  let marker = choices.querySelector(".accent-marker");
+  if (!marker) {
+    marker = el("span", undefined, "accent-marker");
+    marker.setAttribute("aria-hidden", "true");
+    marker.append(el("span", undefined, "accent-ring"));
+    choices.style.setProperty("--choices", choices.childElementCount);
+    choices.append(marker);
+  }
+  if (index >= 0) marker.style.setProperty("--selected", index);
+  for (const [i, option] of [...choices.querySelectorAll("button")].entries()) {
+    const pressed = String(i === index);
+    if (option.getAttribute("aria-pressed") !== pressed)
+      option.setAttribute("aria-pressed", pressed);
+  }
   choices.classList.toggle("custom-picked", index < 0);
 }
 function accentPicker(root) {
@@ -235,7 +247,8 @@ function accentPicker(root) {
       swatch.style.setProperty("--swatch-secondary", preset.secondary);
     }
     swatch.append(icon("check"));
-    option.append(swatch, el("span", preset.label));
+    option.setAttribute("aria-label", preset.label);
+    option.append(swatch);
     choices.append(option);
   }
   const customList = el("div", undefined, "accent-custom-list");
@@ -327,11 +340,6 @@ function accentPicker(root) {
         for (const [key, color] of Object.entries(colors))
           root.style.setProperty("--preview-" + mode + "-" + key, color);
     }
-    for (const option of choices.children)
-      option.setAttribute(
-        "aria-pressed",
-        String(option.dataset.accentOption === value),
-      );
     const colors = appearance.customColors(),
       ids = new Set(colors.map((item) => item.id));
     for (const [id, row] of rows) {
@@ -422,7 +430,8 @@ function backgroundPicker(root, previousField) {
       theme === "dark" ? "#e4edf2" : "#203544",
     );
     swatch.append(icon("check"));
-    option.append(swatch, el("span", preset.label));
+    option.setAttribute("aria-label", preset.label);
+    option.append(swatch);
     choices.append(option);
   }
   const custom = el("div", undefined, "accent-custom background-custom"),
@@ -478,11 +487,6 @@ function backgroundPicker(root, previousField) {
       choices,
       presets.findIndex((p) => p.id === selected),
     );
-    for (const option of choices.children)
-      option.setAttribute(
-        "aria-pressed",
-        String(option.dataset.backgroundOption === selected),
-      );
     custom.classList.toggle("selected", selected === "custom");
     select.setAttribute("aria-pressed", String(selected === "custom"));
     const color = appearance.customBackground(theme);
@@ -519,14 +523,36 @@ function glassControls(root, glassSwitch, status) {
     range.type = "range";
     range.min = "0";
     range.max = String(appearance.glassMaximum?.(name) ?? 100);
-    range.step = "1";
+    // Let the native control follow fractional positions. Only whole
+    // percentages enter storage and the optical model.
+    range.step = "0.01";
     range.name = name;
     value.setAttribute("aria-hidden", "true");
-    let saved;
+    let saved = true;
+    const progress = () =>
+      track.style.setProperty(
+        "--liquid-control-progress",
+        (range.valueAsNumber / Number(range.max)) * 100 + "%",
+      );
     range.addEventListener("input", () => {
-      saved = appearance.setGlassTuning(name, range.valueAsNumber);
+      progress();
+      const rounded = Math.round(range.valueAsNumber);
+      if (rounded !== appearance.glassTuning()[name])
+        saved = appearance.setGlassTuning(name, rounded);
+    });
+    range.addEventListener("keydown", (event) => {
+      const delta = { ArrowLeft: -1, ArrowRight: 1, ArrowDown: -1, ArrowUp: 1 }[
+        event.key
+      ];
+      if (!delta) return;
+      event.preventDefault();
+      range.valueAsNumber = Math.round(range.valueAsNumber) + delta;
+      range.dispatchEvent(new Event("input", { bubbles: true }));
+      range.dispatchEvent(new Event("change", { bubbles: true }));
     });
     range.addEventListener("change", () => {
+      range.valueAsNumber = Math.round(range.valueAsNumber);
+      progress();
       status.textContent = saved
         ? ""
         : "Параметри застосовано до закриття застосунку.";
@@ -537,7 +563,7 @@ function glassControls(root, glassSwitch, status) {
     track.append(range, thumb);
     label.append(el("span", title), value, track);
     content.append(label);
-    sliders.push({ name, range, value });
+    sliders.push({ name, range, value, progress });
   }
   content.append(
     button(
@@ -557,17 +583,15 @@ function glassControls(root, glassSwitch, status) {
     controls.classList.toggle("open", open);
     controls.inert = !open;
     controls.setAttribute("aria-hidden", String(!open));
-    for (const { name, range, value } of sliders) {
+    for (const { name, range, value, progress } of sliders) {
       const selected = String(tuning[name]);
       const label = selected + "%";
-      if (range.value !== selected) range.value = selected;
+      if (Math.round(range.valueAsNumber) !== tuning[name])
+        range.value = selected;
       if (value.textContent !== label) {
         value.textContent = label;
         range.setAttribute("aria-valuetext", label);
-        range.parentElement.style.setProperty(
-          "--liquid-control-progress",
-          (tuning[name] / Number(range.max)) * 100 + "%",
-        );
+        progress();
       }
     }
   };

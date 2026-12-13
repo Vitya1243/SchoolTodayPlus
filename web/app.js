@@ -79,6 +79,8 @@ import {
   clearCachedViews,
   clearOffline,
   getPreferences,
+  getPushPreferences,
+  savePushPreferences,
   savePreferences,
   saveRoute,
 } from "./offline.js";
@@ -528,17 +530,24 @@ function accountSettings() {
   account.push = settingsChannel({
     active,
     read: () => api("/api/push/status", { background: true }),
-    write: (_, categories) => {
-      // The backend interprets an empty selection as device revocation.
-      // A previously enabled category may have rolled back during this edit.
-      if (!Object.values(categories).some(Boolean))
-        throw Error("empty-categories");
+    write: async (_, { enabled, ...categories }) => {
+      if (!enabled) {
+        const result = await api("/api/push/disable", {
+          method: "POST",
+          data: {},
+        });
+        if (active() && result.available && result.enabled === false)
+          await clearPushDevice({ timeoutMs: 1500 }).catch(() => {});
+        return result;
+      }
       return api("/api/push/preferences", {
         method: "POST",
         data: { categories },
       });
     },
-    values: (state) => state.categories || {},
+    values: (state) => ({ ...state.categories, enabled: state.enabled }),
+    showLastKnown: true,
+    persist: (value) => savePushPreferences(scope, value).catch(() => {}),
   });
   return account;
 }
@@ -1060,12 +1069,14 @@ async function showSession() {
       const storedScope = await offlineScope().catch(() => null);
       if (!session.authenticated || session.cacheScope !== scope) return;
       if (storedScope && storedScope !== scope) await clearOffline();
-      const [savedPreferences, savedDiary] = await Promise.all([
+      const [savedPreferences, savedDiary, savedPush] = await Promise.all([
         getPreferences(scope).catch(() => ({ showWeekends: false })),
         getView(scope, "section:daybook").catch(() => null),
+        getPushPreferences(scope).catch(() => null),
         primePersonal(scope),
       ]);
       if (!session.authenticated || session.cacheScope !== scope) return;
+      accountSettings().push.preview(savedPush);
       preferences = savedPreferences;
       if (savedDiary?.value.kind === "daybook")
         diaryTemplate = savedDiary.value;
@@ -3571,10 +3582,12 @@ async function cachedLaunch() {
         available: true,
       })),
   );
-  const [savedPreferences] = await Promise.all([
+  const [savedPreferences, savedPush] = await Promise.all([
     getPreferences(scope).catch(() => ({ showWeekends: false })),
+    getPushPreferences(scope).catch(() => null),
     primePersonal(scope),
   ]);
+  accountSettings().push.preview(savedPush);
   preferences = savedPreferences;
   if (savedDiary.value.kind === "daybook") diaryTemplate = savedDiary.value;
   await navigateLaunch().catch(showError);

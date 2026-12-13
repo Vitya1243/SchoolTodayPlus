@@ -7,8 +7,10 @@ export function settingsChannel({
   values,
   apply,
   persist,
+  showLastKnown = false,
 }) {
-  let confirmed,
+  let preview,
+    confirmed,
     revision = 0,
     reading,
     writing = false,
@@ -104,10 +106,17 @@ export function settingsChannel({
   }
   return {
     refresh,
+    preview(snapshot) {
+      preview = snapshot;
+    },
     watch(fn) {
       notify = fn;
-      if (confirmed && (writing || locked || Date.now() - updated < 60000))
+      if (
+        confirmed &&
+        (showLastKnown || writing || locked || Date.now() - updated < 60000)
+      )
         publish();
+      else if (preview) fn({ state: preview, selected: values(preview) });
       return refresh();
     },
     change(key, value) {

@@ -1,5 +1,5 @@
 import { settingSwitch } from "./settings-controls.js";
-import { el, button } from "./ui.js";
+import { el, button, icon } from "./ui.js";
 const labels = {
   grades: "Оцінки",
   homework: "Домашні завдання",
@@ -8,8 +8,8 @@ const labels = {
 };
 let accountVersion = 0;
 const statusText = {
-  initializing: "Сповіщення ввімкнено. Очікуємо на нові події.",
-  active: "Сповіщення ввімкнено.",
+  initializing: "Увімкнено",
+  active: "Увімкнено",
   partial: "Частина джерел тимчасово недоступна. Повторимо перевірку пізніше.",
   "upstream-error":
     "School Today тимчасово недоступний. Перевірки повторяться автоматично.",
@@ -83,28 +83,30 @@ export async function clearPushDevice({ timeoutMs } = {}) {
 export async function mountPushSettings(root, api, channel) {
   const box = root.querySelector(".push-settings");
   if (!box) return;
-  if (!channel.active()) {
-    box.bindChannel = null;
-    box.replaceChildren(
-      el(
-        "p",
-        "Для перевірки сповіщень потрібне підключення до інтернету.",
-        "muted push-note",
-      ),
-    );
-    return;
-  }
   if (box.bindChannel === channel) return channel.watch(box.renderPush);
   box.bindChannel = channel;
-  const heading = el("h3", "На цьому пристрої");
-  const note = el("p", "Перевіряємо сповіщення…", "muted push-note");
+  const { row, control: master } = settingSwitch("pushEnabled", "Сповіщення");
+  row.classList.add("push-master");
+  const note = el("span", "", "muted push-note");
   note.setAttribute("role", "status");
-  box.replaceChildren(heading, note);
-  let state,
-    registration,
-    busy = false,
-    draft = false,
-    mounted = false;
+  row.firstElementChild.append(note);
+  const controls = el("fieldset", undefined, "push-categories");
+  controls.setAttribute("aria-label", "Повідомляти про");
+  const inputs = {};
+  for (const [key, label] of Object.entries(labels)) {
+    const { row, control } = settingSwitch(key, label);
+    inputs[key] = control;
+    controls.append(row);
+  }
+  const readCategories = () =>
+    Object.fromEntries(Object.entries(inputs).map(([k, n]) => [k, n.checked]));
+  const test = button("", null, "pref-action push-test");
+  delete test.dataset.read;
+  const caption = el("span", "Тестове сповіщення");
+  test.append(icon("bell"), caption);
+  const feedback = el("p", "", "muted settings-note");
+  feedback.setAttribute("aria-live", "polite");
+  box.replaceChildren(row, controls, test, feedback);
   const supported =
     "serviceWorker" in navigator &&
     "PushManager" in window &&
@@ -115,91 +117,82 @@ export async function mountPushSettings(root, api, channel) {
   const installed =
     matchMedia("(display-mode: standalone)").matches ||
     navigator.standalone === true;
-  if (supported)
+  const unavailable =
+    ios && !installed
+      ? "Додай SchoolToday+ на початковий екран і відкрий зі значка."
+      : !supported
+        ? "Цей браузер не підтримує сповіщення."
+        : "";
+  let state,
+    registration,
+    draft = false,
+    busy = false,
+    testing = false,
+    saving = false;
+  function updateControls() {
+    const ready = channel.active() && state?.available && !unavailable;
+    const changing = busy || (state?.enabled && !master.checked);
+    master.disabled =
+      !ready ||
+      changing ||
+      (!state?.enabled && (!registration || !state.publicKey));
+    controls.disabled = !ready || changing;
+    test.hidden = !ready || !master.checked || busy;
+    test.disabled = testing || saving || changing;
+  }
+  function render({ state: next, selected, error, saving: pending = false }) {
+    saving = pending;
+    if (next) {
+      state = next;
+      if (state.enabled) draft = false;
+      master.checked = busy || !!selected?.enabled;
+      if (!draft)
+        for (const [key, input] of Object.entries(inputs))
+          input.checked = !!selected?.[key];
+    }
+    root.toggleAttribute("data-syncing", saving);
+    updateControls();
+    note.textContent = error || unavailable || status();
+  }
+  function status() {
+    if (!channel.active()) return "Немає з’єднання";
+    if (!state || state.available === undefined) return "Оновлюємо…";
+    if (!state.available) return "Сповіщення зараз недоступні.";
+    if (state.enabled && !master.checked) return "Вимикаємо…";
+    if (Notification.permission === "denied")
+      return "Дозволь сповіщення в параметрах пристрою.";
+    if (!state.enabled) return "Вимкнено";
+    if (!Object.values(readCategories()).some(Boolean))
+      return "Усі категорії вимкнено";
+    return statusText[state.status] || "Увімкнено";
+  }
+  render({});
+  if (supported && !unavailable)
     navigator.serviceWorker.ready
       .then((reg) => {
         registration = reg;
-        enable.disabled = busy;
+        updateControls();
       })
       .catch(() => {
         note.textContent = "Сповіщення недоступні. Перевір дозвіл у браузері.";
       });
-  const controls = el("fieldset", undefined, "push-categories");
-  controls.append(el("legend", "Повідомляти про"));
-  const inputs = {};
-  for (const [key, label] of Object.entries(labels)) {
-    const { row, control: input } = settingSwitch(key, label, false);
-    inputs[key] = input;
-    controls.append(row);
-  }
-  const readCategories = () =>
-    Object.fromEntries(Object.entries(inputs).map(([k, n]) => [k, n.checked]));
-  const buttons = el("div", undefined, "push-buttons");
-  const enable = button("Увімкнути Push", null, "primary-button");
-  const disable = button("Вимкнути на цьому пристрої", null, "text-button");
-
-  const test = button("Надіслати тестове сповіщення", null, "text-button");
-  const all = [enable, test, disable];
-  for (const b of all) delete b.dataset.read;
-  enable.disabled = true;
-  const lock = (value) => {
-    busy = value;
-    for (const b of all) b.disabled = value;
-    enable.disabled = value || !registration;
-    controls.disabled = value;
-    channel.lock(value);
-  };
-  function render({ state: next, selected, error, saving }) {
-    if (!next?.available || !supported || (ios && !installed)) {
-      note.textContent =
-        error ||
-        (!next?.available
-          ? "Сповіщення зараз недоступні."
-          : ios
-            ? "Щоб отримувати сповіщення, додай SchoolToday+ на початковий екран і відкрий зі значка."
-            : "Цей браузер не підтримує сповіщення.");
-      controls.remove();
-      buttons.remove();
-      mounted = false;
-      return;
-    }
-    if (!mounted) {
-      box.append(controls, buttons);
-      mounted = true;
-    }
-    state = next;
-    if (state.enabled) draft = false;
-    if (!draft)
-      for (const [key, input] of Object.entries(inputs))
-        input.checked = !!selected[key];
-    enable.hidden = state.enabled;
-    disable.hidden = test.hidden = !state.enabled;
-    root.toggleAttribute("data-syncing", saving);
-    disable.disabled = busy || saving;
-    note.textContent =
-      error ||
-      (Notification.permission === "denied"
-        ? "Дозвіл заблоковано. Увімкни сповіщення для SchoolToday+ у параметрах пристрою."
-        : state.enabled
-          ? statusText[state.status] || "Сповіщення ввімкнено."
-          : "Вимкнено. Сповіщення можуть містити назву предмета й оцінку. Текст повідомлень та завдань залишається в застосунку.");
-  }
-  const fail = () => {
-    note.textContent =
-      "Не вдалося виконати дію. Перевір дозвіл і з’єднання та спробуй ще раз.";
-  };
-  enable.addEventListener("click", async () => {
+  master.addEventListener("change", async () => {
     if (!channel.active()) return;
-    if (!Object.values(readCategories()).some(Boolean)) {
-      note.textContent = "Вибери хоча б одну категорію.";
+    feedback.textContent = "";
+    if (!master.checked) {
+      channel.change("enabled", false);
       return;
     }
     if (Notification.permission === "denied") {
+      master.checked = false;
       note.textContent = "Дозволь сповіщення в параметрах пристрою.";
       return;
     }
-    // Called synchronously from the user's gesture, before any network await.
-    lock(true);
+    // Subscribe in the user gesture, before awaiting any network operations.
+    busy = true;
+    channel.lock(true);
+    updateControls();
+    note.textContent = "Вмикаємо…";
     let subscription;
     try {
       subscription = await registration.pushManager.subscribe({
@@ -209,9 +202,8 @@ export async function mountPushSettings(root, api, channel) {
           (c) => c.charCodeAt(0),
         ),
       });
-
       if (!channel.active()) return;
-      state = await api("/api/push/subscribe", {
+      const next = await api("/api/push/subscribe", {
         method: "POST",
         data: {
           subscription: subscription.toJSON(),
@@ -219,62 +211,56 @@ export async function mountPushSettings(root, api, channel) {
         },
       });
       if (!channel.active()) return;
-      channel.replace(state);
+      if (!next?.available || !next.enabled) throw Error("unconfirmed");
+      channel.replace(next);
       accountVersion++;
-      await tellWorker(state.binding);
+      void tellWorker(next.binding).catch(() => {});
     } catch {
       if (!channel.active()) return;
+      master.checked = false;
+      note.textContent = "Не вдалося ввімкнути. Перевір дозвіл і з’єднання.";
       await subscription?.unsubscribe().catch(() => {});
-      fail();
     } finally {
-      lock(false);
-    }
-  });
-  disable.addEventListener("click", async () => {
-    if (!channel.active() || channel.saving) return;
-    lock(true);
-    try {
-      state = await api("/api/push/disable", { method: "POST", data: {} });
-      if (!channel.active()) return;
-      channel.replace(state);
-      await clearPushDevice();
-    } catch {
-      fail();
-    } finally {
-      lock(false);
+      busy = false;
+      channel.lock(false);
+      updateControls();
     }
   });
   controls.addEventListener("change", (event) => {
     if (!channel.active()) return;
     if (!state.enabled) {
       draft = true;
-      return;
-    }
-    if (!Object.values(readCategories()).some(Boolean)) {
-      event.target.checked = true;
-      note.textContent =
-        "Залиш хоча б одну категорію або вимкни сповіщення на пристрої.";
+      note.textContent = "Вибір діятиме після ввімкнення сповіщень.";
       return;
     }
     channel.change(event.target.name, event.target.checked);
   });
   test.addEventListener("click", async () => {
-    if (!channel.active()) return;
-    test.disabled = true;
+    if (!channel.active() || testing) return;
+    testing = true;
+    updateControls();
+    test.setAttribute("aria-busy", "true");
+    caption.textContent = "Плануємо тест…";
+    feedback.textContent = "";
     try {
-      await api("/api/push/test", { method: "POST", data: {} });
-      note.textContent =
-        "Тест заплановано через 15 секунд. Закрий SchoolToday+ й перевір сповіщення на пристрої.";
+      const result = await api("/api/push/test", { method: "POST", data: {} });
+      if (result?.scheduled !== true) throw Error("unconfirmed");
+      if (channel.active() && master.checked)
+        feedback.textContent =
+          "Тест заплановано через 15 секунд. Закрий SchoolToday+ й перевір сповіщення.";
     } catch (e) {
-      if (e.code === "push-test-rate-limited")
-        note.textContent =
-          "Тест доступний раз на хвилину, до трьох разів на день для цього браузера.";
-      else fail();
+      if (channel.active() && master.checked)
+        feedback.textContent =
+          e.code === "push-test-rate-limited"
+            ? "Тест доступний раз на хвилину, до трьох разів на день для цього браузера."
+            : "Не вдалося запланувати тест. Перевір з’єднання.";
     } finally {
-      test.disabled = busy;
+      testing = false;
+      test.removeAttribute("aria-busy");
+      caption.textContent = "Тестове сповіщення";
+      updateControls();
     }
   });
-  buttons.append(...all);
   box.renderPush = render;
   return channel.watch(render);
 }

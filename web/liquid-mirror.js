@@ -231,8 +231,12 @@ const layerCss = `
   #navigation.optics-surface { -webkit-backdrop-filter:none !important;
     backdrop-filter:none !important; border-color:transparent !important;
     box-shadow:none !important }
-  .bottom-nav.optics-context::before, .bottom-nav.optics-context::after {
+  /* Ancestors exist for selector matching only. A display:contents box
+     can still generate positioned content in the lens coordinate system. */
+  .optics-context::before, .optics-context::after {
     content:none !important }
+  .optics-copy .pref-options label::before { content:none !important }
+  .optics-copy .pref-choices:not([data-choice="diaryScale"]) .pref-options label { background:var(--surface); border-radius:16px }
   .bottom-nav.optics-context .optics-copy > .icon { visibility:hidden !important }
 `;
 

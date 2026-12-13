@@ -2112,6 +2112,21 @@ test.describe("Liquid Glass at high pixel density", () => {
       ).toBe("50%");
     };
     await expectDefaults();
+    const sample = await refraction.evaluate((node) => {
+      node.value = "60.34";
+      node.dispatchEvent(new Event("input", { bubbles: true }));
+      const progress = parseFloat(
+        node.parentElement.style.getPropertyValue("--liquid-control-progress"),
+      );
+      const saved = window.vTodayAppearance.glassTuning().refraction;
+      node.dispatchEvent(new Event("change", { bubbles: true }));
+      return { progress, saved };
+    });
+    expect(sample.progress).toBeCloseTo(60.34);
+    expect(sample.saved).toBe(60);
+    await expect(refraction).toHaveValue("60");
+    await refraction.press("ArrowRight");
+    await expect(refraction).toHaveValue("61");
     await refraction.press("Home");
     await blur.fill("50");
     await highlights.press("Home");
@@ -5589,6 +5604,14 @@ test("settings choices, scoped cache, device details and local homework light", 
   await page.clock.setFixedTime(new Date("2026-10-12T12:00:00Z"));
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "standalone", { value: true });
+    const attach = Element.prototype.attachShadow;
+    window.settingsMirrors = new WeakMap();
+    Element.prototype.attachShadow = function (options) {
+      const shadow = attach.call(this, options);
+      if (this.classList.contains("liquid-pane-renderer"))
+        window.settingsMirrors.set(this, shadow);
+      return shadow;
+    };
     window.calendarWrites = [];
     const original = window.fetch;
     const settings = {
@@ -5672,6 +5695,104 @@ test("settings choices, scoped cache, device details and local homework light", 
   ).toHaveCSS("background-color", "rgb(131, 215, 200)");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await view.locator('[data-background-option="graphite"]').click();
+  const dimensions = await view.evaluate(async (node) => {
+    const group = node.querySelector(".accent-choices");
+    const ring = group.querySelector(".accent-ring");
+    const buttons = group.querySelectorAll("button");
+    const sizes = [];
+    for (let i = 0; i < 18; i++) {
+      if (i % 3 === 0) buttons[(i + 1) % buttons.length].click();
+      await new Promise(requestAnimationFrame);
+      const { width, height } = ring.getBoundingClientRect();
+      sizes.push([width, height]);
+    }
+    return sizes;
+  });
+  expect(
+    dimensions.every(([w, h]) => w > 20 && w < 45 && Math.abs(w - h) < 0.1),
+  ).toBe(true);
+  for (const group of await view.locator(".accent-choices").all()) {
+    await expect(group.locator("[aria-pressed=true]")).toHaveCSS(
+      "background-image",
+      "none",
+    );
+    await expect
+      .poll(() =>
+        group.evaluate((el) => {
+          const ring = el.querySelector(".accent-ring").getBoundingClientRect();
+          const sample = el
+            .querySelector("[aria-pressed=true] .accent-swatch")
+            .getBoundingClientRect();
+          return Math.hypot(
+            ring.x + ring.width / 2 - sample.x - sample.width / 2,
+            ring.y + ring.height / 2 - sample.y - sample.height / 2,
+          );
+        }),
+      )
+      .toBeLessThan(1);
+  }
+  if (info.project.name === "webkit-phone") {
+    // Both header lenses must sample the same source geometry, even after
+    // a scrolled piece has left the viewport and been restored from cache.
+    for (const y of [36, -34, 36]) {
+      await view.evaluate((node, top) => {
+        const port = document.documentElement.classList.contains("native-page")
+          ? document.body
+          : document.scrollingElement;
+        port.scrollTop +=
+          node.querySelector(".accent-choices").getBoundingClientRect().top -
+          top;
+      }, y);
+      await expect
+        .poll(() =>
+          view.evaluate((node, top) => {
+            if (
+              Math.abs(
+                node.querySelector(".accent-choices").getBoundingClientRect()
+                  .top - top,
+              ) > 2
+            )
+              return false;
+            const hosts = [
+              ...document.querySelectorAll("#app-header .liquid-pane-renderer"),
+            ];
+            return (
+              hosts.length >= 2 &&
+              hosts.every((host) => {
+                const shadow = window.settingsMirrors.get(host);
+                if (
+                  [...shadow.querySelectorAll(".optics-context")].some(
+                    (context) =>
+                      getComputedStyle(context, "::before").content !== "none",
+                  )
+                )
+                  return false;
+                return [
+                  ".accent-ring",
+                  ".color-editor .icon",
+                  ".accent-swatch",
+                ].every((selector) => {
+                  const original = node
+                    .querySelector(selector)
+                    .getBoundingClientRect();
+                  const copy = shadow
+                    .querySelector(selector)
+                    ?.getBoundingClientRect();
+                  return (
+                    copy &&
+                    Math.hypot(original.x - copy.x, original.y - copy.y) < 2
+                  );
+                });
+              })
+            );
+          }, y),
+        )
+        .toBe(true);
+    }
+    await view.evaluate(() => {
+      document.body.scrollTop = document.scrollingElement.scrollTop = 0;
+    });
+  }
   await view.locator('[data-accent-option="purple"]').click();
   await expect(
     view.locator(".pref-theme[data-mode=dark] i:last-child"),
@@ -5731,10 +5852,21 @@ test("settings choices, scoped cache, device details and local homework light", 
   const session = view.locator(".managed-session").last();
   await session.locator("summary").click();
   await expect(session.locator("dl")).toContainText("Android");
+  // The button already has a stable box while the opening body clips it.
+  // Wait for the disclosure itself before clicking inside the revealed area.
+  const waitForReveal = (selector) =>
+    session.locator(selector).evaluate(async (body) => {
+      await Promise.all(
+        body.getAnimations().map((animation) => animation.finished),
+      );
+    });
+  await waitForReveal(".session-body");
   await session
     .getByRole("button", { name: "Завершити сеанс", exact: true })
     .click();
+  await waitForReveal(".session-confirm");
   await session.getByRole("button", { name: "Скасувати" }).click();
+  await expect(session.locator(".session-confirm")).toHaveCount(0);
   await capture(page, info, "sessions-new");
   await back();
   await page.evaluate(async (scope) => {
@@ -5803,12 +5935,17 @@ test("push categories save immediately, recover on failure and keep a subscripti
           await new Promise((resolve) => (window.releasePushRead = resolve));
         return Response.json(state);
       }
+      if (path === "/api/push/disable") {
+        await new Promise((resolve) => (window.failDisable = resolve));
+        return Response.json({}, { status: 503 });
+      }
       if (path !== "/api/push/preferences") return original(path, options);
       const { categories } = JSON.parse(options.body);
       window.pushWrites.push([options.method, categories]);
-      if (window.pushWrites.length > 1)
+      if (window.pushWrites.length > 2)
         return Response.json({}, { status: 503 });
-      await new Promise((resolve) => (window.releasePush = resolve));
+      if (window.pushWrites.length === 1)
+        await new Promise((resolve) => (window.releasePush = resolve));
       state.categories = categories;
       return Response.json(state);
     };
@@ -5841,15 +5978,121 @@ test("push categories save immediately, recover on failure and keep a subscripti
   await expect(push).not.toContainText(/Cloudflare|кожні|хвилин/);
   await page.evaluate(() => window.releasePushRead());
   await change("Домашні завдання");
-  await expect(push.locator("[name=homework]")).toBeChecked();
-  await expect(push.getByRole("status")).toContainText("Залиш");
+  await expect(push.locator("[name=homework]")).not.toBeChecked();
+  await expect(push.getByRole("status")).toContainText("Усі категорії");
+  const master = push.locator("[name=pushEnabled]");
+  await expect(master).toBeChecked();
   await change("Повідомлення");
   await expect(push.getByRole("status")).toContainText("Не вдалося");
   await expect(push.locator("[name=messages]")).not.toBeChecked();
   expect(await page.evaluate(() => window.pushWrites)).toEqual(
-    [false, true].map((messages) => [
+    [
+      [true, false],
+      [false, false],
+      [false, true],
+    ].map(([homework, messages]) => [
       "POST",
-      { grades: false, homework: true, messages, timetable: false },
+      { grades: false, homework, messages, timetable: false },
     ]),
   );
+  await master.click();
+  await expect(master).not.toBeChecked();
+  await expect(push.locator(".push-test")).toBeHidden();
+  await page.evaluate(() => window.failDisable());
+  await expect(master).toBeChecked();
+  await expect(push.getByRole("status")).toContainText("Не вдалося");
+});
+
+test("push restart shows confirmed categories while the new status is pending", async ({
+  page,
+}, info) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "standalone", { value: true });
+    Object.defineProperty(navigator, "serviceWorker", {
+      value: Object.assign(new EventTarget(), {
+        ready: Promise.resolve({}),
+        register: async () => ({}),
+        getRegistration: async () => null,
+      }),
+    });
+    Object.defineProperty(window, "Notification", {
+      value: { permission: "granted" },
+    });
+    Object.defineProperty(window, "PushManager", { value: class {} });
+    const original = window.fetch;
+    window.fetch = async (path, options) => {
+      if (path === "/api/push/status") {
+        const delayed = sessionStorage.getItem("holdStatus");
+        if (delayed)
+          await new Promise((resolve) => (window.completeStatus = resolve));
+        return Response.json({
+          available: true,
+          enabled: true,
+          status: "active",
+          categories: {
+            grades: !delayed,
+            homework: false,
+            messages: false,
+            timetable: true,
+          },
+        });
+      }
+      if (path === "/api/push/test") {
+        await new Promise((resolve) => (window.finishTest = resolve));
+        return Response.json({ scheduled: true, delaySeconds: 15 });
+      }
+      if (path === "/api/push/disable") {
+        await new Promise((resolve) => (window.finishDisable = resolve));
+        return Response.json({
+          available: true,
+          enabled: false,
+          publicKey: "AA",
+          categories: {
+            grades: true,
+            homework: true,
+            messages: true,
+            timetable: true,
+          },
+        });
+      }
+      return original(path, options);
+    };
+  });
+  await login(page, false);
+  const push = page.locator(".push-settings");
+  const navigate = async () => {
+    for (const name of [
+      "Профіль",
+      "Налаштування SchoolToday+",
+      "Push-сповіщення",
+    ])
+      await page.getByRole("button", { name, exact: true }).first().click();
+  };
+  await navigate();
+  const master = push.locator("[name=pushEnabled]");
+  await expect(master).toBeChecked();
+  await capture(page, info, "push");
+  const testButton = push.locator(".push-test");
+  await testButton.click();
+  await expect(testButton).toHaveAttribute("aria-busy", "true");
+  await page.evaluate(() => window.finishTest());
+  await expect(push).toContainText("Тест заплановано");
+  await page.locator("#navigation button[data-primary=daybook]").click();
+  await expect(page.locator(".daybook-view")).toBeVisible();
+  await page.evaluate(() => sessionStorage.setItem("holdStatus", "1"));
+  await page.reload();
+  await navigate();
+  await expect(push.locator(".push-categories input")).toHaveCount(4);
+  await expect(master).toBeChecked();
+  await expect(push.locator("[name=grades]")).toBeChecked();
+  await expect(push.locator("[name=messages]")).not.toBeChecked();
+  await expect(push.locator("[name=timetable]")).toBeChecked();
+  await page.waitForFunction(() => !!window.completeStatus);
+  await page.evaluate(() => window.completeStatus());
+  await expect(push.locator("[name=grades]")).not.toBeChecked();
+  await master.click();
+  await expect(master).not.toBeChecked();
+  await expect(push.getByRole("status")).toHaveText("Вимикаємо…");
+  await page.evaluate(() => window.finishDisable());
+  await expect(push.getByRole("status")).toHaveText("Вимкнено");
 });
