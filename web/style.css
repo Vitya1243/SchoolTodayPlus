@@ -10069,7 +10069,7 @@ html[data-standalone="ios"] .system-edge {
   fill: currentColor;
   fill-opacity: 0;
 }
-.intro-star[aria-pressed="true"] .icon {
+html[data-glass="on"] .intro-star .icon {
   fill-opacity: 1;
 }
 #onboarding .intro-page fieldset {

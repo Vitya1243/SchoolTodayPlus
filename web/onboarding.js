@@ -87,12 +87,8 @@ function appearance(root) {
   const sky = el("div", undefined, "intro-sky");
   sky.setAttribute("aria-hidden", "true");
 
-  const star = button(
-    "",
-    () => glassSwitch.click(),
-    "intro-star glass-control",
-  );
-  star.setAttribute("aria-label", "Перемкнути Liquid Glass");
+  const star = button("", null, "intro-star glass-control");
+  star.setAttribute("aria-label", "Спробувати фізику Liquid Glass");
   star.append(icon("star"));
   scene.append(sky, star);
   const theme = themeChoices();
@@ -104,7 +100,6 @@ function appearance(root) {
     refresh();
     theme.refresh();
     glassSwitch.checked = window.vTodayAppearance.liquidGlass();
-    star.setAttribute("aria-pressed", String(glassSwitch.checked));
   };
   root.refreshAppearance();
 }
