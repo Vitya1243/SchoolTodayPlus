@@ -9772,6 +9772,7 @@ html[data-standalone="ios"] .system-edge {
 
 /* First-run guide. The modal owns its scroll, keeping the launch route intact. */
 #onboarding {
+  --intro-edge: var(--bg);
   position: fixed;
   inset: 0;
   width: 100%;
@@ -9785,12 +9786,12 @@ html[data-standalone="ios"] .system-edge {
   padding: 0;
   overflow: hidden;
   background:
-    radial-gradient(
-      ellipse 88% 58% at 50% 0%,
-      color-mix(in srgb, var(--blue) 9%, transparent),
-      transparent
+    linear-gradient(
+      var(--intro-edge) 12px,
+      transparent clamp(64px, 12dvh, 120px)
     ),
-    var(--bg);
+    radial-gradient(ellipse 88% 58% at 50% 0%, var(--intro-edge), var(--bg)),
+    var(--intro-edge);
   color: var(--ink);
   box-shadow: none;
   -webkit-backdrop-filter: none;
@@ -10065,9 +10066,11 @@ html[data-standalone="ios"] .system-edge {
   width: 48%;
   height: 48%;
   stroke-width: 1.85;
+  fill: currentColor;
+  fill-opacity: 0;
 }
 .intro-star[aria-pressed="true"] .icon {
-  fill: currentColor;
+  fill-opacity: 1;
 }
 #onboarding .intro-page fieldset {
   margin: 0 0 12px;
@@ -10183,8 +10186,8 @@ html[data-standalone="ios"] .system-edge {
     transform: scale(0.952);
     transition-duration: 80ms;
   }
-  .intro-star[aria-pressed="true"] .icon {
-    animation: intro-star 0.45s cubic-bezier(0.16, 0.84, 0.33, 1.25);
+  .intro-star .icon {
+    transition: fill-opacity 0.16s ease-out;
   }
 }
 @keyframes intro-fly {
@@ -10194,14 +10197,6 @@ html[data-standalone="ios"] .system-edge {
   }
   to {
     opacity: 1;
-    transform: none;
-  }
-}
-@keyframes intro-star {
-  from {
-    transform: rotate(-36deg) scale(0.7);
-  }
-  to {
     transform: none;
   }
 }

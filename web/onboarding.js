@@ -270,9 +270,22 @@ export function openOnboarding() {
     if (index) go(index - 1);
     else finish();
   });
-  dialog.addEventListener("close", () => dialog.remove(), { once: true });
+  dialog.addEventListener(
+    "close",
+    () => {
+      dialog.remove();
+      window.vTodayAppearance.syncChrome();
+    },
+    { once: true },
+  );
+  // The page's fixed edge is underneath the modal top layer on iOS.
+  if (navigator.standalone) {
+    const edge = document.querySelector("body > .system-edge");
+    if (edge) dialog.append(edge.cloneNode(false));
+  }
   document.body.append(dialog);
   go(0);
   dialog.showModal();
+  window.vTodayAppearance.syncChrome();
   dialog.querySelector("h2").focus({ preventScroll: true });
 }

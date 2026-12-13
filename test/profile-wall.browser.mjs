@@ -6301,10 +6301,14 @@ test("onboarding first login, live choices, safe practice, replay and return", a
   await choose("[name=themeMode][value=dark]");
   await guide.locator("[data-accent-option=purple]").click();
   const star = guide.locator(".intro-star");
-  if (await guide.locator("[name=liquidGlass]").isChecked()) await star.click();
+  await expect(guide.locator("[name=liquidGlass]")).toBeChecked();
+  await star.click();
+  await expect(star).toHaveAttribute("aria-pressed", "false");
   if (hasTouch) await star.tap();
   else await star.click();
   await expect(star).toHaveAttribute("aria-pressed", "true");
+  await expect(star.locator(".icon")).toHaveCSS("animation-name", "none");
+  await expect(star.locator(".icon")).toHaveCSS("fill-opacity", "1");
   await expect(star).toHaveAttribute("data-liquid-filter", /pane|backdrop/);
   await expect(guide).not.toHaveAttribute("data-liquid-filter", /.+/);
   await capture(page, info, "intro-style");
@@ -6352,6 +6356,58 @@ test("onboarding first login, live choices, safe practice, replay and return", a
       return [a.mode(), a.accent(), a.liquidGlass(), a.diaryScale()];
     }),
   ).toEqual(["dark", "purple", true, 110]);
+  expect(errors).toEqual([]);
+});
+test("onboarding keeps the installed app edge in sync and respects saved glass", async ({
+  page,
+}, info) => {
+  localVault.delete("account-binding");
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "standalone", { value: true });
+    localStorage.setItem("vtoday-liquid-glass", "off");
+  });
+  const errors = await login(page, false);
+  const guide = page.locator("#onboarding");
+  const edge = guide.locator(".system-edge");
+  await expect(edge).toBeVisible();
+  await guide.locator(".intro-next").click();
+  await expect(guide.locator("[name=liquidGlass]")).not.toBeChecked();
+  const checkEdge = async () =>
+    edge.evaluate((layer) => {
+      const dialog = layer.parentElement;
+      const meta = document.querySelector('meta[name="theme-color"]').content;
+      const color = getComputedStyle(layer).backgroundColor;
+      const { top, width } = layer.getBoundingClientRect();
+      return top === 0 &&
+        width === innerWidth &&
+        getComputedStyle(dialog).backgroundColor === color &&
+        dialog.style.getPropertyValue("--intro-edge") === meta &&
+        document.documentElement.style.getPropertyValue("--system-edge") ===
+          meta
+        ? meta
+        : null;
+    });
+  for (const [mode, color] of [
+    ["light", "#e0e6e9"],
+    ["dark", "#1d2933"],
+  ]) {
+    await guide.locator(`label:has([name=themeMode][value=${mode}])`).click();
+    await expect.poll(checkEdge).toBe(color);
+    await capture(page, info, "intro-edge-" + mode);
+  }
+  await guide.locator("[data-accent-option=purple]").click();
+  expect(await checkEdge()).toMatch(/^#[0-9a-f]{6}$/);
+  expect(await checkEdge()).not.toBe("#1d2933");
+  await guide.locator(".intro-skip").click();
+  await expect(guide).toHaveCount(0);
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute(
+    "content",
+    "#111a20",
+  );
+  await expect(page.locator(".system-edge")).toHaveCSS(
+    "background-color",
+    "rgb(17, 26, 32)",
+  );
   expect(errors).toEqual([]);
 });
 test("onboarding skip is final on reauthentication, while manual replay is safe", async ({

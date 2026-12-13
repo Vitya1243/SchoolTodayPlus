@@ -1104,6 +1104,7 @@ async function showSession() {
     }
     if (session.firstLogin) {
       delete session.firstLogin;
+      window.vTodayAppearance?.initializeFirstLogin?.();
       openOnboarding();
     }
     if (!current && !pendingTabIntent) await navigateLaunch();

@@ -409,20 +409,29 @@
       ? getComputedStyle(root).getPropertyValue("--login-bg").trim()
       : "";
     const standalone = window.navigator?.standalone === true;
+    let color = loginColor || background;
+    const guide = document.querySelector("#onboarding[open]");
+    if (guide) {
+      // Share the glow's exact sRGB endpoint with the system bar.
+      const blue = normalizeHex(
+        getComputedStyle(root).getPropertyValue("--blue").trim(),
+      );
+      color = blue ? mix(background, blue, 0.09) : background;
+      guide.style.setProperty("--intro-edge", color);
+    }
     if (standalone) {
       // iOS samples a fixed top edge independently from the browser theme tag.
-      const color = loginColor || background;
       if (root.style.getPropertyValue("--system-edge") !== color) {
         root.dataset.standalone = "ios";
         root.style.setProperty("--system-edge", color);
         // Invalidate the sampled layer even when the page is stationary.
-        const edge = document.querySelector(".system-edge");
-        if (edge) edge.replaceWith(edge.cloneNode(false));
+        for (const edge of document.querySelectorAll(".system-edge"))
+          edge.replaceWith(edge.cloneNode(false));
       }
     }
     document
       .querySelector('meta[name="theme-color"]')
-      ?.setAttribute("content", loginColor || background);
+      ?.setAttribute("content", color);
     document
       .querySelector('meta[name="apple-mobile-web-app-status-bar-style"]')
       ?.setAttribute(
@@ -570,6 +579,18 @@
       return saved;
     },
     liquidGlass: () => values.glass === "optics",
+    initializeFirstLogin() {
+      // Appearance is device-local. Another account may have configured it.
+      if (volatile.size) return;
+      try {
+        const keys = Object.values(preferences).map((pref) => pref.key);
+        keys.push(PREVIOUS_ACCENT_KEY, LEGACY_ACCENT_KEY);
+        if (keys.some((key) => localStorage.getItem(key) !== null)) return;
+      } catch {
+        return;
+      }
+      window.vTodayAppearance.setLiquidGlass(true);
+    },
     glassMaximum,
     glassTuning: () => ({ ...values.glassTuning }),
     setGlassTuning(name, value) {

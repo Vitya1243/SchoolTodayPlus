@@ -335,7 +335,7 @@ function boot({
     document: {
       documentElement: root,
       querySelector: (selector) =>
-        selector === "#login:not([hidden])"
+        selector === "#login:not([hidden])" || selector === "#onboarding[open]"
           ? null
           : { setAttribute: (_, value) => (meta[selector] = value) },
       querySelectorAll: (selector) =>
@@ -422,7 +422,37 @@ test("online/offline shells load appearance before blocking styles and precache 
   for (const style of styles) assert.ok(sw.includes(JSON.stringify(style)));
 });
 
-test("glass is opt-in, applies before paint, persists independently and resets without losing colors or account settings", () => {
+test("first login enables optics only on an unconfigured device", () => {
+  const fresh = boot();
+  fresh.api.initializeFirstLogin();
+  assert.equal(fresh.api.liquidGlass(), true);
+  assert.equal(fresh.data.get("vtoday-liquid-glass"), "optics");
+  fresh.api.setLiquidGlass(false);
+  fresh.api.initializeFirstLogin();
+  assert.equal(fresh.api.liquidGlass(), false);
+  for (const options of [
+    { glass: "off" },
+    { glass: "optics" },
+    { glass: "on" },
+    { stored: "dark" },
+    { accent: "mint" },
+    { legacyAccent: "mint" },
+    { background: "warm" },
+    { blocked: true },
+  ]) {
+    const s = boot(options);
+    const before = [...s.data];
+    s.api.initializeFirstLogin();
+    assert.equal(s.api.liquidGlass(), options.glass === "optics");
+    assert.deepEqual([...s.data], before);
+  }
+  const temporary = boot({ writeBlocked: true });
+  temporary.api.setLiquidGlass(false);
+  temporary.api.initializeFirstLogin();
+  assert.equal(temporary.api.liquidGlass(), false);
+});
+
+test("existing glass preferences apply before paint, persist independently and reset without losing colors or account settings", () => {
   const s = boot({ glass: "optics", stored: "dark", accent: "purple" });
   assert.equal(s.root.dataset.glass, "on");
   assert.equal(s.api.liquidGlass(), true);
