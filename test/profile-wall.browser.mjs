@@ -1059,7 +1059,10 @@ test.describe("Liquid Glass at high pixel density", () => {
       .evaluate((node) => node.click());
     const sheet = page.locator("#lesson-sheet");
     await expect(sheet).toBeVisible();
-    await expect(page.locator("body")).toHaveCSS("overflow-y", "hidden");
+    await expect(page.locator("body")).toHaveCSS(
+      "overflow-y",
+      page.viewportSize().width >= 760 ? "auto" : "hidden",
+    );
     await sheet.getByRole("button", { name: "Закрити урок" }).click();
     await expect(sheet).not.toBeVisible();
     await expect
@@ -1094,7 +1097,9 @@ test.describe("Liquid Glass at high pixel density", () => {
       stripe.className = "drag-probe";
       Object.assign(stripe.style, {
         position: "fixed",
-        bottom: "26px",
+        ...(document.documentElement.classList.contains("wide-workspace")
+          ? { top: "164px" }
+          : { bottom: "26px" }),
         left: "20%",
         width: "60%",
         height: "65px",
@@ -1516,7 +1521,12 @@ test.describe("Liquid Glass at high pixel density", () => {
     const middle = await center(performance);
     const target = await center(other);
     const beyond = await center(profile);
-    const dropX = target.x + (beyond.x - target.x) / 2 - 5;
+    // For side-by-side labels, position the edge of the moving lens over
+    // the glyph instead of over the blank space between adjacent tabs.
+    const dropX =
+      target.x +
+      (beyond.x - target.x) / 2 -
+      (page.viewportSize().width >= 760 ? 34 : 5);
     const historyLength = await page.evaluate(() => history.length);
     const cdp =
       hasTouch && browserName === "chromium"
@@ -1888,7 +1898,10 @@ test.describe("Liquid Glass at high pixel density", () => {
       // White light over a near-white hover fill can round to the same
       // 8-bit color. Give both sample rows the same neutral test surface
       // without changing the glow, its opacity or the sibling threshold.
-      if (colorScheme === "light" && name.startsWith("settings-")) {
+      if (
+        colorScheme === "light" &&
+        (name.startsWith("settings-") || name === "subjects")
+      ) {
         for (const row of [selected, sibling])
           await row.evaluate((node) => {
             node.style.backgroundColor = "rgb(210 216 220)";
@@ -2234,6 +2247,17 @@ test.describe("Liquid Glass at high pixel density", () => {
           background: `linear-gradient(to bottom, ${bands}#073250 0 ${edge(0)}, #fbb45c ${edge(0)} ${edge(9)}, #073250 ${edge(9)} ${edge(17)}, #fbb45c ${edge(17)} ${edge(26)}, #073250 ${edge(26)})`,
         });
         view.append(strip);
+        // On a split diary the calendar no longer spans the right half of the dock.
+        if (index && header.right <= nav.left + nav.width / 2) {
+          const sample = strip.cloneNode();
+          sample.className = "header-edge-sample";
+          Object.assign(sample.style, {
+            left: header.left + "px",
+            width: header.width + "px",
+            height: "100px",
+          });
+          view.append(sample);
+        }
       }
     });
     const native = browserName === "chromium";
@@ -2612,7 +2636,9 @@ test.describe("Liquid Glass at high pixel density", () => {
       }
       await page.evaluate(() => window.scrollTo(0, 0));
     }
-    await tapes.evaluateAll((nodes) => nodes.forEach((node) => node.remove()));
+    await page
+      .locator(".liquid-test-scene, .header-edge-sample")
+      .evaluateAll((nodes) => nodes.forEach((node) => node.remove()));
     await page
       .locator(".daybook-view")
       .evaluate((node) => node.style.removeProperty("min-height"));
@@ -2694,8 +2720,15 @@ test.describe("Liquid Glass at high pixel density", () => {
     await page.locator(".lesson-tap").first().click();
     const sheet = page.locator("#lesson-sheet");
     await expect(sheet).toBeVisible();
-    await expect(sheet).toHaveCSS("border-top-left-radius", "18px");
-    await expect(sheet).toHaveCSS("border-bottom-left-radius", "0px");
+    const wide = page.viewportSize().width >= 760;
+    await expect(sheet).toHaveCSS(
+      "border-top-left-radius",
+      wide ? "20px" : "18px",
+    );
+    await expect(sheet).toHaveCSS(
+      "border-bottom-left-radius",
+      wide ? "20px" : "0px",
+    );
     await expect(sheet).not.toHaveAttribute("data-motion", /.+/);
     await assertDisplacement(sheet);
     await expect(sheet.locator(".lesson-card")).toHaveCSS(
@@ -3514,6 +3547,16 @@ test("native wall identifies its teacher, reuses original photos and paginates",
       )
       .toBe(360);
     timings.push(Date.now() - start);
+    if (turn && page.viewportSize().width >= 760) {
+      await gallery
+        .getByRole("button", { name: "Наступне фото", exact: true })
+        .click();
+      await expect(gallery.locator(".gallery-counter")).toHaveText("2 / 2");
+      await gallery
+        .getByRole("button", { name: "Попереднє фото", exact: true })
+        .click();
+      await expect(gallery.locator(".gallery-counter")).toHaveText("1 / 2");
+    }
     if (!turn) {
       await gallery.getByRole("button", { name: "Збільшити фото" }).click();
       await expect(gallery.locator(".gallery-zoomed")).toBeVisible();
@@ -6603,5 +6646,137 @@ test("admin groups current and historical sessions by stable device key", async 
   await panel.locator(":scope > .admin-history > summary").click();
   await expect(panel.locator(".managed-session:visible")).toHaveCount(3);
   await expect(panel.locator("button")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("wide workspace follows window size without losing the lesson, grades or chat draft", async ({
+  page,
+}, info) => {
+  await page.clock.setFixedTime(new Date("2026-10-12T12:00:00Z"));
+  await page.setViewportSize({ width: 820, height: 1180 });
+  const errors = await login(page, false);
+  const lesson = page.locator(".lesson-tap");
+  const detail = page.locator("#lesson-sheet");
+  const sideBySide = async (left, right) => {
+    await expect(left).toBeVisible();
+    await expect(right).toBeVisible();
+    await expect
+      .poll(async () => {
+        const a = await left.boundingBox(),
+          b = await right.boundingBox();
+        return (
+          a &&
+          b &&
+          a.x + a.width <= b.x &&
+          b.x + b.width <= page.viewportSize().width
+        );
+      })
+      .toBe(true);
+  };
+  await sideBySide(lesson.first(), page.locator(".day-outline"));
+  await page.locator(".outline-row").first().press("Enter");
+  await expect(detail).toHaveAttribute("data-docked", "");
+  await sideBySide(page.locator(".diary-top"), detail);
+  await lesson.nth(1).press("Enter");
+  await expect(lesson.nth(1)).toHaveAttribute("aria-current", "true");
+  await expect(page.locator("#lesson-title")).toHaveText(
+    await lesson.nth(1).locator("h3").first().innerText(),
+  );
+  await capture(page, info, "portrait-lesson");
+  const content = await detail.locator(".lesson-card").elementHandle();
+  const date = page.locator('.date-button[aria-pressed="true"]');
+  const selected = await date.getAttribute("data-day");
+  for (const width of [1194, 820]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect
+      .poll(() =>
+        date.evaluate((btn) => {
+          const box = btn.closest(".week-viewport").getBoundingClientRect();
+          const day = btn.getBoundingClientRect();
+          return day.left >= box.left - 1 && day.right <= box.right + 1;
+        }),
+      )
+      .toBe(true);
+    await expect(date).toHaveAttribute("data-day", selected);
+    await expect(detail).toBeVisible();
+  }
+  await page.setViewportSize({ width: 550, height: 810 });
+  await expect(page.locator("#lesson-sheet:modal")).toBeVisible();
+  await expect(page.locator(".day-outline")).toBeHidden();
+  await page.setViewportSize({ width: 1194, height: 748 });
+  await expect(detail).toHaveAttribute("data-docked", "");
+  expect(await content.evaluate((node) => node.isConnected)).toBeTruthy();
+  await page.keyboard.press("Escape");
+  await expect(detail).toBeHidden();
+  await expect(page.locator(".day-outline")).toBeVisible();
+  await lesson.first().press("Enter");
+  await expect(detail).toBeVisible();
+  await page.locator('.date-button[data-day="2026-10-13"]').click();
+  await expect(date).toHaveAttribute("data-day", "2026-10-13");
+  await expect(detail).toBeHidden();
+  await expect(page.locator(".lesson-tap[aria-current]")).toHaveCount(0);
+  await page.locator("[data-primary=diary]").evaluate((tab) => {
+    const box = tab.getBoundingClientRect();
+    for (const type of ["pointerdown", "pointerup"]) {
+      const down = type === "pointerdown";
+      tab.dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          pointerId: 91,
+          pointerType: "touch",
+          isPrimary: true,
+          button: 0,
+          clientX: down ? box.x + box.width / 2 : 0,
+          clientY: down ? box.y + box.height / 2 : 0,
+        }),
+      );
+    }
+  });
+  await page.locator(".subject-row").first().click();
+  await sideBySide(
+    page.locator(".subject-master"),
+    page.locator(".subject-detail"),
+  );
+  await page.locator(".subject-row").nth(1).click();
+  await expect(page.locator(".subject-row").nth(1)).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
+  await page.setViewportSize({ width: 560, height: 820 });
+  await expect(page.locator(".subject-master")).toBeHidden();
+  await expect(page.locator(".subject-detail")).toBeVisible();
+  await page.locator("[data-primary=other]").click();
+  await page.getByRole("button", { name: "Повідомлення", exact: true }).click();
+  await page.locator(".other-conversation").first().click();
+  const composer = page.locator(".chat-composer textarea");
+  await composer.fill("Ненадіслана чернетка");
+  const rail = page.locator(".chat-rail");
+  for (const glass of [true, false]) {
+    await page.evaluate(
+      (value) => window.vTodayAppearance.setLiquidGlass(value),
+      glass,
+    );
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await sideBySide(rail, page.locator(".chat-history"));
+    await sideBySide(rail, composer);
+    await expect(rail.locator(".other-conversation[aria-current]")).toHaveCount(
+      1,
+    );
+    await capture(page, info, "landscape-chat-" + glass);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(rail).toBeHidden();
+    await expect(composer).toHaveValue("Ненадіслана чернетка");
+  }
+  await page.setViewportSize({ width: 834, height: 1108 });
+  const rows = rail.locator(".other-conversation");
+  await expect(rows).toHaveCount(2);
+  await rows.last().click();
+  await expect(page.locator("#view-title")).toContainText("Богдан Приклад");
+  await expect(composer).toHaveValue("");
+  await rows.first().click();
+  await expect(page.locator("#view-title")).toContainText("Марта Приклад");
+  await expect(composer).toHaveValue("Ненадіслана чернетка");
+  await page.locator("#back").click();
+  await expect(page.locator(".chat-list-heading")).toBeVisible();
   expect(errors).toEqual([]);
 });

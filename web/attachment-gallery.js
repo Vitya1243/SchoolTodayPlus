@@ -53,8 +53,22 @@ export function openAttachmentGallery({
   if (touch) {
     dialog.autofocus = true;
   }
+  const steps = [-1, 1].map((direction) => {
+    const control = button(
+      "",
+      () => step(direction),
+      "icon-button gallery-step",
+    );
+    control.setAttribute(
+      "aria-label",
+      direction < 0 ? "Попереднє фото" : "Наступне фото",
+    );
+    control.append(icon("next"));
+    return control;
+  });
   header.append(
     counter,
+    ...steps,
     zoom,
     ...(presentation?.controls ?? [download]),
     close,
@@ -240,6 +254,9 @@ export function openAttachmentGallery({
   }
   updatePageLabels();
   function updateCounter() {
+    steps[0].disabled = current === first;
+    steps[1].disabled = current === last();
+    for (const control of steps) control.hidden = photos.length <= 1;
     counter.textContent = `${current - first + 1} / ${photos.length}`;
     if (earlierButton)
       earlierButton.hidden = current !== first || !earlier.available();
@@ -439,18 +456,18 @@ export function openAttachmentGallery({
   dialog.addEventListener("keydown", (event) => {
     if (["ArrowLeft", "ArrowRight"].includes(event.key)) {
       event.preventDefault();
-      resetZoom();
-      scroller.scrollTo({
-        left: scrollOffset(
-          Math.max(
-            first,
-            Math.min(current + (event.key === "ArrowRight" ? 1 : -1), last()),
-          ),
-        ),
-        behavior: "smooth",
-      });
+      step(event.key === "ArrowRight" ? 1 : -1);
     }
   });
+  function step(direction) {
+    resetZoom();
+    scroller.scrollTo({
+      left: scrollOffset(
+        Math.max(first, Math.min(current + direction, last())),
+      ),
+      behavior: "smooth",
+    });
+  }
   const resize = () => {
     if (alive() && !zoomed) scroller.scrollLeft = scrollOffset(current);
   };

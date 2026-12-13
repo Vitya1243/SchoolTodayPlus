@@ -1036,6 +1036,9 @@ test("custom canvases preserve contrast, grade and status semantics with indepen
         s.api.setBackground(color, theme);
         const get = (name) => s.styles.get("--" + name) || base[name];
         assert.equal(s.api.customBackground(theme), color);
+        assert.notEqual(get("homework-border"), get("line"));
+        assert.notEqual(get("homework-bg"), get("surface"));
+        assert.ok(contrast(get("homework-label"), get("homework-bg")) >= 4.5);
         assert.equal(s.styles.get("--primary-bg"), primaryBefore);
         for (const name of Object.keys(base).filter((name) =>
           /^(grade-(regular|homework|independent|control|dictation|thematic|neutral)|warning-|status-|attendance-|today-|danger-|homework-done-)/.test(

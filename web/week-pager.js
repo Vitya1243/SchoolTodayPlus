@@ -8,6 +8,7 @@ export function bindWeekPager(viewport, track, { render, commit }) {
   let pages = [],
     current,
     desired,
+    pageWidth = 0,
     initialized = false,
     writtenOffset = null;
   let touching = false,
@@ -72,6 +73,31 @@ export function bindWeekPager(viewport, track, { render, commit }) {
       } else page.replaceChildren(content);
     }
   };
+  // A split-window resize can emit scroll and scrollend with the old
+  // pixel offset and the new page width before ResizeObserver runs.
+  // Re-anchor the selected week instead of interpreting this as a swipe.
+  function realign(size) {
+    if (
+      !initialized ||
+      !size ||
+      !viewport.isConnected ||
+      Math.abs(size - pageWidth) < 0.5
+    )
+      return false;
+    const index = pages.findIndex((w) => w.date === current);
+    if (index < 0) return false;
+    clearTimeout(timer);
+    moving = false;
+    unwatch();
+    pageWidth = size;
+    writtenOffset = index * size;
+    viewport.scrollLeft = writtenOffset;
+    return true;
+  }
+  if (typeof ResizeObserver === "function") {
+    const observer = new ResizeObserver(() => realign(width()));
+    observer.observe(viewport);
+  }
   const update = (next) => {
     desired = next;
     const changed = current !== next.current;
@@ -102,8 +128,9 @@ export function bindWeekPager(viewport, track, { render, commit }) {
       pages = pages.map((w) => next.pages.find((n) => n.date === w.date) || w);
     }
     fill();
-    const target = pages.findIndex((w) => w.date === current) * width();
-    if (viewport.isConnected && target >= 0 && width()) {
+    const size = width();
+    const target = pages.findIndex((w) => w.date === current) * size;
+    if (viewport.isConnected && target >= 0 && size) {
       if (!initialized || changed) {
         // At a native snap this is already the correct offset. No scrollTo,
         // style transition or position write may interrupt in-flight momentum.
@@ -111,6 +138,7 @@ export function bindWeekPager(viewport, track, { render, commit }) {
           writtenOffset = target;
           viewport.scrollLeft = target;
         }
+        pageWidth = size;
         initialized = true;
       }
     }
@@ -126,7 +154,7 @@ export function bindWeekPager(viewport, track, { render, commit }) {
     )
       return;
     const size = width();
-    if (!size) return;
+    if (!size || realign(size)) return;
     const position = viewport.scrollLeft / size,
       index = Math.round(position),
       selected = pages[index],
@@ -148,7 +176,7 @@ export function bindWeekPager(viewport, track, { render, commit }) {
     }
     if (!initialized || cancelled || touching || pointer) return;
     const size = width();
-    if (!size) return;
+    if (!size || realign(size)) return;
     const index = Math.round(viewport.scrollLeft / size),
       selected = pages[index];
     if (!selected || Math.abs(viewport.scrollLeft - index * size) > 1) return;

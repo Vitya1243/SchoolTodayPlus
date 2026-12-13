@@ -108,6 +108,19 @@
     }
     return mix(color, toward, hi);
   };
+  function homeworkPalette(surface, accent, dark) {
+    const color = accent || (dark ? "#98c5f5" : "#356598");
+    const background = mix(surface, color, dark ? 0.15 : 0.115);
+    return {
+      "homework-bg": background,
+      "homework-border": mix(surface, color, dark ? 0.48 : 0.38),
+      "homework-label": readable(
+        color,
+        [background],
+        dark ? "#ffffff" : "#000000",
+      ),
+    };
+  }
   // The accent and its button pair are resolved independently of the canvas.
   // Surface-specific text may need more contrast than the button itself.
   const palette = (
@@ -163,9 +176,7 @@
       "sheet-action-bg": soft,
       "sheet-action-border": border,
       "homework-rule": border,
-      "homework-bg": neutralTint,
-      "homework-border": quietBorder,
-      "homework-label": ink,
+      ...homeworkPalette(surface, ink, dark),
       // The selected row is decoration; badge/type colors stay independent.
       "grade-target-bg": neutralTint,
       "grade-target-border": border,
@@ -263,6 +274,8 @@
       paper,
       4.5,
     );
+    // Homework has its own reading surface, separate from neutral panels
+    // and the green completed state. Keep the stock two-tone theme blue.
     const roles = {
       bg,
       surface,
@@ -277,13 +290,13 @@
       "lesson-pressed-bg": raised,
       "grade-pressed-bg": target,
       "grade-target-bg": target,
-      "homework-bg": mix(panel, surface, 0.45),
+      ...homeworkPalette(surface, accentInk, dark),
       "homework-ink": ink,
       "homework-rule": outline,
       "mint-soft": selected,
       "nav-active-ink": active,
     };
-    if (accentInk) roles.blue = roles.mint = roles["homework-label"] = active;
+    if (accentInk) roles.blue = roles.mint = active;
     const assign = (color, names) => {
       for (const name of names) roles[name] = color;
     };
@@ -294,7 +307,6 @@
       "badge-border",
       "post-border",
       "desktop-border",
-      "homework-border",
     ]);
     assign(divider, [
       "divider-soft",

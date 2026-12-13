@@ -355,8 +355,11 @@ export function renderOther(sections, actions) {
         if (isHiddenSection(actions.otherAvailability?.()[id])) hidden.push(b);
         else list.append(b);
       }
-      if (list.children.length)
-        root.append(el("h2", group.title, "group-title"), list);
+      if (list.children.length) {
+        const section = el("section", undefined, "other-group");
+        section.append(el("h2", group.title, "group-title"), list);
+        root.append(section);
+      }
     }
     if (hidden.length) {
       const details = el("details", undefined, "other-hidden"),

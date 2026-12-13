@@ -325,14 +325,20 @@ export function renderMessenger(
         "chat-new-message glass-control",
       ),
     );
+    const { filter, list } = conversationList(() => model);
+    root.replaceChildren(bar, filter, list);
+    listNodes = [...root.childNodes];
+    root.mount();
+  }
+  function conversationList(source, sidebar = false) {
     const search = el("input");
     search.type = "search";
     search.placeholder = "Пошук розмови";
     search.setAttribute("aria-label", "Пошук розмови");
     const list = el("div", undefined, "other-conversations");
-    root.replaceChildren(bar, filterBox(search), list);
-    listNodes = [...root.childNodes];
+    const filter = filterBox(search);
     const draw = () => {
+      const model = source();
       list.replaceChildren();
       for (const item of model.conversations || []) {
         if (
@@ -346,10 +352,14 @@ export function renderMessenger(
           "",
           () =>
             actions.conversation
-              ? actions.conversation(item, model)
+              ? actions.conversation(item, model, sidebar)
               : actions.resource(item.id),
           "other-conversation",
         );
+        if (sidebar && item.active) {
+          b.setAttribute("aria-current", "true");
+          b.disabled = true;
+        }
         const copy = el("span", undefined, "chat-conversation-copy");
         copy.append(el("strong", item.name || item.title));
         copy.append(el("small", item.snippet || "Відкрити розмову", "muted"));
@@ -386,7 +396,7 @@ export function renderMessenger(
       mountAvatars();
     });
     draw();
-    root.mount();
+    return { filter, list, draw };
   }
   function paintThread() {
     mode = "thread";
@@ -793,6 +803,23 @@ export function renderMessenger(
     }
     composer.prepend(selectionBar);
     root.replaceChildren(history, composer);
+    let rail;
+    function mountRail() {
+      if (
+        rail ||
+        !document.documentElement.classList.contains("wide-workspace") ||
+        !live.conversations?.length
+      )
+        return;
+      rail = conversationList(() => live, true);
+      const side = el("aside", undefined, "chat-rail");
+      side.append(el("h2", "Розмови"), rail.filter, rail.list);
+      root.prepend(side);
+      mountAvatars();
+    }
+    // Changing columns inside the history's ResizeObserver would resize
+    // its own observed box again during the same delivery.
+    root.mountWide = mountRail;
     history.append(older, stream);
     const blank = el("div", undefined, "chat-welcome");
     blank.append(
@@ -1391,7 +1418,17 @@ export function renderMessenger(
       });
       all.push(...fresh.values());
       if (!keepCursor && moreId === live.loadMoreId) moreId = next.loadMoreId;
+      const changed =
+        rail &&
+        JSON.stringify(live.conversations) !==
+          JSON.stringify(next.conversations);
       live = next;
+      if (changed) {
+        const offset = rail.list.scrollTop;
+        rail.draw();
+        rail.list.scrollTop = offset;
+        mountAvatars();
+      } else mountRail();
       return true;
     }
     const refreshThread = ({ background = false } = {}) => {
@@ -2229,6 +2266,7 @@ export function renderMessenger(
       root.titleAvatar = avatar(title, activeConversation?.avatar);
     mountAvatars();
     root.updateComposer?.();
+    root.mountWide?.();
     root.mountThread?.();
     root.mountRefresh?.();
     actions.messengerView?.(root);

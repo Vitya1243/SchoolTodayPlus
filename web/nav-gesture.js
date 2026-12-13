@@ -113,17 +113,28 @@ export function capsuleGesture(nav, lens, activate) {
     const { active, button, lifted, startY, step, timer, cleanup } = contact;
     clearTimeout(timer);
     cleanup.abort();
+    // Some iPad touch sequences report (0, 0) only on pointerup.
+    // Keep the last measured position, including any real vertical pull.
+    const missingEnd =
+      event?.pointerType === "touch" &&
+      event.clientX === 0 &&
+      event.clientY === 0;
     const abort =
       cancelled ||
       contact.intent === "pull" ||
-      Math.abs(event.clientY - startY) > 64 ||
+      Math.abs((missingEnd ? contact.y : event.clientY) - startY) > 64 ||
       button.disabled;
     if (!lifted) {
       contact = null;
       if (!abort) activate(button.dataset.primary);
       return true;
     }
-    if (!abort) place(contact.origin + event.clientX - contact.startX);
+    if (!abort)
+      place(
+        contact.origin +
+          (missingEnd ? contact.x : event.clientX) -
+          contact.startX,
+      );
     const current = nav.querySelector("button.active") || active;
     const destination =
       abort || contact.destination.disabled ? current : contact.destination;
@@ -160,6 +171,7 @@ export function capsuleGesture(nav, lens, activate) {
     (event) => {
       if (event.pointerId !== contact?.id) return;
       contact.x = event.clientX;
+      contact.y = event.clientY;
       const dx = Math.abs(event.clientX - contact.startX);
       const dy = Math.abs(event.clientY - contact.startY);
       const elastic =
@@ -196,6 +208,7 @@ export function capsuleGesture(nav, lens, activate) {
         id: event.pointerId,
         button,
         x: event.clientX,
+        y: event.clientY,
         startX: event.clientX,
         startY: event.clientY,
         timer: setTimeout(lift, holdDelay),

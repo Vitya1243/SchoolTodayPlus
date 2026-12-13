@@ -522,7 +522,9 @@ function mount(native, mirror, tuning, motion) {
   }
 
   function refresh() {
-    const front = [...document.querySelectorAll("dialog[open]")].at(-1);
+    const front = [
+      ...document.querySelectorAll("dialog[open]:not([data-docked])"),
+    ].at(-1);
     // The full-screen guide replaces the scene behind its small sample.
     // Never mirror the authenticated workspace into the preview.
     const guide = front?.id === "onboarding";
@@ -539,6 +541,8 @@ function mount(native, mirror, tuning, motion) {
               mirror ? opticalSelector : primarySelector,
             ),
           ];
+    const detail = document.querySelector("#lesson-sheet[open][data-docked]");
+    if (!front && detail) next.push(detail);
     for (const target of targets)
       if (!next.includes(target)) resize.unobserve(target);
     for (const target of next)
@@ -979,7 +983,7 @@ function mount(native, mirror, tuning, motion) {
   // The drag callback already runs in rAF. Sampling its transform from a
   // later observer/rAF pair would trail the finger by a whole frame.
   const syncDrag = () => {
-    if (targets[0] === sheet) paint();
+    if (targets.includes(sheet)) paint();
   };
   if (!native) sheet?.addEventListener("vtoday-sheet-move", syncDrag);
   const mediaLoaded = (event) => {

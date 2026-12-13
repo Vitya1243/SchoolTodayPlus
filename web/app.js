@@ -170,7 +170,7 @@ function adoptHistoryEntry(entry) {
 }
 function saveHistoryPosition() {
   const entry = appEntry();
-  const scroll = lessonSheet.open ? panelScroll : pageOffset();
+  const scroll = readingPosition();
   if (
     lastResult &&
     entry &&
@@ -622,6 +622,56 @@ bellButton.addEventListener("click", () => actions.section("notifications"));
 headerTools.append(bellButton);
 refreshButton.dataset.read = "true";
 const lessonSheet = $("lesson-sheet");
+// Use viewport space, including Split View, rather than a tablet user agent.
+const wide = matchMedia("(min-width: 760px) and (min-height: 540px)");
+const dockedLesson = () =>
+  lessonSheet.open && lessonSheet.hasAttribute("data-docked");
+function syncWorkspaceWidth() {
+  document.documentElement.classList.toggle("wide-workspace", wide.matches);
+  if (wide.matches) {
+    const screen = $("view").firstElementChild;
+    screen?.mountWide?.();
+    screen?.querySelector(".messenger")?.mountWide?.();
+  }
+  if (
+    !lessonSheet.open ||
+    wide.matches === dockedLesson() ||
+    lessonMotion.closing
+  )
+    return;
+  // A modal and a non-modal dialog cannot change modality in place. Reuse
+  // the content and its attachment nodes, including their scroll position.
+  if (document.querySelector("dialog[open]:not(#lesson-sheet)")) return;
+  const offset = $("lesson-content").scrollTop;
+  const focus = document.activeElement;
+  if (dockedLesson()) panelScroll = pageOffset();
+  lessonSheet.close();
+  presentLesson(true);
+  if (wide.matches) restorePage(panelScroll);
+  $("lesson-content").scrollTop = offset;
+  if (lessonSheet.contains(focus)) focus.focus({ preventScroll: true });
+}
+wide.addEventListener("change", syncWorkspaceWidth);
+document.addEventListener(
+  "close",
+  () => {
+    if (lessonSheet.open && wide.matches !== dockedLesson())
+      syncWorkspaceWidth();
+  },
+  true,
+);
+document.documentElement.classList.toggle("wide-workspace", wide.matches);
+function presentLesson(resizing = false) {
+  lessonSheet.toggleAttribute("data-docked", wide.matches);
+  document.documentElement.classList.toggle("sheet-open", !wide.matches);
+  document.documentElement.style.setProperty(
+    "--locked-top",
+    -panelScroll + "px",
+  );
+  lessonMotion.open({ docked: wide.matches, resizing });
+}
+const readingPosition = () =>
+  lessonSheet.open && !dockedLesson() ? panelScroll : pageOffset();
 let panelKey;
 let lessonDismissal = null;
 let panelScroll = 0;
@@ -636,7 +686,7 @@ function stashView() {
     current,
     $("view").firstElementChild,
     lastResult,
-    lessonSheet.open ? panelScroll : pageOffset(),
+    readingPosition(),
   );
   if (current.fromLesson) return;
   const target = { ...current };
@@ -661,7 +711,11 @@ const lessonMotion = createLessonSheet(
   () => {
     attachmentFiles.closeDetail();
     document.documentElement.classList.remove("sheet-open");
-    restorePage(panelScroll);
+    if (!lessonSheet.hasAttribute("data-docked")) restorePage(panelScroll);
+    lessonSheet.removeAttribute("data-docked");
+    $("view")
+      .querySelector(".lesson-tap[aria-current]")
+      ?.removeAttribute("aria-current");
     $("lesson-content").replaceChildren();
     panelKey = null;
   },
@@ -690,13 +744,14 @@ function openLessonPanel(lesson) {
   offlineControls($("lesson-content"), offline);
   if (!lessonSheet.open) {
     panelScroll = pageOffset();
-    document.documentElement.style.setProperty(
-      "--locked-top",
-      `${-panelScroll}px`,
-    );
-    document.documentElement.classList.add("sheet-open");
-    lessonMotion.open();
+    presentLesson();
   }
+  $("view")
+    .querySelector(".lesson-tap[aria-current]")
+    ?.removeAttribute("aria-current");
+  $("view")
+    .querySelector(`.lesson-tap[data-lesson-key="${CSS.escape(lesson.key)}"]`)
+    ?.setAttribute("aria-current", "true");
   attachmentFiles.mount($("lesson-content"), { detail: true });
   panelKey = lesson.key;
   $("lesson-content").scrollTop = current.lessonOffset || 0;
@@ -1466,7 +1521,7 @@ async function navigate(
   if (!returnEntry && !reset) saveHistoryPosition();
   stashView();
   const oldKey = current && routeKey(current);
-  const retainedScroll = lessonSheet.open ? panelScroll : pageOffset();
+  const retainedScroll = readingPosition();
   closeLessonPanel();
   const push =
     !!current &&
@@ -1584,6 +1639,7 @@ function changeDiaryWeek(week, { edgeDay, calendarGesture = false } = {}) {
   );
   const target = diaryWeekTarget(model, day, week);
   openDiaryWeek(target, {
+    reset: dockedLesson(),
     direction: Math.sign(week.date.localeCompare(modelWeek(model) || oldDate)),
     calendarGesture,
   }).catch(showError);
@@ -2207,6 +2263,7 @@ function display(
   const changed = $("view").firstElementChild !== node;
   if (reuse && !preserveFilters) resetReadFilters(node);
   if (changed) $("view").replaceChildren(node);
+  if (wide.matches && changed) node.mountWide?.();
   if (reuse)
     maintain(() => {
       for (const image of node.querySelectorAll("img")) image.refreshImage?.();
@@ -2293,7 +2350,7 @@ function display(
   pinDiaryDates(diary ? node : null);
   if (!diary) reserveHeader(sectionHeader.offsetHeight);
   const y = lessonSheet.open
-    ? panelScroll
+    ? readingPosition()
     : (scroll ?? (reuse || hydrateSaved ? cached.scroll : 0));
   if (!lessonSheet.open && Math.abs(pageOffset() - y) > 0.5) restorePage(y);
   memory.remember(current, node, result, y);
@@ -2570,7 +2627,7 @@ async function lessonDestination(lesson, kind) {
   }
   if (!active()) return;
   current.lessonOffset = $("lesson-content").scrollTop;
-  writeHistory({ scroll: panelScroll });
+  writeHistory({ scroll: readingPosition() });
   await navigate(target, { direction: 1 });
 }
 
@@ -2673,11 +2730,14 @@ const actions = {
   canSend: () => !!session?.authenticated && !offline && navigator.onLine,
   otherAvailability: () => availabilityScope().records,
   warmOther: () => warmOther().catch(() => {}),
-  conversation: (item, model) => {
+  conversation: (item, model, sidebar = false) => {
     const target = { type: "resource", id: item.id, primary: "other" };
     if (item.active && lastResult?.value === model)
       memory.put(target, { ...lastResult, value: model }, offline);
-    navigate(target, { direction: 1 }).catch(showError);
+    // A detail switch replaces the current entry even when pendingView
+    // clears lastResult during a network read. Back still returns to the list.
+    if (sidebar && current.fromLesson) target.fromLesson = true;
+    navigate(target, { direction: 1, back: sidebar }).catch(showError);
   },
   readWallReaction: async (postKey, actionId) => {
     const route = current;
@@ -2769,7 +2829,7 @@ const actions = {
   navigationStyle: () => nav(session.sections),
   diaryWeek: changeDiaryWeek,
   shiftWeek: (direction, edgeDay) => {
-    if (lessonSheet.open || pendingConfirmation) return;
+    if ((lessonSheet.open && !dockedLesson()) || pendingConfirmation) return;
     const model = lastResult?.value;
     if (model?.kind !== "daybook") return;
     const index = model.weeks.findIndex((w) => w.value === model.selectedWeek);
@@ -2850,6 +2910,12 @@ const actions = {
     }).catch(showError),
   day: (date) => {
     if (!current || !lastResult) return;
+    if (dockedLesson() && current.day !== date) {
+      return navigate(
+        { ...current, day: date, lesson: undefined, lessonOffset: undefined },
+        { reset: true, initialScroll: 0 },
+      ).catch(showError);
+    }
     if (current.day === date) return;
     const days = lastResult.value.days;
     const direction = Math.sign(
@@ -2889,7 +2955,7 @@ const actions = {
     if (
       !current ||
       !lastResult ||
-      lessonSheet.open ||
+      (lessonSheet.open && !dockedLesson()) ||
       pendingConfirmation ||
       actionBusy ||
       $("refresh").disabled
@@ -2906,7 +2972,21 @@ const actions = {
     }
     actions.shiftWeek(direction, direction > 0 ? "first" : "last");
   },
-  lesson: (key) => navigate({ ...current, lesson: key }).catch(showError),
+  lesson: (key) => {
+    if (dockedLesson() && !lessonMotion.closing) {
+      const lesson = lastResult.value.days
+        .flatMap((day) => day.lessons)
+        .find((item) => item.key === key);
+      if (!lesson || key === panelKey) return;
+      current = { ...current, lesson: key, lessonOffset: 0 };
+      attachmentFiles.closeDetail();
+      openLessonPanel(lesson);
+      writeHistory();
+      motion($("lesson-content"), { kind: "settle" });
+      return;
+    }
+    return navigate({ ...current, lesson: key }).catch(showError);
+  },
   closeLesson: (event) => {
     if (lessonDismissal) return lessonDismissal;
     const route = current,
@@ -2930,7 +3010,7 @@ const actions = {
   subject: (subject) =>
     navigate(
       { ...current, subject, gradeTarget: undefined },
-      { direction: 1 },
+      { direction: 1, back: wide.matches && !!current.subject },
     ).catch(showError),
   grade: (gradeLink) =>
     navigate(rootTarget("diary"), { gradeLink, direction: 1 }).catch(showError),
@@ -3347,6 +3427,17 @@ $("back").append(icon("back"));
 $("refresh").append(icon("refresh"));
 $("close-lesson").append(icon("close"));
 $("close-lesson").addEventListener("click", actions.closeLesson);
+document.addEventListener("keydown", (event) => {
+  if (
+    event.key === "Escape" &&
+    !event.defaultPrevented &&
+    dockedLesson() &&
+    !document.querySelector("dialog:modal")
+  ) {
+    event.preventDefault();
+    actions.closeLesson();
+  }
+});
 lessonSheet.addEventListener("cancel", (e) => {
   e.preventDefault();
   actions.closeLesson();
@@ -3507,6 +3598,16 @@ function restoreHistoryTraversal(event) {
   }
   if (animate) message("");
   const previous = current;
+  // In a split view the diary can scroll while the detail is open. Returning
+  // from that detail must not jump to the position at which it was opened.
+  if (
+    previous?.lesson &&
+    wide.matches &&
+    !entry.target.lesson &&
+    previous.day === entry.target.day &&
+    routeKey(previous) === routeKey(entry.target)
+  )
+    entry.scroll = pageOffset();
   if (
     previous &&
     routeKey(previous) === routeKey(entry.target) &&

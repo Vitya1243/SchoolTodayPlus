@@ -418,7 +418,7 @@ function renderDaybook(
         "muted personal-hint personal-source-hint",
       ),
     );
-  root.append(list);
+  root.append(list, el("aside", undefined, "day-outline"));
   bindSwipe(list, (direction) => actions.shiftDay(direction));
   updateDaybook(root, model, actions, desired);
   const filters = sourceFilters(model, actions, { exclude: ["WeekDay"] });
@@ -538,7 +538,38 @@ export function updateDaybook(root, model, actions, desired) {
         ?.shift();
       if (retained) node.replaceWith(retained);
     }
+  const selected = list.querySelector(".lesson-tap[aria-current]")?.dataset
+    .lessonKey;
   list.replaceChildren(...cards);
+  if (selected)
+    cards
+      .find((card) => card.dataset.lessonKey === selected)
+      ?.setAttribute("aria-current", "true");
+  root.querySelector(".day-outline").replaceChildren();
+  root.mountWide = () => {
+    const outline = root.querySelector(".day-outline");
+    if (outline.childElementCount) return;
+    if (cards.length) {
+      outline.append(el("h2", "Розклад дня"));
+      for (const [i, card] of cards.entries()) {
+        const lesson = day.lessons[i];
+        const row = button("", () => actions.lesson(lesson.key), "outline-row");
+        row.append(
+          el("span", lesson.start || String(i + 1), "outline-time"),
+          el("span", lesson.subject),
+        );
+        if (card.querySelector(".lesson-homework"))
+          row.append(el("small", "ДЗ"));
+        row.append(icon("next"));
+        outline.append(row);
+      }
+    }
+  };
+  if (
+    root.isConnected &&
+    document.documentElement.classList.contains("wide-workspace")
+  )
+    root.mountWide();
   if (focusedLesson)
     cards
       .find((card) => card.dataset.lessonKey === focusedLesson)
@@ -904,13 +935,18 @@ function renderPerformance(model, actions, { subject: key } = {}) {
   const root = el("div", undefined, "performance-view");
   root.append(sourceFilters(model, actions));
   const subject = model.subjects.find((s) => s.key === key);
-  if (!subject) {
+  const master = el("div", undefined, "subject-master");
+  root.append(master);
+  if (subject) master.classList.add("wide-only");
+  function mountSubjects() {
+    if (master.childElementCount) return;
     const header = el("div", undefined, "list-caption");
     header.append(el("span", "Предмет"), el("span", "Середній бал"));
-    root.append(header);
+    master.append(header);
     const list = el("div", undefined, "subject-list");
     for (const s of subjectsWithMarksFirst(model.subjects)) {
       const b = button("", () => actions.subject(s.key), "subject-row");
+      if (s === subject) b.setAttribute("aria-current", "true");
       b.append(
         el("span", s.name),
         el("strong", s.average || "—", "subject-average"),
@@ -918,10 +954,24 @@ function renderPerformance(model, actions, { subject: key } = {}) {
       );
       list.append(b);
     }
-    root.append(list);
+    master.append(list);
     if (!model.subjects.length)
-      root.append(el("p", "Предметів за цей період немає.", "empty-state"));
-  } else {
+      master.append(el("p", "Предметів за цей період немає.", "empty-state"));
+  }
+  if (!subject) mountSubjects();
+  else {
+    root.mountWide = () => {
+      mountSubjects();
+      const selected = master.querySelector("[aria-current]");
+      if (
+        selected &&
+        selected.offsetTop + selected.offsetHeight > master.clientHeight
+      )
+        master.scrollTop = selected.offsetTop - master.clientHeight / 2;
+    };
+    const detail = el("div", undefined, "subject-detail");
+    root.append(detail);
+
     const summary = el("div", undefined, "subject-summary");
     const avg = el("div", undefined, "average-line");
     const caption = el("div", undefined, "average-caption");
@@ -929,9 +979,9 @@ function renderPerformance(model, actions, { subject: key } = {}) {
     if (model.periodLabel) caption.append(el("p", model.periodLabel, "muted"));
     avg.append(caption, el("strong", subject.average || "—"));
     summary.append(avg);
-    root.append(summary);
+    detail.append(summary);
     if (!subject.entries.length)
-      root.append(el("p", "За цей період оцінок ще немає.", "empty-state"));
+      detail.append(el("p", "За цей період оцінок ще немає.", "empty-state"));
     const grades = el("div", undefined, "grade-list");
     for (const grade of subject.entries) {
       const row = el("article", undefined, "grade-entry");
@@ -960,7 +1010,7 @@ function renderPerformance(model, actions, { subject: key } = {}) {
       // The glass can sample a long card one row at a time.
       grades.firstElementChild.dataset.gradeStart = "";
       grades.lastElementChild.dataset.gradeEnd = "";
-      root.append(grades);
+      detail.append(grades);
     }
   }
   return root;

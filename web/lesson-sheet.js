@@ -100,7 +100,7 @@ export function createLessonSheet(
     get closing() {
       return !!pending;
     },
-    open() {
+    open({ docked = false, resizing = false } = {}) {
       const from = dialog.open
         ? win.getComputedStyle(dialog).transform
         : "translateY(100%)";
@@ -111,12 +111,20 @@ export function createLessonSheet(
       resolveClose?.();
       resolveClose = null;
       pending = null;
-      if (!dialog.open) dialog.showModal();
-      if (reduced() || !dialog.animate) return;
+      if (!dialog.open) {
+        if (docked) dialog.show();
+        else dialog.showModal();
+      }
+      if (resizing || reduced() || !dialog.animate) return;
       const token = version;
       dialog.dataset.motion = "opening";
       animation = dialog.animate(
-        [{ transform: from }, { transform: "translateY(0)" }],
+        docked
+          ? [
+              { transform: "translateY(12px)", opacity: 0 },
+              { transform: "translateY(0)", opacity: 1 },
+            ]
+          : [{ transform: from }, { transform: "translateY(0)" }],
         { duration: 280, easing: "cubic-bezier(.22,.8,.3,1)", fill: "both" },
       );
       animation.finished
@@ -160,7 +168,12 @@ export function createLessonSheet(
         animation = dialog.animate(frames, timing);
       } else
         animation = dialog.animate(
-          [{ transform: from }, { transform: "translateY(100%)" }],
+          dialog.hasAttribute("data-docked")
+            ? [
+                { transform: from, opacity: 1 },
+                { transform: "translateY(12px)", opacity: 0 },
+              ]
+            : [{ transform: from }, { transform: "translateY(100%)" }],
           { duration: 280, easing: "cubic-bezier(.4,0,.7,.2)", fill: "both" },
         );
       animation.finished.then(() => finish(token)).catch(() => {});
