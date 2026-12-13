@@ -5,44 +5,109 @@ const clean = (s, max = 100) =>
   String(s || "")
     .replace(/[\x00-\x1f\x7f]/g, "")
     .slice(0, max);
-export function deviceInfo(agent = "") {
+// Only coarse, display-only hints cross the Worker boundary. No device
+// identity or session authorization is derived from the reported platform.
+const deviceFields = [
+  "device",
+  "os",
+  "browser",
+  "engine",
+  "launchMode",
+  "browserVersion",
+  "osVersion",
+];
+const locationFields = [
+  "city",
+  "country",
+  "region",
+  "timezone",
+  "network",
+  "colo",
+];
+const browsers = [
+  ["Edge", /Edg(?:e|A|iOS)?\/([\d.]+)/],
+  ["Firefox", /(?:Firefox|FxiOS)\/([\d.]+)/],
+  ["Opera", /OPR\/([\d.]+)/],
+  ["Samsung Internet", /SamsungBrowser\/([\d.]+)/],
+  ["Chromium", /Chromium\/([\d.]+)/],
+  ["Chrome", /(?:Chrome|CriOS)\/([\d.]+)/],
+  ["Safari", /Version\/([\d.]+).*Safari\//],
+];
+export function deviceInfo(agent = "", display = "") {
   const ua = clean(agent, 500);
-  if (!ua) return { device: "Пристрій", os: "Невідома ОС", browser: "Браузер" };
-  const ipad = /iPad/.test(ua) || (/Macintosh/.test(ua) && /Mobile\//.test(ua));
+  const hint = /^(browser|pwa)(-ipad)?$/.exec(display);
+  const ipad =
+    /iPad/.test(ua) ||
+    (/Macintosh/.test(ua) && (hint?.[2] || /Mobile\//.test(ua)));
+  const phone = /iPhone|iPod/.test(ua);
+  const android = /Android/.test(ua);
   const os = ipad
     ? "iPadOS"
-    : /iPhone|iPod/.test(ua)
+    : phone
       ? "iOS"
-      : /Android/.test(ua)
+      : android
         ? "Android"
         : /Windows/.test(ua)
           ? "Windows"
           : /Macintosh|Mac OS X/.test(ua)
             ? "macOS"
-            : /Linux/.test(ua)
-              ? "Linux"
-              : "Невідома ОС";
-  const browser = /Edg(?:e|A|iOS)?\//.test(ua)
-    ? "Edge"
-    : /(?:Firefox|FxiOS)\//.test(ua)
-      ? "Firefox"
-      : /(?:Chrome|CriOS)\//.test(ua)
-        ? "Chrome"
-        : /Safari\//.test(ua)
-          ? "Safari"
-          : "Браузер";
+            : /CrOS/.test(ua)
+              ? "ChromeOS"
+              : /Linux/.test(ua)
+                ? "Linux"
+                : "Невідома ОС";
+  const device = ipad
+    ? "iPad"
+    : /iPhone/.test(ua)
+      ? "iPhone"
+      : android || phone
+        ? phone || /Mobile/.test(ua)
+          ? "Телефон"
+          : "Планшет"
+        : os === "Невідома ОС"
+          ? "Пристрій"
+          : "Комп’ютер";
+  const [browser, pattern] = browsers.find(([, pattern]) =>
+    pattern.test(ua),
+  ) || ["Браузер"];
+  const version = pattern?.exec(ua)?.[1];
+  const engine =
+    /AppleWebKit\//.test(ua) && (ipad || phone)
+      ? "WebKit"
+      : /(?:Chrome|Chromium)\//.test(ua)
+        ? "Chromium / Blink"
+        : /Gecko\/\d/.test(ua)
+          ? "Gecko"
+          : /AppleWebKit\//.test(ua) && !/Edge\//.test(ua)
+            ? "WebKit"
+            : "";
+  // Safari freezes the OS in modern mobile/desktop UAs. Chromium can
+  // report Android 10; K and zeroes after the browser major on every device.
+  const apple = /CPU (?:iPhone )?OS (\d+(?:_\d+){1,2})\b/
+    .exec(ua)?.[1]
+    ?.replaceAll("_", ".");
+  const droid = /Android (\d+(?:\.\d+){0,2})\b/.exec(ua)?.[1];
+  const [major, minor] = apple?.split(".").map(Number) ?? [];
+  let osVersion = "";
+  if (
+    (ipad || phone) &&
+    apple &&
+    (major < 18 || (major === 18 && minor < 6)) &&
+    !(browser === "Safari" && parseInt(version) >= 26)
+  )
+    osVersion = apple;
+  if (android && droid && !/Android 10; K\b/.test(ua)) osVersion = droid;
   return {
-    device: ipad
-      ? "iPad"
-      : /iPhone/.test(ua)
-        ? "iPhone"
-        : /Android/.test(ua)
-          ? /Mobile/.test(ua)
-            ? "Телефон"
-            : "Планшет"
-          : "Комп’ютер",
+    device,
     os,
     browser,
+    engine,
+    launchMode: hint?.[1] || "",
+    browserVersion:
+      version && /^\d{1,4}(?:\.\d{1,6}){0,3}$/.test(version)
+        ? version.replace(/\.0\.0\.0$/, "")
+        : "",
+    osVersion,
   };
 }
 export function requestMetadata(request) {
@@ -50,7 +115,10 @@ export function requestMetadata(request) {
   // coordinates, password, account name or complete User-Agent is retained.
   const cf = request.cf || {};
   return {
-    ...deviceInfo(request.headers.get("User-Agent")),
+    ...deviceInfo(
+      request.headers.get("User-Agent"),
+      request.headers.get("X-vToday-Display"),
+    ),
     city: clean(cf.city),
     country: clean(cf.country, 2),
     region: clean(cf.region),
@@ -93,23 +161,17 @@ export class AccountState {
             if (live[i].deviceKey === data.deviceKey) live.splice(i, 1);
         if (live.length >= 50)
           live.sort((a, b) => a.lastActive - b.lastActive).shift();
+        const defaults = deviceInfo();
         live.push({
           id: data.id,
           deviceKey: /^[a-f0-9]{64}$/.test(data.deviceKey || "")
             ? data.deviceKey
             : undefined,
           ...Object.fromEntries(
-            [
-              "device",
-              "os",
-              "browser",
-              "city",
-              "country",
-              "region",
-              "timezone",
-              "network",
-              "colo",
-            ].map((k) => [k, clean(data.metadata?.[k] || deviceInfo()[k])]),
+            [...deviceFields, ...locationFields].map((k) => [
+              k,
+              clean(data.metadata?.[k] || defaults[k]),
+            ]),
           ),
           metadataPending: !data.metadata?.device,
           created: now,
@@ -131,29 +193,26 @@ export class AccountState {
         Number.isFinite(data.expires) &&
         data.expires > own.expires &&
         own.expires - now <= 300_000;
-      if (
-        !data.background &&
-        (now - own.lastActive >= 300_000 ||
-          (own.metadataPending && data.metadata?.device) ||
-          bindDevice ||
-          renew)
-      ) {
-        own.lastActive = now;
-        own.expires = data.expires;
-        if (bindDevice) own.deviceKey = data.deviceKey;
-        if (own.metadataPending && data.metadata?.device) {
-          for (const key of [
-            "device",
-            "os",
-            "browser",
-            "city",
-            "country",
-            "region",
-            "timezone",
-            "network",
-            "colo",
-          ])
-            own[key] = clean(data.metadata[key]);
+      const metadata = data.metadata;
+      const fill = own.metadataPending && metadata?.device;
+      // A legacy request without display hints must not undo an iPad
+      // correction. Refresh changed device fields even inside the heartbeat
+      // throttle, independently of login, expiry and last-active timestamps.
+      const update =
+        metadata?.launchMode &&
+        deviceFields.some((key) => clean(metadata[key]) !== (own[key] || ""));
+      const touch =
+        now - own.lastActive >= 300_000 || fill || bindDevice || renew;
+      if (!data.background && (touch || update)) {
+        if (touch) {
+          own.lastActive = now;
+          own.expires = data.expires;
+          if (bindDevice) own.deviceKey = data.deviceKey;
+        }
+        if (fill || update) {
+          for (const key of deviceFields) own[key] = clean(metadata[key]);
+          if (fill)
+            for (const key of locationFields) own[key] = clean(metadata[key]);
           own.metadataPending = false;
         }
         await this.vault.set("account-settings-v1", state);

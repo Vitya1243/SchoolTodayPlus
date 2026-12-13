@@ -530,21 +530,10 @@ function accountSettings() {
   account.push = settingsChannel({
     active,
     read: () => api("/api/push/status", { background: true }),
-    write: async (_, { enabled, ...categories }) => {
-      if (!enabled) {
-        const result = await api("/api/push/disable", {
-          method: "POST",
-          data: {},
-        });
-        if (active() && result.available && result.enabled === false)
-          await clearPushDevice({ timeoutMs: 1500 }).catch(() => {});
-        return result;
-      }
-      return api("/api/push/preferences", {
-        method: "POST",
-        data: { categories },
-      });
-    },
+    // "enabled" is the server binding. Pausing notifications only changes
+    // categories, so resuming never needs another permission prompt.
+    write: (_, { enabled, ...categories }) =>
+      api("/api/push/preferences", { method: "POST", data: { categories } }),
     values: (state) => ({ ...state.categories, enabled: state.enabled }),
     showLastKnown: true,
     persist: (value) => savePushPreferences(scope, value).catch(() => {}),
@@ -838,6 +827,24 @@ async function performApi(
   const requestScope = session?.cacheScope;
   const requestToken = clientToken;
   const headers = { "X-vToday-Session": clientToken || "" };
+  if (
+    [
+      "/api/session",
+      "/api/auth/login",
+      "/api/activity",
+      "/api/settings",
+    ].includes(path)
+  ) {
+    const standalone =
+      navigator.standalone === true ||
+      matchMedia("(display-mode: standalone), (display-mode: minimal-ui)")
+        .matches;
+    const tablet =
+      navigator.platform === "iPad" ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    headers["X-vToday-Display"] =
+      (standalone ? "pwa" : "browser") + (tablet ? "-ipad" : "");
+  }
   if (background) headers["X-vToday-Priority"] = "background";
   if (method !== "GET") headers["X-CSRF-Token"] = csrf || "";
   let body;
@@ -1155,6 +1162,7 @@ async function navigate(
   target,
   {
     refresh = false,
+    initialScroll,
     back = false,
     reset = false,
     returnEntry,
@@ -1468,7 +1476,7 @@ async function navigate(
       returnEntry?.scroll ??
       (refresh || (hadVisibleContent && oldKey === routeKey(current))
         ? retainedScroll
-        : undefined),
+        : initialScroll),
   });
   if (returnEntry) adoptHistoryEntry(returnEntry);
   else writeHistory({ push });
@@ -2760,9 +2768,10 @@ const actions = {
     changeDiaryWeek(model.weeks[index + direction], { edgeDay });
   },
   settings: (id) =>
-    navigate({ type: "local", id, primary: "profile" }, { direction: 1 }).catch(
-      showError,
-    ),
+    navigate(
+      { type: "local", id, primary: "profile" },
+      { direction: 1, initialScroll: 0 },
+    ).catch(showError),
   personalWeek: (date) => showPersonalWeek(date).catch(showError),
   addPersonal: (date) => editPersonal(null, "create", date),
   editPersonal: (lesson, mode) => editPersonal(lesson, mode),

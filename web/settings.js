@@ -816,6 +816,11 @@ const when = (n) =>
         minute: "2-digit",
       })
     : "Невідомо";
+const sessionIcon = (device) => {
+  if (device === "iPhone" || device === "Телефон") return "smartphone";
+  if (device === "iPad" || device === "Планшет") return "tablet";
+  return device === "Комп’ютер" ? "computer" : "devices";
+};
 const place = (s) =>
   [s.city, s.country].filter(Boolean).join(", ") || "Місце невідоме";
 export async function mountSettings(root, api, { calendar, onLogout }) {
@@ -879,13 +884,26 @@ export async function mountSettings(root, api, { calendar, onLogout }) {
           copy.append(el("small", "Цей пристрій", "current-session"));
         else copy.append(el("small", when(s.lastActive)));
         title.append(
-          settingIcon("devices", s.current ? "green" : "blue"),
+          settingIcon(sessionIcon(s.device), s.current ? "green" : "blue"),
           copy,
           icon("next"),
         );
         const fields = el("dl", undefined, "session-details");
         for (const [label, value] of [
-          ["Система", s.os],
+          ["Система", [s.os, s.osVersion].filter(Boolean).join(" ")],
+          [
+            "Браузер",
+            s.browserVersion && [s.browser, s.browserVersion].join(" "),
+          ],
+          ["Рушій", s.engine],
+          [
+            "Запуск",
+            s.launchMode === "pwa"
+              ? "Встановлена PWA"
+              : s.launchMode === "browser"
+                ? "У браузері"
+                : "",
+          ],
           ["Активність", when(s.lastActive)],
           [s.migrated ? "Додано до списку" : "Вхід", when(s.created)],
           ["Сеанс дійсний до", when(s.expires)],

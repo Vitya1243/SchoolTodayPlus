@@ -125,30 +125,27 @@ export async function mountPushSettings(root, api, channel) {
         : "";
   let state,
     registration,
-    draft = false,
     busy = false,
     testing = false,
     saving = false;
   function updateControls() {
     const ready = channel.active() && state?.available && !unavailable;
-    const changing = busy || (state?.enabled && !master.checked);
-    master.disabled =
-      !ready ||
-      changing ||
-      (!state?.enabled && (!registration || !state.publicKey));
-    controls.disabled = !ready || changing;
+    const disabled =
+      !ready || busy || (!state.enabled && (!registration || !state.publicKey));
+    master.disabled = controls.disabled = disabled;
     test.hidden = !ready || !master.checked || busy;
-    test.disabled = testing || saving || changing;
+    test.disabled = testing || saving || busy;
+  }
+  function reflect(selected) {
+    for (const [key, input] of Object.entries(inputs))
+      input.checked = !!selected?.[key];
+    master.checked = Object.values(inputs).some((input) => input.checked);
   }
   function render({ state: next, selected, error, saving: pending = false }) {
     saving = pending;
     if (next) {
       state = next;
-      if (state.enabled) draft = false;
-      master.checked = busy || !!selected?.enabled;
-      if (!draft)
-        for (const [key, input] of Object.entries(inputs))
-          input.checked = !!selected?.[key];
+      if (!busy || state.enabled) reflect(state.enabled ? selected : null);
     }
     root.toggleAttribute("data-syncing", saving);
     updateControls();
@@ -158,12 +155,13 @@ export async function mountPushSettings(root, api, channel) {
     if (!channel.active()) return "Немає з’єднання";
     if (!state || state.available === undefined) return "Оновлюємо…";
     if (!state.available) return "Сповіщення зараз недоступні.";
-    if (state.enabled && !master.checked) return "Вимикаємо…";
+    if (busy && !state.enabled) return "Вмикаємо…";
+    if (saving && !master.checked) return "Вимикаємо…";
     if (Notification.permission === "denied")
       return "Дозволь сповіщення в параметрах пристрою.";
-    if (!state.enabled) return "Вимкнено";
-    if (!Object.values(readCategories()).some(Boolean))
-      return "Усі категорії вимкнено";
+    if (!master.checked) return "Вимкнено";
+    if (saving && !Object.values(state.categories).some(Boolean))
+      return "Вмикаємо…";
     return statusText[state.status] || "Увімкнено";
   }
   render({});
@@ -176,15 +174,21 @@ export async function mountPushSettings(root, api, channel) {
       .catch(() => {
         note.textContent = "Сповіщення недоступні. Перевір дозвіл у браузері.";
       });
-  master.addEventListener("change", async () => {
-    if (!channel.active()) return;
+  async function selectCategories(event) {
+    if (!channel.active() || busy) return;
     feedback.textContent = "";
-    if (!master.checked) {
-      channel.change("enabled", false);
+    const all = event.target === master;
+    if (all)
+      for (const input of Object.values(inputs)) input.checked = master.checked;
+    const categories = readCategories();
+    reflect(categories);
+    if (state.enabled) {
+      channel.changeMany(categories);
       return;
     }
+    if (!master.checked) return;
     if (Notification.permission === "denied") {
-      master.checked = false;
+      reflect(null);
       note.textContent = "Дозволь сповіщення в параметрах пристрою.";
       return;
     }
@@ -207,7 +211,7 @@ export async function mountPushSettings(root, api, channel) {
         method: "POST",
         data: {
           subscription: subscription.toJSON(),
-          categories: readCategories(),
+          categories,
         },
       });
       if (!channel.active()) return;
@@ -217,7 +221,7 @@ export async function mountPushSettings(root, api, channel) {
       void tellWorker(next.binding).catch(() => {});
     } catch {
       if (!channel.active()) return;
-      master.checked = false;
+      reflect(null);
       note.textContent = "Не вдалося ввімкнути. Перевір дозвіл і з’єднання.";
       await subscription?.unsubscribe().catch(() => {});
     } finally {
@@ -225,16 +229,9 @@ export async function mountPushSettings(root, api, channel) {
       channel.lock(false);
       updateControls();
     }
-  });
-  controls.addEventListener("change", (event) => {
-    if (!channel.active()) return;
-    if (!state.enabled) {
-      draft = true;
-      note.textContent = "Вибір діятиме після ввімкнення сповіщень.";
-      return;
-    }
-    channel.change(event.target.name, event.target.checked);
-  });
+  }
+  master.addEventListener("change", selectCategories);
+  controls.addEventListener("change", selectCategories);
   test.addEventListener("click", async () => {
     if (!channel.active() || testing) return;
     testing = true;

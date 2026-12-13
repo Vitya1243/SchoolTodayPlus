@@ -5621,7 +5621,26 @@ test("settings choices, scoped cache, device details and local homework light", 
       showNextHomework: true,
       sessions: [
         { device: "Телефон", browser: "Safari", os: "iOS", current: true },
-        { device: "Планшет", browser: "Chrome", os: "Android", id: "demo" },
+        {
+          device: "Комп’ютер",
+          browser: "Firefox",
+          os: "Linux",
+          engine: "Gecko",
+          id: "desktop",
+          current: false,
+          lastActive: 20,
+        },
+        {
+          device: "iPad",
+          browser: "Safari",
+          os: "iPadOS",
+          engine: "WebKit",
+          launchMode: "pwa",
+          browserVersion: "26.2",
+          current: false,
+          lastActive: 10,
+          id: "demo",
+        },
       ],
     };
     window.fetch = async (path, options) => {
@@ -5851,7 +5870,14 @@ test("settings choices, scoped cache, device details and local homework light", 
   await open("Активні сеанси");
   const session = view.locator(".managed-session").last();
   await session.locator("summary").click();
-  await expect(session.locator("dl")).toContainText("Android");
+  await expect(session.locator("dl")).toContainText("iPadOS");
+  await expect(session.locator("dl")).toContainText("WebKit");
+  await expect(session.locator("dl")).toContainText("Встановлена PWA");
+  await expect(session.locator("dl")).toContainText("Safari 26.2");
+  const icons = await view
+    .locator(".managed-session summary .pref-icon")
+    .evaluateAll((nodes) => nodes.map((n) => n.innerHTML));
+  expect(new Set(icons).size).toBe(3);
   // The button already has a stable box while the opening body clips it.
   // Wait for the disclosure itself before clicking inside the revealed area.
   const waitForReveal = (selector) =>
@@ -5935,14 +5961,16 @@ test("push categories save immediately, recover on failure and keep a subscripti
           await new Promise((resolve) => (window.releasePushRead = resolve));
         return Response.json(state);
       }
-      if (path === "/api/push/disable") {
-        await new Promise((resolve) => (window.failDisable = resolve));
-        return Response.json({}, { status: 503 });
-      }
+      if (path === "/api/push/disable" || path === "/api/push/subscribe")
+        throw Error("Unexpected binding change");
       if (path !== "/api/push/preferences") return original(path, options);
       const { categories } = JSON.parse(options.body);
       window.pushWrites.push([options.method, categories]);
-      if (window.pushWrites.length > 2)
+      if (window.pushWrites.length === 6) {
+        await new Promise((resolve) => (window.failDisable = resolve));
+        return Response.json({}, { status: 503 });
+      }
+      if (window.pushWrites.length === 3)
         return Response.json({}, { status: 503 });
       if (window.pushWrites.length === 1)
         await new Promise((resolve) => (window.releasePush = resolve));
@@ -5979,9 +6007,9 @@ test("push categories save immediately, recover on failure and keep a subscripti
   await page.evaluate(() => window.releasePushRead());
   await change("Домашні завдання");
   await expect(push.locator("[name=homework]")).not.toBeChecked();
-  await expect(push.getByRole("status")).toContainText("Усі категорії");
+  await expect(push.getByRole("status")).toHaveText("Вимкнено");
   const master = push.locator("[name=pushEnabled]");
-  await expect(master).toBeChecked();
+  await expect(master).not.toBeChecked();
   await change("Повідомлення");
   await expect(push.getByRole("status")).toContainText("Не вдалося");
   await expect(push.locator("[name=messages]")).not.toBeChecked();
@@ -5995,12 +6023,30 @@ test("push categories save immediately, recover on failure and keep a subscripti
       { grades: false, homework, messages, timetable: false },
     ]),
   );
+  await expect(master).not.toBeChecked();
+  const checked = push.locator(".push-categories input:checked");
+  await change("Повідомлення");
+  await expect(master).toBeChecked();
+  await expect(checked).toHaveCount(1);
+  await expect(checked).toHaveAttribute("name", "messages");
+  await change("Повідомлення");
+  await expect(master).not.toBeChecked();
+  await master.click();
+  await expect(checked).toHaveCount(4);
+  await expect
+    .poll(() => page.evaluate(() => window.pushWrites.length))
+    .toBe(6);
+  await page.evaluate(() => window.failDisable());
+  await expect(master).not.toBeChecked();
+  await expect(checked).toHaveCount(0);
+  await master.click();
+  await expect(checked).toHaveCount(4);
   await master.click();
   await expect(master).not.toBeChecked();
   await expect(push.locator(".push-test")).toBeHidden();
-  await page.evaluate(() => window.failDisable());
-  await expect(master).toBeChecked();
-  await expect(push.getByRole("status")).toContainText("Не вдалося");
+  await expect(checked).toHaveCount(0);
+  await expect(push.getByRole("status")).toHaveText("Вимкнено");
+  expect(await page.evaluate(() => window.pushWrites.length)).toBe(8);
 });
 
 test("push restart shows confirmed categories while the new status is pending", async ({
@@ -6041,18 +6087,14 @@ test("push restart shows confirmed categories while the new status is pending", 
         await new Promise((resolve) => (window.finishTest = resolve));
         return Response.json({ scheduled: true, delaySeconds: 15 });
       }
-      if (path === "/api/push/disable") {
+      if (path === "/api/push/preferences") {
+        const { categories } = JSON.parse(options.body);
         await new Promise((resolve) => (window.finishDisable = resolve));
         return Response.json({
           available: true,
-          enabled: false,
-          publicKey: "AA",
-          categories: {
-            grades: true,
-            homework: true,
-            messages: true,
-            timetable: true,
-          },
+          enabled: true,
+          status: "paused",
+          categories,
         });
       }
       return original(path, options);
@@ -6095,4 +6137,127 @@ test("push restart shows confirmed categories while the new status is pending", 
   await expect(push.getByRole("status")).toHaveText("Вимикаємо…");
   await page.evaluate(() => window.finishDisable());
   await expect(push.getByRole("status")).toHaveText("Вимкнено");
+});
+
+test("new settings menu visits start at the top, retained pages keep their position", async ({
+  page,
+}, info) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "platform", { value: "MacIntel" });
+    Object.defineProperty(navigator, "maxTouchPoints", { value: 5 });
+    Object.defineProperty(navigator, "standalone", { value: true });
+  });
+  const headers = [];
+  page.on("request", (r) => {
+    if (new URL(r.url()).pathname === "/api/settings")
+      headers.push(r.headers()["x-vtoday-display"]);
+  });
+  await login(page, false);
+  await page.evaluate(() => window.vTodayAppearance.setLiquidGlass(true));
+  const open = (name) =>
+    page.getByRole("button", { name, exact: true }).first().click();
+  await open("Профіль");
+  await open("Налаштування SchoolToday+");
+  await open("Оформлення");
+  const scrolled = () => page.evaluate(() => document.body.scrollTop);
+  await page.locator(".accent-choices").first().waitFor();
+  await page.evaluate(() => (document.body.scrollTop = 180));
+  await expect.poll(scrolled).toBeGreaterThan(50);
+  const start = await scrolled();
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("vtoday-appearance-change")),
+  );
+  expect(await scrolled()).toBe(start);
+  await page.locator("#back").click();
+  await open("Оформлення");
+  await expect.poll(scrolled).toBe(0);
+  await page.locator("#back").click();
+  await open("Активні сеанси");
+  await expect.poll(() => headers.at(-1)).toBe("pwa-ipad");
+});
+
+test("first Push opt-in subscribes to exactly the chosen categories, pause keeps the binding", async ({
+  page,
+}, info) => {
+  await login(page, false);
+  await page.evaluate(() => {
+    const calls = (window.subscriptionCalls = []);
+    const reg = {
+      pushManager: {
+        subscribe: async () => {
+          calls.push("subscribe");
+          return {
+            toJSON: () => ({}),
+            unsubscribe: async () => calls.push("unsubscribe"),
+          };
+        },
+      },
+    };
+    Object.defineProperty(navigator, "standalone", { value: true });
+    Object.defineProperty(navigator, "serviceWorker", {
+      value: { ready: Promise.resolve(reg), getRegistration: async () => reg },
+    });
+    Object.defineProperty(window, "Notification", {
+      value: { permission: "granted" },
+    });
+    Object.defineProperty(window, "PushManager", { value: class {} });
+    const original = window.fetch;
+    const state = {
+      available: true,
+      enabled: false,
+      publicKey: "AA",
+      categories: {
+        grades: true,
+        homework: true,
+        messages: true,
+        timetable: true,
+      },
+    };
+    window.fetch = async (path, options) => {
+      if (path === "/api/push/status") return Response.json(state);
+      if (path === "/api/push/subscribe" || path === "/api/push/preferences") {
+        const { categories } = JSON.parse(options.body);
+        calls.push([path, categories]);
+        state.enabled = true;
+        state.categories = categories;
+        return Response.json(state);
+      }
+      if (path === "/api/push/disable") throw Error("Unexpected revocation");
+      return original(path, options);
+    };
+  });
+  for (const name of [
+    "Профіль",
+    "Налаштування SchoolToday+",
+    "Push-сповіщення",
+  ])
+    await page.getByRole("button", { name, exact: true }).first().click();
+  const push = page.locator(".push-settings");
+  const master = push.locator("[name=pushEnabled]");
+  await expect(master).toBeEnabled();
+  await expect(push.locator("input:checked")).toHaveCount(0);
+  const all = info.project.name.endsWith("desktop");
+  await (all ? master : push.locator("[name=homework]")).click();
+  await expect(master).toBeChecked();
+  await expect(push.getByRole("status")).toHaveText("Увімкнено");
+  await master.click();
+  await expect(push.getByRole("status")).toHaveText("Вимкнено");
+  await push.locator("[name=messages]").click();
+  await expect(push.getByRole("status")).toHaveText("Увімкнено");
+  await expect(master).toBeChecked();
+  const none = {
+    grades: false,
+    homework: false,
+    messages: false,
+    timetable: false,
+  };
+  expect(await page.evaluate(() => window.subscriptionCalls)).toEqual([
+    "subscribe",
+    [
+      "/api/push/subscribe",
+      { grades: all, homework: true, messages: all, timetable: all },
+    ],
+    ["/api/push/preferences", none],
+    ["/api/push/preferences", { ...none, messages: true }],
+  ]);
 });

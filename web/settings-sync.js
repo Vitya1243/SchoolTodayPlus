@@ -12,6 +12,7 @@ export function settingsChannel({
   let preview,
     confirmed,
     revision = 0,
+    selectionRevision = 0,
     reading,
     writing = false,
     error = "",
@@ -89,7 +90,11 @@ export function settingsChannel({
         if (!active()) return;
         rejected = true;
       }
-      for (const [k, v] of batch) if (pending.get(k) === v) pending.delete(k);
+      // A newer full selection supersedes even the unchanged fields of a
+      // failed request. Independent switches still roll back per field.
+      if (selectionRevision > token) rejected = false;
+      else
+        for (const [k, v] of batch) if (pending.get(k) === v) pending.delete(k);
       if (token !== revision && committed) {
         const saved = values(confirmed);
         for (const [k, v] of pending) if (saved[k] === v) pending.delete(k);
@@ -103,6 +108,18 @@ export function settingsChannel({
         return;
       }
     }
+  }
+  function enqueue(changes, replace) {
+    if (!active() || locked || !confirmed?.available) return;
+    revision++;
+    error = "";
+    if (replace) {
+      selectionRevision = revision;
+      pending.clear();
+    }
+    for (const [key, value] of Object.entries(changes)) pending.set(key, value);
+    publish();
+    void flush();
   }
   return {
     refresh,
@@ -119,13 +136,11 @@ export function settingsChannel({
       else if (preview) fn({ state: preview, selected: values(preview) });
       return refresh();
     },
+    changeMany(changes) {
+      enqueue(changes, true);
+    },
     change(key, value) {
-      if (!active() || locked || !confirmed?.available) return;
-      revision++;
-      error = "";
-      pending.set(key, value);
-      publish();
-      void flush();
+      enqueue({ [key]: value }, false);
     },
     replace(state) {
       if (!active() || writing) return;

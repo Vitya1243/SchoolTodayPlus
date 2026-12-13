@@ -272,7 +272,22 @@ try {
   const c = new Browser("192.0.2.3");
   await c.root();
   await c.login("alpha@example.invalid");
+  const tabletHeaders = {
+    "User-Agent":
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/26.2 Safari/605.1.15",
+    "X-vToday-Display": "pwa-ipad",
+  };
+  const tablet = (
+    await c.json("/api/settings", { headers: tabletHeaders })
+  ).data.sessions.find((s) => s.current);
+  assert.equal(tablet.device, "iPad");
+  assert.equal(tablet.launchMode, "pwa");
+  assert.equal(tablet.engine, "WebKit");
   const settingsA = (await a.json("/api/settings")).data;
+  assert.equal(
+    settingsA.sessions.find((s) => !s.current).browserVersion,
+    "26.2",
+  );
   assert.equal(settingsA.sessions.length, 2);
   assert.equal(settingsA.sessions.filter((s) => s.current).length, 1);
   assert.equal((await b.json("/api/settings")).data.sessions.length, 1);

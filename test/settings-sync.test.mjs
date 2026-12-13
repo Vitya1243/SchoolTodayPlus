@@ -111,3 +111,15 @@ test("an interrupted read and subscription operations do not restore an old bind
   await turn();
   assert.deepEqual(ui.at(-1).selected, { a: true, b: false });
 });
+test("a new category selection supersedes a failed pause as a whole", async () => {
+  const { store, writes, ui } = harness();
+  store.changeMany({ a: false, b: false });
+  store.changeMany({ a: true, b: false });
+  writes[0].reject(new Error("offline"));
+  await turn();
+  assert.deepEqual(writes[1].selected, { a: true, b: false });
+  writes[1].resolve(state(true, false));
+  await turn();
+  assert.equal(ui.at(-1).error, "");
+  assert.deepEqual(ui.at(-1).selected, { a: true, b: false });
+});

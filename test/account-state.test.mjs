@@ -121,3 +121,72 @@ test("calendar hides weekends by default without touching lessons and can expose
   assert.equal(calendarDays(model, false, "2026-10-17").length, 6);
   assert.equal(model.days[5].lessons.length, 1);
 });
+
+test("desktop iPad hints correct an existing session without changing identity or activity", async () => {
+  const f = fixture(),
+    id = "2".repeat(64);
+  const ua =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/26.1 Safari/605.1.15";
+  const base = deviceInfo(ua);
+  assert.equal(base.os, "macOS");
+  const metadata = requestMetadata({
+    headers: new Headers({ "User-Agent": ua, "X-vToday-Display": "pwa-ipad" }),
+  });
+  assert.equal(metadata.device, "iPad");
+  assert.equal(metadata.os, "iPadOS");
+  assert.equal(metadata.engine, "WebKit");
+  assert.equal(metadata.osVersion, "");
+  assert.equal(metadata.browserVersion, "26.1");
+  await f.state.call("register", {
+    id,
+    expires: 999999,
+    metadata: { device: "Комп’ютер", os: "macOS", city: "Test" },
+  });
+  f.setNow(3000);
+  await f.state.call("check", { id, metadata, background: true });
+  assert.equal(f.writes(), 1);
+  await f.state.call("check", { id, metadata });
+  await f.state.call("check", { id, metadata });
+  await f.state.call("check", { id, metadata: base });
+  assert.equal(f.writes(), 2);
+  const [s] = (await f.state.call("view", { id })).sessions;
+  assert.equal(s.device, "iPad");
+  assert.equal(s.launchMode, "pwa");
+  assert.equal(s.city, "Test");
+  assert.equal(s.expires, 999999);
+  assert.equal(s.lastActive, 1000);
+  assert.equal(s.id, id);
+  await f.state.call("check", { id, metadata: deviceInfo(ua, "browser-ipad") });
+  assert.equal(
+    (await f.state.call("view", { id })).sessions[0].launchMode,
+    "browser",
+  );
+});
+test("engine and versions distinguish frozen tokens, browser brands and platforms", () => {
+  const chrome = deviceInfo(
+    "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/140.0.0.0 Mobile Safari/537.36",
+    "browser-ipad",
+  );
+  assert.equal(chrome.engine, "Chromium / Blink");
+  assert.equal(chrome.browserVersion, "140");
+  assert.equal(chrome.osVersion, "");
+  assert.equal(chrome.device, "Телефон");
+  assert.equal(
+    deviceInfo("Android 15; Tablet Chrome/130.0.0.0").osVersion,
+    "15",
+  );
+  const ios = deviceInfo(
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 FxiOS/142.0 Mobile/15 Safari/605.1.15",
+    "pwa",
+  );
+  assert.equal(ios.engine, "WebKit");
+  assert.equal(ios.osVersion, "");
+  assert.equal(ios.browser, "Firefox");
+  assert.equal(
+    deviceInfo("Mozilla/5.0 (Windows NT 10.0) Gecko/20100101 Firefox/135.0")
+      .engine,
+    "Gecko",
+  );
+  assert.equal(deviceInfo("unknown", "forged").launchMode, "");
+  assert.equal(deviceInfo().browserVersion, "");
+});
