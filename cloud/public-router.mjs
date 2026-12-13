@@ -45,6 +45,7 @@ const staticPaths = new Set([
   "/personal-model.js",
   "/settings.js",
   "/settings-controls.js",
+  "/onboarding.js",
   "/settings-sync.js",
   "/diary-weeks.js",
   "/appearance.js",

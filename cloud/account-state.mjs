@@ -7,7 +7,7 @@ const clean = (s, max = 100) =>
     .slice(0, max);
 // Only coarse, display-only hints cross the Worker boundary. No device
 // identity or session authorization is derived from the reported platform.
-const deviceFields = [
+export const deviceFields = [
   "device",
   "os",
   "browser",
@@ -16,6 +16,17 @@ const deviceFields = [
   "browserVersion",
   "osVersion",
 ];
+export function deviceMetadata(metadata) {
+  const defaults = deviceInfo();
+  return Object.fromEntries(
+    deviceFields.map((key) => [key, clean(metadata?.[key] || defaults[key])]),
+  );
+}
+export function deviceUpdate(metadata, background) {
+  if (background || !["pwa", "browser"].includes(metadata?.launchMode))
+    return null;
+  return deviceMetadata(metadata);
+}
 const locationFields = [
   "city",
   "country",
@@ -161,17 +172,14 @@ export class AccountState {
             if (live[i].deviceKey === data.deviceKey) live.splice(i, 1);
         if (live.length >= 50)
           live.sort((a, b) => a.lastActive - b.lastActive).shift();
-        const defaults = deviceInfo();
         live.push({
           id: data.id,
           deviceKey: /^[a-f0-9]{64}$/.test(data.deviceKey || "")
             ? data.deviceKey
             : undefined,
+          ...deviceMetadata(data.metadata),
           ...Object.fromEntries(
-            [...deviceFields, ...locationFields].map((k) => [
-              k,
-              clean(data.metadata?.[k] || defaults[k]),
-            ]),
+            locationFields.map((k) => [k, clean(data.metadata?.[k])]),
           ),
           metadataPending: !data.metadata?.device,
           created: now,
@@ -198,9 +206,9 @@ export class AccountState {
       // A legacy request without display hints must not undo an iPad
       // correction. Refresh changed device fields even inside the heartbeat
       // throttle, independently of login, expiry and last-active timestamps.
+      const next = deviceUpdate(metadata, data.background);
       const update =
-        metadata?.launchMode &&
-        deviceFields.some((key) => clean(metadata[key]) !== (own[key] || ""));
+        next && deviceFields.some((key) => next[key] !== (own[key] || ""));
       const touch =
         now - own.lastActive >= 300_000 || fill || bindDevice || renew;
       if (!data.background && (touch || update)) {
@@ -210,7 +218,7 @@ export class AccountState {
           if (bindDevice) own.deviceKey = data.deviceKey;
         }
         if (fill || update) {
-          for (const key of deviceFields) own[key] = clean(metadata[key]);
+          Object.assign(own, next || deviceMetadata(metadata));
           if (fill)
             for (const key of locationFields) own[key] = clean(metadata[key]);
           own.metadataPending = false;

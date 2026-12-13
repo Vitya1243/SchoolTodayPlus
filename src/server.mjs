@@ -94,6 +94,7 @@ export async function createApplication({
     ["/personal-model.js", "personal-model.js"],
     ["/settings.js", "settings.js"],
     ["/settings-controls.js", "settings-controls.js"],
+    ["/onboarding.js", "onboarding.js"],
     ["/settings-sync.js", "settings-sync.js"],
     ["/diary-weeks.js", "diary-weeks.js"],
     ["/appearance.js", "appearance.js"],
@@ -101,6 +102,8 @@ export async function createApplication({
     ["/style.css", "style.css"],
     ["/glass.css", "glass.css"],
     ["/admin.js", "admin.js"],
+    ["/nav-gesture.js", "nav-gesture.js"],
+    ["/confirmation-preference.js", "confirmation-preference.js"],
     ["/laboratory.js", "laboratory.js"],
     ["/laboratory-editor.js", "laboratory-editor.js"],
     ["/activity.js", "activity.js"],
@@ -399,7 +402,11 @@ export async function createApplication({
           }
           const result = await s.client.login(data);
           if (result.authenticated) await sessions.identify(s);
-          return json(res, 200, sessions.view(s), {
+          const view = sessions.view(s);
+          // Only the original successful login may offer the introduction.
+          if (result.authenticated && s.firstLogin) view.firstLogin = true;
+          delete s.firstLogin;
+          return json(res, 200, view, {
             "Set-Cookie": sessionCookie(s),
           });
         } finally {

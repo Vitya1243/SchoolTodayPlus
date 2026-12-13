@@ -85,60 +85,64 @@ function gradeBadge(grade, activate) {
 }
 export function refreshHomeworkUI(root, actions) {
   for (const toggle of root.querySelectorAll(".homework-toggle")) {
+    if (!toggle.homeworkRef) continue;
     const state = actions.homeworkState?.(toggle.homeworkRef) || {};
-    const enabled = state.enabled !== false;
-    toggle.hidden = !enabled;
-    const wasDone = toggle.getAttribute("aria-pressed");
-    if (enabled && wasDone !== null && wasDone !== String(!!state.done)) {
-      const check = toggle.firstElementChild;
-      if (
-        check?.animate &&
-        !globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches
-      ) {
-        toggle.homeworkMotion?.cancel();
-        toggle.homeworkMotion = check.animate(
-          state.done
-            ? [
-                { transform: "scale(.76)" },
-                { transform: "scale(1.15)", offset: 0.53 },
-                { transform: "scale(1)" },
-              ]
-            : [
-                { transform: "scale(1)" },
-                { transform: "scale(.84)", offset: 0.45 },
-                { transform: "scale(1)" },
-              ],
-          {
-            duration: state.done ? 300 : 230,
-            easing: "cubic-bezier(.25,.7,.28,1)",
-          },
-        );
-        toggle.homeworkMotion.finished.catch(() => {});
-      }
-    }
-    toggle.setAttribute("aria-pressed", String(!!state.done));
-    const homeworkLabel =
-      toggle.homeworkDirection === "next"
-        ? "ДЗ на наступний урок"
-        : toggle.homeworkDirection === "current"
-          ? "ДЗ на поточний урок"
-          : "ДЗ";
-    toggle.setAttribute(
-      "aria-label",
-      `Позначити ${homeworkLabel} ${state.done ? "невиконаним" : "виконаним"}`,
-    );
-    toggle.title = state.pending
-      ? "Збережено на пристрої, очікує синхронізації"
-      : state.done
-        ? "ДЗ виконано"
-        : "Позначити ДЗ виконаним";
-    toggle
-      .closest(".homework-part,.lesson-homework")
-      .classList.toggle("homework-completed", enabled && !!state.done);
-    toggle
-      .closest(".homework-part,.lesson-homework")
-      .classList.toggle("homework-checkable", enabled);
+    renderHomeworkToggle(toggle, state);
   }
+}
+export function renderHomeworkToggle(toggle, state) {
+  const enabled = state.enabled !== false;
+  toggle.hidden = !enabled;
+  const wasDone = toggle.getAttribute("aria-pressed");
+  if (enabled && wasDone !== null && wasDone !== String(!!state.done)) {
+    const check = toggle.firstElementChild;
+    if (
+      check?.animate &&
+      !globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches
+    ) {
+      toggle.homeworkMotion?.cancel();
+      toggle.homeworkMotion = check.animate(
+        state.done
+          ? [
+              { transform: "scale(.76)" },
+              { transform: "scale(1.15)", offset: 0.53 },
+              { transform: "scale(1)" },
+            ]
+          : [
+              { transform: "scale(1)" },
+              { transform: "scale(.84)", offset: 0.45 },
+              { transform: "scale(1)" },
+            ],
+        {
+          duration: state.done ? 300 : 230,
+          easing: "cubic-bezier(.25,.7,.28,1)",
+        },
+      );
+      toggle.homeworkMotion.finished.catch(() => {});
+    }
+  }
+  toggle.setAttribute("aria-pressed", String(!!state.done));
+  const homeworkLabel =
+    toggle.homeworkDirection === "next"
+      ? "ДЗ на наступний урок"
+      : toggle.homeworkDirection === "current"
+        ? "ДЗ на поточний урок"
+        : "ДЗ";
+  toggle.setAttribute(
+    "aria-label",
+    `Позначити ${homeworkLabel} ${state.done ? "невиконаним" : "виконаним"}`,
+  );
+  toggle.title = state.pending
+    ? "Збережено на пристрої, очікує синхронізації"
+    : state.done
+      ? "ДЗ виконано"
+      : "Позначити ДЗ виконаним";
+  toggle
+    .closest(".homework-part,.lesson-homework")
+    .classList.toggle("homework-completed", enabled && !!state.done);
+  toggle
+    .closest(".homework-part,.lesson-homework")
+    .classList.toggle("homework-checkable", enabled);
 }
 function attendanceBadge(attendance) {
   if (!attendance || !["present", "absent", "late"].includes(attendance.status))

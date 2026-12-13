@@ -113,3 +113,67 @@ export function styleAction(node, symbol) {
   if (symbol) node.prepend(icon(symbol));
   return node;
 }
+
+const sessionIcon = (device) => {
+  if (device === "iPhone" || device === "Телефон") return "smartphone";
+  if (device === "iPad" || device === "Планшет") return "tablet";
+  return device === "Комп’ютер" ? "computer" : "devices";
+};
+const place = (s) =>
+  [s.city, s.country].filter(Boolean).join(", ") || "Місце невідоме";
+export function deviceCard(
+  s,
+  extra,
+  { active = s.current, subtitle = "" } = {},
+) {
+  const card = el("details", undefined, "managed-session");
+  const title = el("summary");
+  const copy = el("span", undefined, "session-heading");
+  copy.append(
+    el("strong", s.device + " · " + s.browser),
+    el("small", place(s)),
+  );
+  if (subtitle) copy.append(el("small", subtitle));
+  else if (s.current)
+    copy.append(el("small", "Цей пристрій", "current-session"));
+
+  title.append(
+    settingIcon(sessionIcon(s.device), active ? "green" : "blue"),
+    copy,
+    icon("next"),
+  );
+  const fields = el("dl", undefined, "session-details");
+  for (const [label, value] of [
+    ["Система", [s.os, s.osVersion].filter(Boolean).join(" ")],
+    ["Браузер", s.browserVersion && [s.browser, s.browserVersion].join(" ")],
+    ["Рушій", s.engine],
+    [
+      "Запуск",
+      s.launchMode === "pwa"
+        ? "Встановлена PWA"
+        : s.launchMode === "browser"
+          ? "У браузері"
+          : "",
+    ],
+    ...extra,
+  ])
+    if (value) fields.append(el("dt", label), el("dd", value));
+  const body = el("div", undefined, "session-body");
+  body.append(fields);
+  card.append(title, body);
+  title.setAttribute("aria-expanded", "false");
+  let expanded = false;
+  title.addEventListener("click", (event) => {
+    event.preventDefault();
+    expanded = !expanded;
+    if (!card.open) {
+      body.hidden = true;
+      card.open = true;
+    }
+    title.setAttribute("aria-expanded", String(expanded));
+    revealPanel(body, expanded, () => {
+      card.open = expanded;
+    });
+  });
+  return { card, body };
+}

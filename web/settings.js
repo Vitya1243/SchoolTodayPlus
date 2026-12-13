@@ -1,4 +1,5 @@
 import {
+  deviceCard,
   settingsGroup,
   settingIcon,
   settingSwitch,
@@ -105,6 +106,15 @@ export function settingsMenu(actions) {
     }
     list.append(group);
   }
+  const guide = button("", actions.onboarding, "menu-row");
+  guide.append(
+    settingIcon("star", "blue"),
+    el("span", "Знайомство зі SchoolToday+", "pref-name"),
+    icon("next"),
+  );
+  const help = settingsGroup("Довідка");
+  help.lastElementChild.append(guide);
+  list.append(help);
   list.refresh = () => values.forEach((fn) => fn());
   list.refresh();
   return list;
@@ -125,7 +135,7 @@ function navigationPreview(style) {
     demo.append(icon(name));
   return demo;
 }
-function lessonPreview() {
+export function lessonPreview() {
   const box = el("div", undefined, "pref-example daybook-view");
   box.setAttribute("aria-label", "Приклад картки уроку");
   const card = el("div", undefined, "lesson-card");
@@ -218,7 +228,7 @@ function selectSwatch(choices, index) {
   }
   choices.classList.toggle("custom-picked", index < 0);
 }
-function accentPicker(root) {
+export function accentPicker(root, presetsOnly = false) {
   const appearance = window.vTodayAppearance;
   if (!appearance) return;
   const field = el("fieldset", undefined, "accent-picker");
@@ -250,6 +260,27 @@ function accentPicker(root) {
     option.setAttribute("aria-label", preset.label);
     option.append(swatch);
     choices.append(option);
+  }
+  function refreshPalette() {
+    const value = appearance.accent();
+    selectSwatch(
+      choices,
+      appearance.accents.findIndex((p) => p.id === value),
+    );
+    for (const mode of ["light", "dark"]) {
+      const colors = appearance.previewPalette?.(mode);
+      if (colors)
+        for (const [key, color] of Object.entries(colors))
+          root.style.setProperty("--preview-" + mode + "-" + key, color);
+    }
+  }
+  if (presetsOnly) {
+    observeAppearance();
+    field.append(choices, status);
+    root.append(field);
+    root.refreshAppearance = refreshPalette;
+    refreshPalette();
+    return;
   }
   const customList = el("div", undefined, "accent-custom-list");
   const rows = new Map();
@@ -329,17 +360,7 @@ function accentPicker(root) {
   );
   root.append(field);
   root.refreshAppearance = () => {
-    const value = appearance.accent();
-    selectSwatch(
-      choices,
-      appearance.accents.findIndex((p) => p.id === value),
-    );
-    for (const mode of ["light", "dark"]) {
-      const colors = appearance.previewPalette?.(mode);
-      if (colors)
-        for (const [key, color] of Object.entries(colors))
-          root.style.setProperty("--preview-" + mode + "-" + key, color);
-    }
+    refreshPalette();
     const colors = appearance.customColors(),
       ids = new Set(colors.map((item) => item.id));
     for (const [id, row] of rows) {
@@ -366,7 +387,7 @@ function accentPicker(root) {
         index === 0 ? "Власний колір" : "Власний колір " + (index + 1);
       row.name.textContent = label;
       row.hex.textContent = item.color.toUpperCase();
-      const selected = value === "custom:" + item.id;
+      const selected = appearance.accent() === "custom:" + item.id;
       row.node.classList.toggle("selected", selected);
       row.select.setAttribute("aria-pressed", String(selected));
       row.editor.setAttribute("aria-label", "Змінити " + label.toLowerCase());
@@ -663,6 +684,50 @@ function resetAppearanceButton(root, actions) {
   section.append(styleAction(reset, "refresh"), status);
   root.append(section);
 }
+export function themeChoices() {
+  const appearance = window.vTodayAppearance;
+  const theme = settingChoices(
+    "themeMode",
+    "Тема",
+    themes,
+    () => appearance.mode(),
+    (v) => appearance.setMode(v),
+    themePreview,
+  );
+  return theme;
+}
+export function scaleChoices() {
+  const appearance = window.vTodayAppearance;
+  const scale = settingChoices(
+    "diaryScale",
+    "Масштаб карток",
+    [70, 80, 85, 90, 100, 110].map((n) => [String(n), n + "%"]),
+    () => appearance.diaryScale(),
+    (v) => appearance.setDiaryScale(v),
+  );
+  return scale;
+}
+export function glassToggle() {
+  const appearance = window.vTodayAppearance;
+  const { row: glassLabel, control: glassSwitch } = settingSwitch(
+    "liquidGlass",
+    "Liquid Glass",
+    appearance.liquidGlass(),
+  );
+  glassLabel.classList.add("liquid-setting");
+  glassLabel.firstElementChild.append(
+    el("small", "Заломлення, відблиски й пружність", "muted"),
+  );
+  const glassStatus = el("p", "", "muted settings-note");
+  glassStatus.setAttribute("role", "status");
+  glassSwitch.addEventListener("change", () => {
+    const saved = window.vTodayAppearance?.setLiquidGlass(glassSwitch.checked);
+    glassStatus.textContent = saved
+      ? ""
+      : "Застосовано. Браузер заборонив збереження — вибір діятиме до закриття застосунку.";
+  });
+  return { glassLabel, glassSwitch, glassStatus };
+}
 export function renderSettings(id, actions) {
   observeAppearance();
   const root = el("div", undefined, "settings-view");
@@ -701,15 +766,7 @@ export function renderSettings(id, actions) {
       status,
     );
   } else if (id === "settings-appearance") {
-    const appearance = window.vTodayAppearance;
-    const theme = settingChoices(
-      "themeMode",
-      "Тема",
-      themes,
-      () => appearance.mode(),
-      (v) => appearance.setMode(v),
-      themePreview,
-    );
+    const theme = themeChoices();
     const nav = settingChoices(
       "navigationStyle",
       "Нижня навігація",
@@ -730,25 +787,7 @@ export function renderSettings(id, actions) {
     accentPicker(root);
     backgroundPicker(root);
     root.append(nav.field);
-    const { row: glassLabel, control: glassSwitch } = settingSwitch(
-      "liquidGlass",
-      "Liquid Glass",
-      appearance.liquidGlass(),
-    );
-    glassLabel.classList.add("liquid-setting");
-    glassLabel.firstElementChild.append(
-      el("small", "Заломлення, відблиски й пружність", "muted"),
-    );
-    const glassStatus = el("p", "", "muted settings-note");
-    glassStatus.setAttribute("role", "status");
-    glassSwitch.addEventListener("change", () => {
-      const saved = window.vTodayAppearance?.setLiquidGlass(
-        glassSwitch.checked,
-      );
-      glassStatus.textContent = saved
-        ? ""
-        : "Застосовано. Браузер заборонив збереження — вибір діятиме до закриття застосунку.";
-    });
+    const { glassLabel, glassSwitch, glassStatus } = glassToggle();
     root.append(
       glassLabel,
       glassControls(root, glassSwitch, glassStatus),
@@ -756,14 +795,7 @@ export function renderSettings(id, actions) {
     );
     resetAppearanceButton(root, actions);
   } else if (id === "settings-calendar") {
-    const appearance = window.vTodayAppearance;
-    const scale = settingChoices(
-      "diaryScale",
-      "Масштаб карток",
-      [70, 80, 85, 90, 100, 110].map((n) => [String(n), n + "%"]),
-      () => appearance.diaryScale(),
-      (v) => appearance.setDiaryScale(v),
-    );
+    const scale = scaleChoices();
     root.refreshAppearance = scale.refresh;
     scale.field.append(lessonPreview());
     const group = settingsGroup("Календар і домашні завдання");
@@ -816,13 +848,6 @@ const when = (n) =>
         minute: "2-digit",
       })
     : "Невідомо";
-const sessionIcon = (device) => {
-  if (device === "iPhone" || device === "Телефон") return "smartphone";
-  if (device === "iPad" || device === "Планшет") return "tablet";
-  return device === "Комп’ютер" ? "computer" : "devices";
-};
-const place = (s) =>
-  [s.city, s.country].filter(Boolean).join(", ") || "Місце невідоме";
 export async function mountSettings(root, api, { calendar, onLogout }) {
   const id = root.dataset.settings;
   root.refreshAppearance?.();
@@ -873,62 +898,19 @@ export async function mountSettings(root, api, { calendar, onLogout }) {
         (a, b) =>
           Number(b.current) - Number(a.current) || b.lastActive - a.lastActive,
       )) {
-        const card = el("details", undefined, "managed-session");
-        const title = el("summary");
-        const copy = el("span", undefined, "session-heading");
-        copy.append(
-          el("strong", s.device + " · " + s.browser),
-          el("small", place(s)),
-        );
-        if (s.current)
-          copy.append(el("small", "Цей пристрій", "current-session"));
-        else copy.append(el("small", when(s.lastActive)));
-        title.append(
-          settingIcon(sessionIcon(s.device), s.current ? "green" : "blue"),
-          copy,
-          icon("next"),
-        );
-        const fields = el("dl", undefined, "session-details");
-        for (const [label, value] of [
-          ["Система", [s.os, s.osVersion].filter(Boolean).join(" ")],
+        const { card, body } = deviceCard(
+          s,
           [
-            "Браузер",
-            s.browserVersion && [s.browser, s.browserVersion].join(" "),
+            ["Активність", when(s.lastActive)],
+            [s.migrated ? "Додано до списку" : "Вхід", when(s.created)],
+            ["Сеанс дійсний до", when(s.expires)],
+            ["Регіон", s.region],
+            ["Часовий пояс мережі", s.timezone],
+            ["Мережа", s.network],
+            ["Вузол Cloudflare", s.colo],
           ],
-          ["Рушій", s.engine],
-          [
-            "Запуск",
-            s.launchMode === "pwa"
-              ? "Встановлена PWA"
-              : s.launchMode === "browser"
-                ? "У браузері"
-                : "",
-          ],
-          ["Активність", when(s.lastActive)],
-          [s.migrated ? "Додано до списку" : "Вхід", when(s.created)],
-          ["Сеанс дійсний до", when(s.expires)],
-          ["Регіон", s.region],
-          ["Часовий пояс мережі", s.timezone],
-          ["Мережа", s.network],
-          ["Вузол Cloudflare", s.colo],
-        ])
-          if (value) fields.append(el("dt", label), el("dd", value));
-        const body = el("div", undefined, "session-body");
-        body.append(fields);
-        card.append(title, body);
-        let expanded = false;
-        title.addEventListener("click", (event) => {
-          event.preventDefault();
-          expanded = !expanded;
-          if (!card.open) {
-            body.hidden = true;
-            card.open = true;
-          }
-          title.setAttribute("aria-expanded", String(expanded));
-          revealPanel(body, expanded, () => {
-            card.open = expanded;
-          });
-        });
+          { subtitle: s.current ? "" : when(s.lastActive) },
+        );
         const revoke = button(
           s.current ? "Вийти на цьому пристрої" : "Завершити сеанс",
           () => {

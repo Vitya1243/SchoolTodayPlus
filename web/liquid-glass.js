@@ -11,7 +11,7 @@ import {
 
 const namespace = "http://www.w3.org/2000/svg";
 const modalSelector =
-  "dialog[open]:not(.attachment-viewer, .lab-overlay:not(.lab-sheet))";
+  "dialog[open]:not(#onboarding, .attachment-viewer, .lab-overlay:not(.lab-sheet))";
 const primarySelector =
   "#navigation, .diary-top, .chat-input-field, " + compactSelector;
 const capsuleSelector = ".nav-lens";
@@ -453,6 +453,7 @@ function mount(native, mirror, tuning, motion) {
     nearby = new Set(),
     revisions = new WeakMap();
   let targets = [],
+    sceneRoot = shell,
     dock,
     dockButtons = [],
     sources = new Map(),
@@ -522,15 +523,22 @@ function mount(native, mirror, tuning, motion) {
 
   function refresh() {
     const front = [...document.querySelectorAll("dialog[open]")].at(-1);
-    const next = front
-      ? front.matches(modalSelector)
-        ? [front, ...front.querySelectorAll(compactSelector)]
-        : []
-      : [
-          ...document.querySelectorAll(
-            mirror ? opticalSelector : primarySelector,
-          ),
-        ];
+    // The full-screen guide replaces the scene behind its small sample.
+    // Never mirror the authenticated workspace into the preview.
+    const guide = front?.id === "onboarding";
+    const preview = guide && front.querySelector(".intro-scene");
+    sceneRoot = preview || shell;
+    const next = guide
+      ? [...front.querySelectorAll(compactSelector)]
+      : front
+        ? front.matches(modalSelector)
+          ? [front, ...front.querySelectorAll(compactSelector)]
+          : []
+        : [
+            ...document.querySelectorAll(
+              mirror ? opticalSelector : primarySelector,
+            ),
+          ];
     for (const target of targets)
       if (!next.includes(target)) resize.unobserve(target);
     for (const target of next)
@@ -543,8 +551,11 @@ function mount(native, mirror, tuning, motion) {
     if (!intersect) return;
     chat = view.querySelector(".chat-history");
     chatContent = chat?.querySelector(".chat-stream");
-    const fresh =
-      !native || capsuleActive
+    const fresh = guide
+      ? preview && !native
+        ? glassSources(preview, next)
+        : new Map()
+      : !native || capsuleActive
         ? glassSources(
             shell,
             shell.querySelectorAll(opticalSelector + ", .app-header, dialog"),
@@ -762,7 +773,7 @@ function mount(native, mirror, tuning, motion) {
         }
         updateGlassMirror(
           pane,
-          shell,
+          sceneRoot,
           profile === "capsule" ? [...pieces, ...dockPieces] : pieces,
           box,
           revisions,
@@ -962,7 +973,7 @@ function mount(native, mirror, tuning, motion) {
   const dialogs = new MutationObserver(reset);
   dialogs.observe(document.body, {
     attributes: true,
-    attributeFilter: ["open", "data-motion"],
+    attributeFilter: ["open", "data-motion", "data-step"],
     subtree: true,
   });
   // The drag callback already runs in rAF. Sampling its transform from a

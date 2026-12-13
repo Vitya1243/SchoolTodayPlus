@@ -286,3 +286,33 @@
       color 120ms ease;
   }
 }
+.admin-view .admin-devices {
+  max-width: none;
+  margin: 14px 0;
+}
+.admin-devices .managed-sessions {
+  background: var(--bg);
+}
+.admin-devices .managed-session {
+  margin: 0;
+  line-height: 1.4;
+}
+.admin-devices .admin-history > summary {
+  padding: 9px 0;
+  font-weight: 550;
+}
+.admin-devices .admin-history .managed-session {
+  background: var(--bg);
+  border-radius: 14px;
+  margin-top: 5px;
+}
+.admin-devices .session-body {
+  padding-bottom: 9px;
+}
+.admin-devices .admin-device {
+  border-top: 1px solid var(--line);
+  border-bottom: none;
+}
+.admin-devices .session-body .admin-history {
+  margin: 0;
+}

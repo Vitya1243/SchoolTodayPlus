@@ -373,7 +373,9 @@ export class PublicSessions extends CloudSessions {
         "admin-device-v1",
         s.identityEmail + "|" + (this.requestMetadata?.browserKey || s.id),
       );
-      s.adminAuthority = await this.adminCall(s, "enroll");
+      const { firstLogin, ...authority } = await this.adminCall(s, "enroll");
+      s.firstLogin = firstLogin;
+      s.adminAuthority = authority;
     }
   }
   async expire(s, reason = "source-expired") {

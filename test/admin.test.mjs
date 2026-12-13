@@ -349,3 +349,60 @@ test("legacy source deadlines remain unverified until foreground confirmation an
   );
   f.db.close();
 });
+
+test("enrollment offers the guide once and display hints refresh only the verified device", () => {
+  const { state, db, owner, user, options, sql } = fixture();
+  const newcomer = {
+    ...user,
+    email: "new@example.invalid",
+    session: "8".repeat(64),
+    device: "7".repeat(64),
+  };
+  assert.equal(state.enroll(newcomer).firstLogin, true);
+  assert.equal(
+    state.enroll({ ...newcomer, session: "9".repeat(64) }).firstLogin,
+    false,
+  );
+  const get = () => state.admin(owner, "user", { id: state.key(user.email) });
+  const first = get();
+  const metadata = {
+    device: "iPad",
+    os: "iPadOS",
+    browser: "Safari",
+    engine: "WebKit",
+    browserVersion: "27.0",
+    launchMode: "pwa",
+    city: "Unrelated",
+  };
+  state.check({ ...user, metadata, background: true });
+  assert.deepEqual(get(), first);
+  state.check({ ...user, device: owner.device, metadata });
+  const updated = get();
+  assert.equal(updated.devices.length, 1);
+  assert.equal(updated.devices[0].city, first.devices[0].city);
+  assert.equal(updated.devices[0].engine, "WebKit");
+  assert.equal(updated.devices[0].device, "iPad");
+  assert.equal(updated.devices[0].launchMode, "pwa");
+  assert.equal(updated.devices[0].browserVersion, "27.0");
+  assert.equal(updated.sessions[0].id, first.sessions[0].id);
+  assert.equal(updated.sessions[0].device_id, updated.devices[0].id);
+  assert.deepEqual(updated.series, first.series);
+  assert.equal(
+    state.admin(owner, "user", { id: state.key(owner.email) }).devices[0]
+      .device,
+    "iPhone",
+  );
+  const changes = () => db.prepare("SELECT total_changes() AS n").get().n;
+  const n = changes();
+  state.check({ ...user, metadata });
+  state.check(user);
+  assert.equal(changes(), n);
+  for (const field of ["osVersion", "browserVersion", "launchMode", "engine"])
+    db.exec("ALTER TABLE devices DROP COLUMN " + field);
+  const upgraded = new AdminState(sql, options);
+  upgraded.check({ ...user, metadata });
+  assert.deepEqual(
+    upgraded.admin(owner, "user", { id: state.key(user.email) }),
+    updated,
+  );
+});

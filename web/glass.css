@@ -296,6 +296,7 @@
 
 :root[data-liquid]
   :is(#lesson-sheet, dialog)[open]:not(
+    :where(#onboarding),
     .attachment-viewer,
     .lab-overlay:not(.lab-sheet)
   ) {
@@ -428,7 +429,11 @@
       :is(.app-header :is(.section-title, .icon-button), button.glass-control),
       .diary-top,
       .other-ui .chat-input-field,
-      dialog[open]:not(.attachment-viewer, .lab-overlay:not(.lab-sheet))
+      dialog[open]:not(
+          :where(#onboarding),
+          .attachment-viewer,
+          .lab-overlay:not(.lab-sheet)
+        )
     ) {
     -webkit-backdrop-filter: blur(var(--glass-blur, 0.8px));
     backdrop-filter: blur(var(--glass-blur, 0.8px));

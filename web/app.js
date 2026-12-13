@@ -1,3 +1,4 @@
+import { openOnboarding } from "./onboarding.js";
 import { recipientValues, teacherRecipient } from "./recipients.js";
 import {
   importantConfirmationsEnabled,
@@ -933,6 +934,8 @@ function restorePrivacyTransition() {
   } catch {}
 }
 async function showSession() {
+  if (!session.authenticated || authenticatedScope !== session.cacheScope)
+    document.getElementById("onboarding")?.close();
   if (!session.authenticated) clearLaboratoryReads(session);
   document.documentElement.classList.remove("chat-screen");
   clearTimeout(backgroundTimer);
@@ -1098,6 +1101,10 @@ async function showSession() {
         view.removeEventListener("animationend", clearArrival);
       }
       view.addEventListener("animationend", clearArrival);
+    }
+    if (session.firstLogin) {
+      delete session.firstLogin;
+      openOnboarding();
     }
     if (!current && !pendingTabIntent) await navigateLaunch();
     if (pendingPush) await consumePushLaunch();
@@ -2767,6 +2774,7 @@ const actions = {
     const index = model.weeks.findIndex((w) => w.value === model.selectedWeek);
     changeDiaryWeek(model.weeks[index + direction], { edgeDay });
   },
+  onboarding: openOnboarding,
   settings: (id) =>
     navigate(
       { type: "local", id, primary: "profile" },

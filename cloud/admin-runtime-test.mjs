@@ -134,7 +134,18 @@ try {
     "ordinary user earns no admin role",
   );
   await login(delegate, "gamma@example.invalid");
-  await login(second, "beta@example.invalid");
+  check(
+    r.value.firstLogin === true,
+    "first successful login offers onboarding",
+  );
+  check(
+    !(await user.call("/api/session")).value.firstLogin,
+    "session restore skips onboarding",
+  );
+  check(
+    !(await login(second, "beta@example.invalid")).value.firstLogin,
+    "existing account on another device skips onboarding",
+  );
   for (const action of [
     "overview",
     "users",

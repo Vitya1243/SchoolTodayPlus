@@ -165,6 +165,7 @@ export class Sessions {
       s.authenticated = false;
       throw new AppError("different-account-not-configured", 403);
     }
+    s.firstLogin = !binding;
     if (!binding) await this.vault.set("account-binding", { pupil: pupilId });
   }
   view(s) {

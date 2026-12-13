@@ -1,3 +1,4 @@
+import { deviceCard } from "./settings-controls.js";
 import { importantConfirmationsEnabled } from "./confirmation-preference.js";
 import { el, button, icon } from "./ui.js";
 
@@ -467,97 +468,7 @@ export async function mountAdmin(root, api, session) {
       );
     }
     series(pane, data.series, "Запуски користувача");
-    const connected = data.devices.filter(
-      (d) => !u.blocked && d.active_sessions > 0,
-    );
-    const devices = card("Підключені пристрої · " + connected.length);
-    const deviceHistory = el("details"),
-      oldDevices = card("Попередні браузерні середовища");
-    deviceHistory.append(
-      el(
-        "summary",
-        "Історія пристроїв · " + (data.devices.length - connected.length),
-      ),
-    );
-    for (const d of data.devices) {
-      const row = el("div", undefined, "admin-device");
-      row.append(
-        el("strong", [d.device, d.os, d.browser].filter(Boolean).join(" · ")),
-        note(
-          [d.city, d.country].filter(Boolean).join(", ") || "Місце невідоме",
-        ),
-        note(
-          "Перший вхід: " +
-            times(d.first_seen) +
-            " · Активність: " +
-            times(d.last_seen),
-        ),
-      );
-      (connected.includes(d) ? devices : oldDevices).append(row);
-    }
-    if (!connected.length)
-      devices.append(note("Немає підтверджених активних сеансів."));
-    pane.append(devices);
-    if (oldDevices.children.length > 1) {
-      deviceHistory.append(oldDevices);
-      pane.append(deviceHistory);
-    }
-    const sessions = card(
-      "Активні сеанси · " + data.sessions.filter((s) => s.active).length,
-    );
-    const history = el("details"),
-      oldSessions = card("Завершені сеанси та історія входів");
-    history.append(
-      el(
-        "summary",
-        "Історія входів · " + data.sessions.filter((s) => !s.active).length,
-      ),
-    );
-    for (const s of data.sessions) {
-      const row = el("div", undefined, "admin-device");
-      row.append(
-        el(
-          "strong",
-          [s.device, s.browser].filter(Boolean).join(" · ") +
-            " · " +
-            (s.active
-              ? "Активний"
-              : s.paused
-                ? "Призупинений блокуванням"
-                : s.requiresSourceCheck
-                  ? "Потребує перевірки School Today"
-                  : !s.ended && s.expires <= Date.now()
-                    ? "Строк дії минув"
-                    : "Завершений"),
-        ),
-        note(
-          "Вхід: " + times(s.created) + " · Активність: " + times(s.last_seen),
-        ),
-        note("Дійсний до: " + times(s.expires)),
-      );
-      if (s.ended) row.append(note("Завершено: " + times(s.ended)));
-      const reason = {
-        replaced: "Повторний вхід на цьому пристрої",
-        logout: "Вихід із застосунку",
-        revoked: "Доступ відкликано",
-        expired: "Завершився строк неактивності",
-        "source-expired": "School Today потребує нового входу",
-        "session-expired": "School Today потребує нового входу",
-        "source-account-changed": "School Today повернув інший акаунт",
-      }[s.end_reason];
-      if (reason) row.append(note(reason));
-      (s.active ? sessions : oldSessions).append(row);
-    }
-    if (!data.sessions.some((s) => s.active))
-      sessions.append(note("Активних сеансів немає."));
-    if (oldSessions.children.length > 1) history.append(oldSessions);
-    pane.append(
-      sessions,
-      ...(oldSessions.children.length > 1 ? [history] : []),
-      note(
-        "Місце за IP приблизне. Старі сеанси без актуальних даних не вважаються активними: стан уточниться, коли цей браузер відкриє застосунок. Сирі IP, паролі та cookies тут не зберігаються. Показано останні 100 записів.",
-      ),
-    );
+    pane.append(deviceSection(data));
   }
   function system(data) {
     const health = card("Бекенд");
@@ -813,4 +724,105 @@ export async function mountAdmin(root, api, session) {
     pane.append(audit);
   }
   await load();
+}
+
+function sessionRow(s) {
+  const row = el("div", undefined, "admin-device");
+  row.append(
+    el(
+      "strong",
+      s.active
+        ? "Активний"
+        : s.paused
+          ? "Призупинений блокуванням"
+          : s.requiresSourceCheck
+            ? "Потребує перевірки School Today"
+            : !s.ended && s.expires <= Date.now()
+              ? "Строк дії минув"
+              : "Завершений",
+    ),
+    note("Вхід: " + times(s.created) + " · Активність: " + times(s.last_seen)),
+    note("Дійсний до: " + times(s.expires)),
+  );
+  if (s.ended) row.append(note("Завершено: " + times(s.ended)));
+  const reason = {
+    replaced: "Повторний вхід на цьому пристрої",
+    logout: "Вихід із застосунку",
+    revoked: "Доступ відкликано",
+    expired: "Завершився строк неактивності",
+    "source-expired": "School Today потребує нового входу",
+    "session-expired": "School Today потребує нового входу",
+    "source-account-changed": "School Today повернув інший акаунт",
+  }[s.end_reason];
+  if (reason) row.append(note(reason));
+
+  return row;
+}
+function historyGroup(label, items) {
+  const group = el("details", undefined, "admin-history");
+  group.append(el("summary", label + " · " + items.length), ...items);
+  return group;
+}
+export function deviceSection({ user, devices, sessions }) {
+  const panel = card("Пристрої та сеанси");
+  panel.classList.add("settings-view", "admin-devices");
+  const list = el("div", undefined, "managed-sessions");
+  const groups = new Map(devices.map((d) => [d.id, { d, rows: [] }]));
+  // Device and login history are independently bounded. Retain sessions
+  // outside the device page by their server-side key, never by name or UA.
+  for (const s of sessions) {
+    if (!groups.has(s.device_id))
+      groups.set(s.device_id, {
+        d: {
+          device: s.device || "Пристрій",
+          browser: s.browser || "Браузер",
+          os: s.os,
+          city: s.city,
+          country: s.country,
+        },
+        rows: [],
+      });
+    groups.get(s.device_id).rows.push(s);
+  }
+  const previous = [];
+  for (const { d, rows } of groups.values()) {
+    const live = rows.filter((s) => s.active);
+    const count = user.blocked ? 0 : (d.active_sessions ?? live.length);
+    const recent = rows.filter(
+      (s) => !s.active && (s.paused || s.requiresSourceCheck),
+    );
+    const past = rows.filter(
+      (s) => !s.active && !s.paused && !s.requiresSourceCheck,
+    );
+    const subtitle = count
+      ? "Активних сеансів · " + count
+      : recent.length
+        ? user.blocked
+          ? "Призупинено"
+          : "Потрібна перевірка"
+        : "Остання активність · " + times(d.last_seen || rows[0]?.last_seen);
+    const { card: entry, body } = deviceCard(
+      d,
+      [
+        ["Перший вхід", d.first_seen && times(d.first_seen)],
+        ["Активність", d.last_seen && times(d.last_seen)],
+      ],
+      { active: count > 0, subtitle },
+    );
+    body.append(...live.map(sessionRow), ...recent.map(sessionRow));
+    if (past.length)
+      body.append(historyGroup("Завершені входи", past.map(sessionRow)));
+    if (count || recent.length) list.append(entry);
+    else previous.push(entry);
+  }
+  if (!list.childElementCount) panel.append(note("Активних сеансів немає."));
+  else panel.append(list);
+  if (previous.length)
+    panel.append(historyGroup("Попередні пристрої", previous));
+  panel.append(
+    note(
+      "Дані пристрою за останнім підключенням. Місце за IP приблизне. Показано до 100 пристроїв і 100 входів.",
+    ),
+  );
+  return panel;
 }

@@ -1,4 +1,9 @@
 import { AppError } from "../src/errors.mjs";
+import {
+  deviceFields,
+  deviceMetadata,
+  deviceUpdate,
+} from "./account-state.mjs";
 import { opaque } from "./routing.mjs";
 
 const DAY = 86400000;
@@ -92,6 +97,10 @@ export class AdminState {
       "CREATE TABLE IF NOT EXISTS metrics (day TEXT PRIMARY KEY, requests INTEGER NOT NULL DEFAULT 0, errors INTEGER NOT NULL DEFAULT 0, rejected INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0, slow INTEGER NOT NULL DEFAULT 0)",
     ])
       sql.exec(statement);
+    const fields = this.q("PRAGMA table_info(devices)");
+    for (const key of deviceFields)
+      if (!fields.some((column) => column.name === key))
+        this.q(`ALTER TABLE devices ADD COLUMN ${key} TEXT`);
     const columns = this.q("PRAGMA table_info(sessions)");
     for (const [name, type] of [
       ["source_expires", "INTEGER"],
@@ -171,12 +180,13 @@ export class AdminState {
     );
     const m = value.metadata || {};
     this.q(
-      "INSERT INTO devices VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen,device=excluded.device,os=excluded.os,browser=excluded.browser,city=excluded.city,country=excluded.country",
+      `INSERT INTO devices (id,user_id,${deviceFields.join(",")},city,country,first_seen,last_seen)
+       VALUES(?,?,${deviceFields.map(() => "?").join(",")},?,?,?,?)
+       ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen,city=excluded.city,country=excluded.country
+       WHERE devices.user_id=excluded.user_id`,
       value.device,
       who.user,
-      safe(m.device),
-      safe(m.os),
-      safe(m.browser),
+      ...Object.values(deviceMetadata(m)),
       safe(m.city),
       safe(m.country, 2),
       now,
@@ -203,11 +213,27 @@ export class AdminState {
         ? value.sourceExpires
         : value.expires,
     );
-    return this.check(value);
+    return { ...this.check(value), firstLogin: !existing };
   }
   check(value) {
     const who = this.authority(value),
       now = this.now();
+    // Refresh only the verified session's device. Old clients and background
+    // calls carry no launch hint. Neither creates an activity event.
+    const update = deviceUpdate(value.metadata, value.background);
+    if (update) {
+      const fields = deviceFields.join(",");
+      const params = deviceFields.map(() => "?").join(",");
+      const values = Object.values(update);
+      this.q(
+        `UPDATE devices SET (${fields})=(${params})
+        WHERE id=? AND user_id=? AND (${fields}) IS NOT (${params})`,
+        ...values,
+        who.record.device_id,
+        who.user,
+        ...values,
+      );
+    }
     // Old rows are unverified history until that installation contacts us.
     // Background Push must not turn a dormant legacy device into user activity.
     if (
@@ -518,13 +544,13 @@ export class AdminState {
         days: period(data.days),
         series: this.series(period(data.days), user.id),
         devices: this.q(
-          "SELECT d.*, (SELECT COUNT(*) FROM sessions s WHERE s.device_id=d.id AND s.ended IS NULL AND s.expires>? AND s.source_expires>?) AS active_sessions FROM devices d WHERE d.user_id=? ORDER BY d.last_seen DESC LIMIT 100",
+          "SELECT d.*, (SELECT COUNT(*) FROM sessions s WHERE s.device_id=d.id AND s.user_id=d.user_id AND s.ended IS NULL AND s.expires>? AND s.source_expires>?) AS active_sessions FROM devices d WHERE d.user_id=? ORDER BY d.last_seen DESC LIMIT 100",
           now,
           now,
           user.id,
         ),
         sessions: this.q(
-          "SELECT s.*, d.device, d.os, d.browser, d.city,d.country FROM sessions s LEFT JOIN devices d ON s.device_id=d.id WHERE s.user_id=? ORDER BY s.created DESC LIMIT 100",
+          "SELECT s.*, d.device, d.os, d.browser, d.city,d.country FROM sessions s LEFT JOIN devices d ON s.device_id=d.id AND s.user_id=d.user_id WHERE s.user_id=? ORDER BY s.created DESC LIMIT 100",
           user.id,
         ).map((s) => ({
           ...s,

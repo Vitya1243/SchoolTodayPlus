@@ -78,6 +78,7 @@ const messageForm = `<form id="main-form" method="post" action="/Messages/SendMe
 <script>const formData = new FormData(); formData.append("files", file); formData.append("audios", blob); formData.append("images", file); const path = "/Messages/SendMessage";</script>`;
 const sourceFiles = new Map();
 let receiptScenario;
+let localVault;
 test.beforeAll(async () => {
   image = await sharp({
     create: { width: 360, height: 250, channels: 3, background: "#36756e" },
@@ -89,7 +90,8 @@ test.beforeAll(async () => {
   })
     .jpeg()
     .toBuffer();
-  const records = new Map();
+  const records = new Map([["account-binding", { pupil: "123" }]]);
+  localVault = records;
   app = await createApplication({
     personal: {
       async api(session, operation) {
@@ -5699,7 +5701,7 @@ test("settings choices, scoped cache, device details and local homework light", 
   await open("Профіль");
   await open("Налаштування SchoolToday+");
   const view = page.locator(".settings-view");
-  await expect(view.locator(".pref-icon")).toHaveCount(6);
+  await expect(view.locator(".pref-icon")).toHaveCount(7);
   await capture(page, info, "preferences");
   await open("Оформлення");
   await expect(view.locator("select")).toHaveCount(0);
@@ -6260,4 +6262,177 @@ test("first Push opt-in subscribes to exactly the chosen categories, pause keeps
     ["/api/push/preferences", none],
     ["/api/push/preferences", { ...none, messages: true }],
   ]);
+});
+
+test("onboarding first login, live choices, safe practice, replay and return", async ({
+  page,
+  hasTouch,
+}, info) => {
+  if (hasTouch)
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "platform", { value: "MacIntel" });
+      Object.defineProperty(navigator, "maxTouchPoints", { value: 5 });
+    });
+  localVault.delete("account-binding");
+  const writes = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && new URL(r.url()).pathname === "/api/personal")
+      writes.push(r.url());
+  });
+  const errors = await login(page, false);
+  const guide = page.locator("#onboarding");
+  const next = guide.locator(".intro-next");
+  const open = (name) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await expect(guide).toBeVisible();
+  await expect(guide.locator(".intro-orbit img")).toBeVisible();
+  await capture(page, info, "welcome");
+  await guide.getByRole("button", { name: "Успішність", exact: true }).click();
+  await expect(guide.locator(".intro-copy")).toContainText("оцінки");
+  await next.click();
+  const theme = guide.locator("[name=themeMode][value=dark]");
+  const choose = async (selector) => {
+    const input = guide.locator(selector);
+    const tile = guide.locator("label").filter({ has: page.locator(selector) });
+    if (hasTouch) await tile.tap();
+    else await tile.click();
+    await expect(input).toBeChecked();
+  };
+  await choose("[name=themeMode][value=dark]");
+  await guide.locator("[data-accent-option=purple]").click();
+  const star = guide.locator(".intro-star");
+  if (await guide.locator("[name=liquidGlass]").isChecked()) await star.click();
+  if (hasTouch) await star.tap();
+  else await star.click();
+  await expect(star).toHaveAttribute("aria-pressed", "true");
+  await expect(star).toHaveAttribute("data-liquid-filter", /pane|backdrop/);
+  await expect(guide).not.toHaveAttribute("data-liquid-filter", /.+/);
+  await capture(page, info, "intro-style");
+  await next.click();
+  const example = guide.locator(".lesson-card h3");
+  const size = () =>
+    example.evaluate((n) => parseFloat(getComputedStyle(n).fontSize));
+  const oldSize = await size();
+  await choose('[name=diaryScale][value="110"]');
+  await expect.poll(size).toBeGreaterThan(oldSize);
+  const check = guide.locator(".homework-toggle");
+  if (hasTouch) await check.tap();
+  else await check.click();
+  await expect(check).toHaveAttribute("aria-pressed", "true");
+  await capture(page, info, "intro-diary");
+  await next.click();
+  await guide.locator(".intro-add").click();
+  await guide.locator(".intro-add").click();
+  await expect(guide.getByText("Англійська з репетитором")).toBeHidden();
+  await guide.locator(".intro-add").click();
+  await expect(guide.getByText("Англійська з репетитором")).toBeVisible();
+  await capture(page, info, "intro-schedule");
+  await guide.locator(".intro-back").click();
+  await expect(check).toHaveAttribute("aria-pressed", "true");
+  await next.click();
+  await next.click();
+  await expect(guide).toHaveCount(0);
+  await expect(page.locator("#view .daybook-view")).toBeVisible();
+  expect(writes).toEqual([]);
+  await open("Профіль");
+  await open("Налаштування SchoolToday+");
+  await open("Знайомство зі SchoolToday+");
+  await next.click();
+  await expect(theme).toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(guide).toHaveAttribute("data-step", "0");
+  await guide.locator(".intro-skip").click();
+  await expect(page.locator(".pref-menu")).toBeVisible();
+  await page.reload();
+  await expect(page.locator("#workspace")).toBeVisible();
+  await expect(guide).toHaveCount(0);
+  expect(
+    await page.evaluate(() => {
+      const a = window.vTodayAppearance;
+      return [a.mode(), a.accent(), a.liquidGlass(), a.diaryScale()];
+    }),
+  ).toEqual(["dark", "purple", true, 110]);
+  expect(errors).toEqual([]);
+});
+test("onboarding skip is final on reauthentication, while manual replay is safe", async ({
+  page,
+}) => {
+  localVault.delete("account-binding");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await login(page, false);
+  const guide = page.locator("#onboarding");
+  await guide.locator(".intro-skip").click();
+  await expect(guide).toHaveCount(0);
+  await page.getByRole("button", { name: "Профіль", exact: true }).click();
+  await page.getByRole("button", { name: "Вийти з SchoolToday+" }).click();
+  await expect(page.locator("[name=Email]")).toBeVisible();
+  await login(page, false);
+  await expect(page.locator("#view .daybook-view")).toBeVisible();
+  await expect(guide).toHaveCount(0);
+});
+test("admin groups current and historical sessions by stable device key", async ({
+  page,
+}, info) => {
+  const errors = await login(page, false);
+  await expect(page.locator("#view .daybook-view")).toBeVisible();
+  await page.evaluate(async () => {
+    const { deviceSection } = await import("/admin.js");
+    const now = Date.now();
+    const device = {
+      id: "tab",
+      device: "iPad",
+      os: "iPadOS",
+      browser: "Safari",
+      browserVersion: "27.0",
+      launchMode: "pwa",
+      engine: "WebKit",
+      active_sessions: 1,
+      first_seen: now - 86400000,
+      last_seen: now,
+    };
+    const row = {
+      device_id: device.id,
+      created: now - 480000,
+      last_seen: now,
+      expires: now + 86400000,
+      active: true,
+    };
+    const ended = {
+      ...row,
+      active: false,
+      ended: now - 120000,
+      end_reason: "replaced",
+    };
+    const root = document.createElement("section");
+    root.className = "admin-view";
+    root.append(
+      deviceSection({
+        user: {},
+        devices: [device, { ...device, id: "old", active_sessions: 0 }],
+        sessions: [
+          row,
+          ended,
+          { ...ended, device_id: "old", end_reason: "logout" },
+          { ...ended, device_id: "missing", end_reason: "revoked" },
+        ],
+      }),
+    );
+    document.querySelector("#view").replaceChildren(root);
+  });
+  const panel = page.locator(".admin-devices");
+  await expect(panel.locator(".managed-session")).toHaveCount(3);
+  const tablet = panel.locator(".managed-session").first();
+  await tablet.locator("summary").first().click();
+  await expect(tablet).toContainText("WebKit");
+  await expect(tablet).toContainText("Встановлена PWA");
+  await expect(tablet.locator(".admin-device:visible")).toHaveCount(1);
+  await tablet.locator(".admin-history summary").click();
+  await expect(
+    tablet.getByText("Повторний вхід на цьому пристрої"),
+  ).toBeVisible();
+  await capture(page, info, "admin-devices");
+  await panel.locator(":scope > .admin-history > summary").click();
+  await expect(panel.locator(".managed-session:visible")).toHaveCount(3);
+  await expect(panel.locator("button")).toHaveCount(0);
+  expect(errors).toEqual([]);
 });

@@ -9769,3 +9769,489 @@ html[data-standalone="ios"] .system-edge {
     filter: brightness(0.94);
   }
 }
+
+/* First-run guide. The modal owns its scroll, keeping the launch route intact. */
+#onboarding {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  height: 100dvh;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(
+      ellipse 88% 58% at 50% 0%,
+      color-mix(in srgb, var(--blue) 9%, transparent),
+      transparent
+    ),
+    var(--bg);
+  color: var(--ink);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  overscroll-behavior: none;
+  isolation: isolate;
+}
+#onboarding[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+#onboarding::backdrop {
+  background: var(--bg);
+}
+#onboarding .intro-top,
+.intro-bottom {
+  width: min(100%, 490px);
+  margin-inline: auto;
+  padding-inline: max(18px, env(safe-area-inset-left))
+    max(18px, env(safe-area-inset-right));
+}
+.intro-top {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 1fr auto 1fr;
+  padding-top: calc(9px + env(safe-area-inset-top));
+}
+.intro-progress {
+  display: flex;
+  gap: 6px;
+}
+.intro-progress i {
+  height: 7px;
+  width: 7px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--blue) 23%, transparent);
+}
+.intro-progress i.selected {
+  width: 24px;
+  background: var(--blue);
+}
+.intro-top button {
+  font-weight: 550;
+  font-size: 14px;
+  min-height: 44px;
+  padding: 0;
+  background: transparent;
+  border: none;
+}
+.intro-top .intro-back {
+  width: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--surface);
+}
+.intro-skip {
+  justify-self: end;
+}
+.intro-scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  padding: 14px max(18px, env(safe-area-inset-right)) 14px
+    max(18px, env(safe-area-inset-left));
+}
+#onboarding .intro-page {
+  width: min(100%, 432px);
+  margin: auto;
+  flex: none;
+  text-align: center;
+  padding-block: 8px;
+}
+.intro-page #intro-heading {
+  color: var(--ink);
+  font-size: clamp(26px, 6vw, 32px);
+  line-height: 1.12;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+  margin: 0;
+  outline: none;
+  font-weight: 740;
+}
+#intro-heading span {
+  display: block;
+  font-size: 1.25em;
+  color: var(--blue);
+  margin-top: 5px;
+}
+.intro-page .intro-copy,
+.intro-page .intro-hint {
+  font-size: 16px;
+  line-height: 1.42;
+  margin: 12px auto 23px;
+  max-width: 364px;
+  text-wrap: balance;
+}
+.intro-page .intro-hint {
+  font-size: 14px;
+  max-width: 330px;
+  margin: 15px auto 0;
+  min-height: 2.85em;
+}
+.intro-bottom {
+  padding-block: 10px max(22px, calc(env(safe-area-inset-bottom) + 10px));
+}
+#onboarding .intro-next {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 54px;
+  border-radius: 28px;
+  width: 100%;
+  font-size: 17px;
+  font-weight: 650;
+  background: var(--primary-bg);
+  color: var(--on-accent);
+  border: 0;
+  box-shadow: 0 7px 22px -8px color-mix(in srgb, var(--blue) 45%, transparent);
+}
+.intro-next .icon {
+  width: 20px;
+  height: 20px;
+  stroke-width: 2.2;
+}
+.intro-orbit {
+  position: relative;
+  display: grid;
+  place-items: center;
+  isolation: isolate;
+  margin: 0 auto clamp(25px, 5dvh, 50px);
+  border-radius: 50%;
+  width: min(78vw, 35dvh, 291px);
+  aspect-ratio: 1;
+  font-size: min(7.8vw, 3.5dvh, 29.1px);
+  background:
+    radial-gradient(ellipse at 28% 49%, #ff9f581c, transparent 50%),
+    radial-gradient(ellipse at 58% 26%, #b686ff2e, transparent 64%),
+    radial-gradient(ellipse at 46% 70%, #04c3d830, transparent 66%);
+}
+.intro-orbit::before,
+.intro-orbit::after {
+  content: "";
+  position: absolute;
+  inset: 2%;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--blue) 14%, transparent);
+  z-index: -1;
+}
+.intro-orbit::after {
+  inset: 15%;
+}
+.intro-orbit img {
+  display: block;
+  width: 44%;
+  border-radius: 25%;
+  box-shadow:
+    0 0.45em 1.2em -0.35em #24295c42,
+    0 1px 4px #24295c0f;
+}
+.intro-orbit button {
+  font: inherit;
+  border: 0;
+  padding: 0;
+  min-height: 0;
+  min-width: 40px;
+  display: grid;
+  place-items: center;
+  position: absolute;
+  width: 1.83em;
+  aspect-ratio: 1;
+  border-radius: 36%;
+  background: var(--badge);
+  color: #fff;
+  box-shadow:
+    inset 0 2px 2px #ffffff64,
+    0 0.26em 0.55em -0.24em color-mix(in srgb, var(--badge) 53%, transparent);
+}
+.intro-orbit .icon {
+  width: 1em;
+  height: 1em;
+  stroke-width: 2;
+}
+.intro-orbit button:nth-of-type(1) {
+  --badge: #f4722a;
+  left: 1%;
+  top: 21%;
+  rotate: -13deg;
+}
+.intro-orbit button:nth-of-type(2) {
+  --badge: #00aebc;
+  left: 15%;
+  bottom: 1%;
+  rotate: 9deg;
+}
+.intro-orbit button:nth-of-type(3) {
+  --badge: #eea317;
+  top: 0;
+  right: 14%;
+  rotate: 12deg;
+}
+.intro-orbit button:nth-of-type(4) {
+  --badge: #8b54ee;
+  bottom: 19%;
+  right: 1%;
+  rotate: -9deg;
+}
+.intro-scene {
+  display: grid;
+  place-items: center;
+  position: relative;
+  isolation: isolate;
+  height: clamp(90px, 16dvh, 150px);
+  margin-bottom: 18px;
+  border-radius: 27px;
+}
+.intro-sky {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 27px;
+  --sky-top: #80c9fa;
+  --sky-bottom: #ffdbb2;
+  --hill: #5962c6;
+  --ridge: #a696fa;
+  --valley: #16c6b9;
+  background:
+    radial-gradient(
+      ellipse 66% 62% at 83% 130%,
+      var(--valley) 99%,
+      transparent 100%
+    ),
+    radial-gradient(
+      ellipse 69% 79% at -8% 119%,
+      var(--hill) 99%,
+      transparent 100%
+    ),
+    radial-gradient(
+      ellipse 80% 85% at 104% 112%,
+      var(--ridge) 99%,
+      transparent 100%
+    ),
+    radial-gradient(
+      circle at 59% 41%,
+      #fff4bd 0 13%,
+      #ffeca055 13.4%,
+      transparent 25%
+    ),
+    linear-gradient(165deg, var(--sky-top), var(--sky-bottom));
+}
+[data-theme="dark"] .intro-sky {
+  --sky-top: #152354;
+  --sky-bottom: #975eaa;
+  --ridge: #6851ad;
+  --hill: #253682;
+  --valley: #158d97;
+}
+#onboarding .intro-star {
+  position: relative;
+  border-radius: 50%;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  width: clamp(52px, 9dvh, 72px);
+  aspect-ratio: 1;
+  padding: 0;
+  color: var(--blue);
+}
+.intro-star .icon {
+  width: 48%;
+  height: 48%;
+  stroke-width: 1.85;
+}
+.intro-star[aria-pressed="true"] .icon {
+  fill: currentColor;
+}
+#onboarding .intro-page fieldset {
+  margin: 0 0 12px;
+  text-align: left;
+}
+#onboarding .intro-page .settings-note:empty {
+  display: none;
+}
+#onboarding .pref-toggle {
+  text-align: left;
+}
+#onboarding .pref-example .homework-toggle {
+  pointer-events: auto;
+}
+#onboarding .pref-example {
+  margin: 0 0 22px;
+  text-align: left;
+  box-shadow: 0 9px 32px -15px color-mix(in srgb, var(--ink) 18%, transparent);
+}
+#onboarding .pref-example .source-document p {
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+.intro-plan {
+  background: var(--surface);
+  padding: 8px 15px 15px;
+  border-radius: 23px;
+  text-align: left;
+  box-shadow: 0 7px 30px -16px #18204129;
+}
+.intro-entry {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  line-height: 1.25;
+}
+.intro-entry[hidden] {
+  display: none;
+}
+.intro-entry time {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  font-size: 14px;
+  flex: none;
+}
+.intro-entry strong {
+  font-size: 15px;
+  font-weight: 580;
+  padding: 20px 0;
+  flex: 1;
+}
+.intro-entry .icon {
+  box-sizing: content-box;
+  background: var(--pref-accent);
+  color: var(--blue);
+  padding: 8px;
+  border-radius: 12px;
+  flex: none;
+}
+.intro-entry:nth-child(2) .icon {
+  color: #9960d4;
+  background: #9960d420;
+}
+.intro-entry:nth-child(3) .icon {
+  color: var(--mint);
+  background: var(--mint-soft);
+}
+.intro-add {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-weight: 600;
+  background: var(--pref-accent);
+  border: 0;
+  border-radius: 15px;
+  min-height: 46px;
+  margin-top: 6px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .intro-progress i {
+    transition:
+      width 0.32s cubic-bezier(0.2, 0.83, 0.28, 1.15),
+      background-color 0.22s;
+  }
+  .intro-orbit img,
+  .intro-orbit button {
+    animation: intro-fly 0.6s cubic-bezier(0.16, 0.86, 0.28, 1.21) both;
+  }
+  .intro-orbit button:nth-of-type(1) {
+    animation-delay: 0.06s;
+  }
+  .intro-orbit button:nth-of-type(2) {
+    animation-delay: 0.14s;
+  }
+  .intro-orbit button:nth-of-type(3) {
+    animation-delay: 0.09s;
+  }
+  .intro-orbit button:nth-of-type(4) {
+    animation-delay: 0.18s;
+  }
+  .intro-top button,
+  .intro-next,
+  .intro-add {
+    transition:
+      transform 0.35s cubic-bezier(0.19, 0.83, 0.31, 1.4),
+      background-color 0.2s;
+  }
+  #onboarding :is(.intro-top button, .intro-next, .intro-add):active {
+    transform: scale(0.952);
+    transition-duration: 80ms;
+  }
+  .intro-star[aria-pressed="true"] .icon {
+    animation: intro-star 0.45s cubic-bezier(0.16, 0.84, 0.33, 1.25);
+  }
+}
+@keyframes intro-fly {
+  from {
+    opacity: 0;
+    transform: translateY(20px) scale(0.64);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes intro-star {
+  from {
+    transform: rotate(-36deg) scale(0.7);
+  }
+  to {
+    transform: none;
+  }
+}
+
+#onboarding[data-step="0"] .intro-copy {
+  min-height: 4.26em;
+}
+.intro-orbit button[aria-pressed="true"] {
+  outline: 2px solid var(--badge);
+  outline-offset: 4px;
+  scale: 1.1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .intro-orbit button {
+    transition: scale 0.32s cubic-bezier(0.2, 0.85, 0.25, 1.5);
+  }
+  .intro-orbit button:active {
+    scale: 0.92;
+  }
+}
+@media (max-height: 720px) {
+  #onboarding .intro-page {
+    padding-block: 0;
+  }
+  .intro-scroll {
+    padding-block: 6px;
+  }
+  .intro-page .intro-copy {
+    font-size: 15px;
+    margin: 8px auto 14px;
+  }
+  .intro-scene {
+    height: clamp(74px, 14dvh, 96px);
+    margin-bottom: 10px;
+  }
+  #onboarding .pref-theme {
+    height: 37px;
+  }
+  #onboarding .intro-page fieldset {
+    margin-bottom: 8px;
+  }
+  #onboarding .intro-top {
+    padding-top: calc(4px + env(safe-area-inset-top));
+  }
+  .intro-bottom {
+    padding-block: 7px max(12px, env(safe-area-inset-bottom));
+  }
+}
+/* In an iOS modal, transparent inputs can consume a touch without
+   activating. Let the enclosing label handle it and keep native focus. */
+.native-page #onboarding :is(.pref-options, .pref-toggle) input {
+  pointer-events: none;
+}
