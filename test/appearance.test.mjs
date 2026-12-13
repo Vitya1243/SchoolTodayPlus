@@ -969,6 +969,112 @@ test("reset restores every registered appearance preference, preserves unrelated
   assert.equal(quota.api.navigationStyle(), "floating");
 });
 
+test("surface elevation follows the canvas and restores the stock palette", () => {
+  const s = boot({ dark: true });
+  const get = (name) => s.styles.get("--" + name);
+  for (const accent of ["standard", "pink", "#ffea00"]) {
+    s.api.setBackground("standard", "dark");
+    s.api.setAccent(accent);
+    const before = Object.fromEntries(s.styles);
+    const savedAccent = s.data.get(accentKey);
+    s.api.setBackground("neutral", "dark");
+    assert.equal(get("bg"), "#141619");
+    assert.equal(get("surface"), "#21262b");
+    assert.equal(get("line"), "#343c44");
+    assert.equal(get("lesson-border"), get("line"));
+    assert.equal(s.data.get(accentKey), savedAccent);
+    assert.equal(get("primary-bg"), before["--primary-bg"]);
+    assert.equal(get("mint"), before["--mint"]);
+    const restored = boot({
+      dark: true,
+      darkBackground: s.data.get("vtoday-dark-background-v1"),
+      accent: savedAccent,
+    });
+    assert.equal(restored.api.background("dark"), "neutral");
+    assert.equal(restored.styles.get("--surface"), get("surface"));
+    s.api.setBackground("standard", "dark");
+    assert.deepEqual(Object.fromEntries(s.styles), before);
+  }
+});
+
+test("custom canvases preserve contrast, grade and status semantics with independent accents", () => {
+  const s = boot();
+  const light = Object.fromEntries(
+    [
+      ...themes
+        .split(':root[data-theme="dark"]')[0]
+        .matchAll(/--([\w-]+): (#[a-f0-9]{6});/g),
+    ].map((m) => [m[1], m[2]]),
+  );
+  for (const theme of ["light", "dark"]) {
+    s.api.setMode(theme);
+    const base =
+      theme === "dark" ? darkTokens : { ...light, "on-accent": "#ffffff" };
+    for (const accent of [
+      "standard",
+      "orange",
+      "#ff00ff",
+      "#ffffff",
+      "#000000",
+    ]) {
+      s.api.setAccent(accent);
+      s.api.setBackground("standard", theme);
+      const primaryBefore = s.styles.get("--primary-bg");
+      for (const color of [
+        "#000000",
+        "#ffffff",
+        "#ff0000",
+        "#00ffff",
+        "#0000ff",
+        "#ffff00",
+        "#ffe7cd",
+        "#e0e1ff",
+        "#12251a",
+        "#261520",
+        "#404040",
+      ]) {
+        s.api.setBackground(color, theme);
+        const get = (name) => s.styles.get("--" + name) || base[name];
+        assert.equal(s.api.customBackground(theme), color);
+        assert.equal(s.styles.get("--primary-bg"), primaryBefore);
+        for (const name of Object.keys(base).filter((name) =>
+          /^(grade-(regular|homework|independent|control|dictation|thematic|neutral)|warning-|status-|attendance-|today-|danger-|homework-done-)/.test(
+            name,
+          ),
+        )) {
+          assert.equal(get(name), base[name]);
+          if (name.startsWith("grade-"))
+            for (const role of ["surface", "grade-target-bg"])
+              assert.ok(contrast(get(name), get(role)) >= 4.5, [
+                theme,
+                accent,
+                color,
+                name,
+                role,
+              ]);
+        }
+        for (const role of [
+          "surface",
+          "soft-panel",
+          "mint-soft",
+          "bg",
+          "series-bg",
+        ])
+          for (const ink of ["ink", "muted"])
+            assert.ok(contrast(get(ink), get(role)) >= 4.5, [
+              theme,
+              accent,
+              color,
+              ink,
+              role,
+            ]);
+        assert.ok(contrast(get("nav-active-ink"), get("nav-active-bg")) >= 4.5);
+        assert.ok(contrast(get("primary-bg"), get("on-accent")) >= 4.5);
+      }
+    }
+  }
+});
+
 test("light background presets persist independently, adapt custom contrast and leave dark surfaces untouched", () => {
   const s = boot();
   assert.equal(s.api.background(), "standard");

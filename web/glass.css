@@ -119,12 +119,12 @@
     var(--liquid-ambient);
 }
 :root[data-liquid][data-theme="dark"] {
-  --liquid-edge-tone: rgb(240 251 255 / 43%);
-  --liquid-edge-shade: rgb(0 6 14 / 43%);
-  --liquid-light-tone: rgb(235 250 255 / 34%);
-  --liquid-contact-tone: rgb(210 241 255 / 53%);
-  --liquid-paper-tone: rgb(238 247 255 / 14%);
-  --liquid-shadow: rgb(0 5 10 / 50%);
+  --liquid-edge-tone: rgb(var(--material-highlight, 240 251 255) / 43%);
+  --liquid-edge-shade: rgb(var(--material-shadow, 0 6 14) / 43%);
+  --liquid-light-tone: rgb(var(--material-highlight, 235 250 255) / 34%);
+  --liquid-contact-tone: rgb(var(--material-contact, 210 241 255) / 53%);
+  --liquid-paper-tone: rgb(var(--material-highlight, 238 247 255) / 14%);
+  --liquid-shadow: rgb(var(--material-shadow, 0 5 10) / 50%);
 }
 
 .liquid-definitions {
@@ -661,7 +661,7 @@
     color-mix(in srgb, var(--surface), white 12%) var(--liquid-opacity),
     transparent
   );
-  --liquid-edge-tone: rgb(240 251 255 / 65%);
+  --liquid-edge-tone: rgb(var(--material-highlight, 240 251 255) / 65%);
   --liquid-edge-shade: color-mix(
     in srgb,
     white calc(var(--surface-ambient) * 0.32),

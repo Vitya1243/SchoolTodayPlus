@@ -4650,6 +4650,74 @@ test("ebook catalogue restores the existing interface from the paginated source"
   expect(errors).toEqual([]);
 });
 
+test("surface palette follows custom backgrounds through glass, reload and chat", async ({
+  page,
+}, info) => {
+  await page.clock.setFixedTime(new Date("2026-10-12T12:00:00Z"));
+  const errors = await login(page, false);
+  const card = page.locator("#view .lesson-card").first();
+  const choose = async (theme, value, glass) =>
+    page.evaluate(
+      ([mode, color, on]) => {
+        const a = window.vTodayAppearance;
+        a.setMode(mode);
+        a.setBackground(color, mode);
+        a.setLiquidGlass(on);
+      },
+      [theme, value, glass],
+    );
+  const expectRole = async (locator, role) => {
+    await expect
+      .poll(() =>
+        locator.evaluate((node, token) => {
+          const probe = document.createElement("span");
+          probe.style.backgroundColor = "var(--" + token + ")";
+          document.body.append(probe);
+          const matches =
+            getComputedStyle(probe).backgroundColor ===
+            getComputedStyle(node).backgroundColor;
+          probe.remove();
+          return matches;
+        }, role),
+      )
+      .toBe(true);
+  };
+  await expect(card).toBeVisible();
+  await choose("light", "#ffe7cd", false);
+  await expectRole(card, "surface");
+  await capture(page, info, "warm-diary");
+  await choose("dark", "neutral", false);
+  await expect(card).toHaveCSS("background-color", "rgb(33, 38, 43)");
+  await expect(card).toHaveCSS("border-top-color", "rgb(52, 60, 68)");
+  // Let the post-login requests finish before testing persisted colors.
+  // WebKit reports cancelled requests during reload as access control errors.
+  await page.waitForLoadState("networkidle");
+  await page.reload();
+  await expect(card).toHaveCSS("background-color", "rgb(33, 38, 43)");
+  await choose("dark", "neutral", true);
+  await expectRole(card, "liquid-paper");
+  await capture(page, info, "neutral-glass");
+  await choose("dark", "#281623", true);
+  await expectRole(card, "liquid-paper");
+  await capture(page, info, "plum-glass");
+  const open = (name) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await open("Інше");
+  await open("Повідомлення");
+  await page.locator(".other-conversation").first().click();
+  const incoming = page.locator(".chat-bubble:not(.outgoing)").first();
+  const outgoing = page.locator(".chat-bubble.outgoing").first();
+  await expect(incoming).toBeVisible();
+  await expectRole(incoming, "surface");
+  await expectRole(outgoing, "mint-soft");
+  await capture(page, info, "plum-chat");
+  await choose("light", "#e3f4df", false);
+  await expectRole(incoming, "surface");
+  await expectRole(outgoing, "mint-soft");
+  await capture(page, info, "sage-chat");
+  expect(errors).toEqual([]);
+});
+
 test("messenger opens the native thread and updates server read receipts in place", async ({
   page,
 }, info) => {
@@ -5726,6 +5794,13 @@ test("settings choices, scoped cache, device details and local homework light", 
     view.locator(".pref-theme[data-mode=dark] i:last-child"),
   ).toHaveCSS("background-color", "rgb(131, 215, 200)");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await view.locator('[data-background-option="neutral"]').click();
+  await expect(edge).toHaveCSS("background-color", "rgb(20, 22, 25)");
+  await expect(view.locator(".background-choices")).toHaveCSS(
+    "background-color",
+    "rgb(33, 38, 43)",
+  );
+  await capture(page, info, "neutral-settings");
   await view.locator('[data-background-option="graphite"]').click();
   const dimensions = await view.evaluate(async (node) => {
     const group = node.querySelector(".accent-choices");

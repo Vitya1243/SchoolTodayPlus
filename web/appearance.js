@@ -22,6 +22,7 @@
   const darkBackgrounds = Object.freeze(
     [
       { id: "standard", label: "Стандартний", color: "#111a20" },
+      { id: "neutral", label: "Нейтральний", color: "#141619" },
       { id: "graphite", label: "Графітовий", color: "#191b20" },
       { id: "navy", label: "Нічний синій", color: "#101c2c" },
       { id: "forest", label: "Темний м’ятний", color: "#13221e" },
@@ -94,9 +95,9 @@
   };
   // Preserve the chosen hue; only mix toward white/black as far as readability
   // requires. Test against both cards and tinted selected states, not just body.
-  const readable = (color, backgrounds, toward) => {
+  const readable = (color, backgrounds, toward, minimum = 4.7) => {
     const passes = (candidate) =>
-      backgrounds.every((bg) => contrast(candidate, bg) >= 4.7);
+      backgrounds.every((bg) => contrast(candidate, bg) >= minimum);
     if (passes(color)) return color;
     let lo = 0,
       hi = 1;
@@ -107,27 +108,39 @@
     }
     return mix(color, toward, hi);
   };
-  // This allowlist is deliberately separate from surfaces, assessment colors, warnings,
-  // today's coral marker and future material/glass properties.
+  // The accent and its button pair are resolved independently of the canvas.
+  // Surface-specific text may need more contrast than the button itself.
   const palette = (
     value,
     theme,
     background = theme === "dark" ? "#111a20" : "#f1f3f1",
   ) => {
     const valid = normalizeAccent(value);
-    if (!valid || valid === "standard") return {};
+    const customCanvas = background !== defaultBackgrounds[theme];
+    if (!valid || valid === "standard")
+      return customCanvas ? surfacePalette(background, theme) : {};
     const dark = theme === "dark",
       seed = accentColor(valid),
       surface = dark ? "#1a272f" : "#ffffff",
       soft = mix(surface, seed, dark ? 0.2 : 0.09),
       ink = readable(
         seed,
-        [surface, soft, background],
+        [surface, soft, defaultBackgrounds[theme]],
         dark ? "#ffffff" : "#000000",
       ),
       onAccent = dark ? "#122432" : "#ffffff",
-      primary = readable(ink, [onAccent], dark ? "#ffffff" : "#000000"),
-      border = mix(surface, ink, dark ? 0.6 : 0.44),
+      primary = readable(ink, [onAccent], dark ? "#ffffff" : "#000000");
+    const buttons = {
+      "primary-bg": primary,
+      "primary-hover": mix(primary, dark ? "#ffffff" : "#000000", 0.1),
+      "on-accent": onAccent,
+      "checkbox-accent": ink,
+    };
+    if (customCanvas)
+      return { ...buttons, ...surfacePalette(background, theme, seed, ink) };
+
+    // Preserve the original surfaces on both stock backgrounds.
+    const border = mix(surface, ink, dark ? 0.6 : 0.44),
       quietBorder = mix(surface, ink, dark ? 0.23 : 0.2),
       fieldBorder = mix(surface, ink, dark ? 0.42 : 0.32),
       neutralTint = mix(surface, seed, dark ? 0.08 : 0.025),
@@ -136,9 +149,7 @@
       blue: ink,
       mint: ink,
       "mint-soft": soft,
-      "primary-bg": primary,
-      "primary-hover": mix(primary, dark ? "#ffffff" : "#000000", 0.1),
-      "on-accent": onAccent,
+      ...buttons,
       "nav-active-bg": soft,
       "nav-active-ink": ink,
       "selected-bg": soft,
@@ -146,7 +157,6 @@
       "date-bg": soft,
       "date-border": border,
       "border-hover": border,
-      "checkbox-accent": ink,
       "row-hover": mix(surface, seed, 0.06),
       "lesson-pressed-bg": mix(surface, seed, dark ? 0.12 : 0.04),
       "lesson-pressed-border": border,
@@ -202,12 +212,153 @@
       roles[name] = dark ? "#a9bac5" : "#526775";
     return roles;
   };
+  // The canvas determines elevation. Only interactive states pick up the accent.
+  // These are the limiting fixed grade inks in themes.css.
+  const gradeInk = { light: "#3c7e44", dark: "#e89ba8" };
+  function surfacePalette(bg, theme, seed, accentInk) {
+    const dark = theme === "dark";
+    const white = "#ffffff",
+      black = "#000000";
+    const text = dark ? white : black;
+    const paper = dark ? black : white;
+    const channels = rgb(bg);
+    const spread = Math.max(...channels) - Math.min(...channels);
+    // A slight cool cast on charcoal fades away on chromatic backgrounds.
+    const lift = (cool) =>
+      mix(cool, white, Math.min(1, Math.max(0, spread - 5) / 18));
+    const grade = gradeInk[theme];
+    const surface = dark
+      ? mix(bg, lift("#b7dcfa"), 0.08)
+      : readable(mix(bg, white, 0.68), [grade], white, 4.6);
+    const line = dark
+      ? mix(surface, lift("#a0b9d1"), 0.15)
+      : mix(bg, black, 0.095);
+    const ink = mix(surface, text, dark ? 0.91 : 0.82);
+    const divider = mix(surface, line, 0.66);
+    const field = mix(line, text, dark ? 0.13 : 0.09);
+    const panel = mix(surface, line, dark ? 0.33 : 0.23);
+    const raised = mix(surface, line, dark ? 0.55 : 0.35);
+    const muted = readable(
+      mix(surface, text, 0.64),
+      [surface, bg, raised],
+      text,
+    );
+    const active = accentInk
+      ? readable(accentInk, [bg, surface, panel], text, 4.5)
+      : dark
+        ? "#83d7c8"
+        : "#197d75";
+    seed ??= active;
+    const selected = readable(
+      mix(surface, seed, dark ? 0.15 : 0.09),
+      [active, muted],
+      paper,
+      4.5,
+    );
+    const outline = mix(line, active, dark ? 0.34 : 0.4);
+
+    const target = readable(
+      mix(surface, seed, dark ? 0.075 : 0.025),
+      [grade],
+      paper,
+      4.5,
+    );
+    const roles = {
+      bg,
+      surface,
+      ink,
+      muted,
+      line,
+      "soft-panel": panel,
+      "surface-hover": raised,
+      "row-hover": raised,
+      "sheet-grip": mix(line, ink, 0.28),
+      "border-hover": field,
+      "lesson-pressed-bg": raised,
+      "grade-pressed-bg": target,
+      "grade-target-bg": target,
+      "homework-bg": mix(panel, surface, 0.45),
+      "homework-ink": ink,
+      "homework-rule": outline,
+      "mint-soft": selected,
+      "nav-active-ink": active,
+    };
+    if (accentInk) roles.blue = roles.mint = roles["homework-label"] = active;
+    const assign = (color, names) => {
+      for (const name of names) roles[name] = color;
+    };
+    assign(line, [
+      "lesson-border",
+      "personal-border",
+      "personal-form-border",
+      "badge-border",
+      "post-border",
+      "desktop-border",
+      "homework-border",
+    ]);
+    assign(divider, [
+      "divider-soft",
+      "divider-row",
+      "divider-detail",
+      "post-divider",
+    ]);
+    assign(field, [
+      "button-border",
+      "filter-border",
+      "input-border",
+      "input-border-legacy",
+    ]);
+    assign(panel, ["table-head-bg", "post-bg"]);
+    assign(raised, ["badge-bg", "series-bg"]);
+    assign(selected, [
+      "selected-bg",
+      "nav-active-bg",
+      "sheet-action-bg",
+      "date-bg",
+    ]);
+    assign(outline, [
+      "selected-border",
+      "lesson-pressed-border",
+      "date-border",
+      "sheet-action-border",
+      "grade-target-border",
+    ]);
+    assign(muted, [
+      "quiet-ink",
+      "subtle-ink",
+      "caption-soft",
+      "caption-legacy",
+      "lesson-meta-legacy",
+      "secondary-legacy",
+      "placeholder-ink",
+      "placeholder-legacy",
+      "nav-muted",
+      "nav-muted-legacy",
+      "icon-muted",
+      "chevron-ink",
+      "topic-ink",
+      "number-ink",
+    ]);
+    assign(mix(ink, muted, 0.4), [
+      "grade-date",
+      "grade-topic",
+      "time-ink",
+      "series-ink",
+    ]);
+    if (dark) {
+      roles["material-highlight"] = rgb(mix(surface, white, 0.94)).join(" ");
+      roles["material-contact"] = rgb(mix(surface, white, 0.86)).join(" ");
+      roles["material-shadow"] = rgb(mix(bg, black, 0.73)).join(" ");
+    }
+    return roles;
+  }
   const backgroundColor = (choice, theme = "light") => {
     const seed =
       backgroundPresets[theme].find((p) => p.id === choice)?.color ||
       customBackgrounds[theme];
+    // Reserve enough headroom for lighter dark cards without recoloring grades.
     return theme === "dark"
-      ? readable(seed, ["#a9bac5"], "#000000")
+      ? readable(seed, [gradeInk.dark], "#000000", 6.4)
       : readable(seed, ["#526775"], "#ffffff");
   };
   const readBackground = (stored, theme) => {
@@ -467,7 +618,6 @@
       theme,
     );
     const tokens = palette(accent, theme, bg);
-    if (bg !== defaultBackgrounds[theme]) tokens.bg = bg;
     for (const [name, color] of Object.entries(tokens))
       root.style.setProperty("--" + name, color);
     appliedTokens = Object.keys(tokens);

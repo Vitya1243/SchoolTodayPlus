@@ -1,8 +1,8 @@
-const ENTRY = "/start.8771d37ff0677933.js";
+const ENTRY = "/start.11797055b3d7e67b.js";
 const STYLES = [
   "/themes.221d1ebbe5f32f4a.css",
   "/style.905c96ecffc912b3.css",
-  "/glass.57c7610fea4d3e36.css",
+  "/glass.f73be11e3118f7f4.css",
   "/admin.45560c405a5ca38b.css",
 ];
 const CACHE = "vtoday-shell-v85-history-restore:" + ENTRY;
