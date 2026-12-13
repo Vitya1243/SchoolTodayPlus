@@ -1,7 +1,7 @@
-const ENTRY = "/start.9070a98f91e09411.js";
+const ENTRY = "/start.f400fdf7811754ea.js";
 const STYLES = [
   "/themes.221d1ebbe5f32f4a.css",
-  "/style.e3695975e9465be4.css",
+  "/style.647a414e1037114c.css",
   "/glass.7ff59c1e4de29756.css",
   "/admin.9b5b98a82a2651b4.css",
 ];
@@ -46,6 +46,7 @@ const ASSETS = [
   "/personal-model.js",
   "/settings.js",
   "/settings-controls.js",
+  "/settings-sync.js",
   "/diary-weeks.js",
   "/appearance.js",
   "/themes.css",

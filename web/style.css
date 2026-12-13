@@ -8196,49 +8196,85 @@ html.session-resuming dialog::backdrop {
   color: var(--blue);
   font-variant-numeric: tabular-nums;
 }
-.liquid-control input[type="range"] {
-  width: 100%;
-  height: 34px;
-  grid-column: 1 / -1;
-  appearance: none;
-  background: transparent;
-  padding: 0;
-  margin: 0;
-  border: none;
-  border-radius: 6px;
-  cursor: pointer;
-  --liquid-control-track: linear-gradient(
+/* Native range input owns dragging and keyboard handling. The painted track
+   follows its thumb centre, including at both ends and at 200% elasticity. */
+.pref-range {
+  position: relative;
+  grid-column: 1/-1;
+  height: 44px;
+  margin-inline: -3px;
+}
+.pref-range::before,
+.pref-thumb {
+  position: absolute;
+  inset: 50% 12px auto;
+  pointer-events: none;
+}
+.pref-range::before {
+  content: "";
+  height: 7px;
+  border-radius: 10px;
+  transform: translateY(-50%);
+  background: linear-gradient(
     to right,
     var(--primary-bg) 0 var(--liquid-control-progress),
-    var(--line) var(--liquid-control-progress) 100%
+    var(--pref-fill) var(--liquid-control-progress) 100%
   );
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 6%, transparent);
 }
-.liquid-control input::-webkit-slider-runnable-track {
-  height: 5px;
-  border-radius: 9px;
-  background: var(--liquid-control-track);
+.pref-thumb::before {
+  content: "";
+  position: absolute;
+  left: var(--liquid-control-progress);
+  width: 27px;
+  height: 21px;
+  border-radius: 20px;
+  background: linear-gradient(164deg, #fff, #f1f5f9);
+  box-shadow:
+    0 1px 3px #10192038,
+    0 3px 8px #10192026,
+    inset 0 0 0 1px #64708026;
+  transform: translate(-50%, -50%);
 }
-.liquid-control input::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  width: 20px;
-  height: 20px;
-  margin-top: -7.5px;
-  border: 2px solid var(--primary-bg);
-  border-radius: 50%;
-  background: var(--surface);
-  box-shadow: 0 1px 3px var(--nav-shadow);
+.pref-range input[type="range"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  appearance: none;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  opacity: 0;
+  cursor: grab;
+  touch-action: pan-y;
 }
-.liquid-control input::-moz-range-track {
-  height: 5px;
-  border-radius: 9px;
-  background: var(--liquid-control-track);
+.pref-range input::-webkit-slider-thumb {
+  appearance: none;
+  width: 24px;
+  height: 36px;
 }
-.liquid-control input::-moz-range-thumb {
-  width: 16px;
-  height: 16px;
-  border: 2px solid var(--primary-bg);
-  border-radius: 50%;
-  background: var(--surface);
+.pref-range input::-moz-range-thumb {
+  width: 24px;
+  height: 36px;
+  border: 0;
+}
+.pref-range input:focus-visible + .pref-thumb::before {
+  outline: 2px solid var(--blue);
+  outline-offset: 3px;
+}
+.pref-range:has(input:active)::before {
+  transform: translateY(-50%) scaleY(1.22);
+}
+.pref-range input:active + .pref-thumb::before {
+  transform: translate(-50%, -50%) scale(1.24, 1.32);
+  box-shadow:
+    0 3px 8px #10192036,
+    0 0 0 6px color-mix(in srgb, var(--blue) 13%, transparent);
+}
+.liquid-control:has(input:active) .liquid-control-value {
+  transform: scale(1.08);
+  background: var(--pref-accent);
 }
 .liquid-controls-reset {
   justify-self: start;
@@ -8261,6 +8297,11 @@ html.session-resuming dialog::backdrop {
 @media (forced-colors: active) {
   .liquid-control input[type="range"] {
     appearance: auto;
+    opacity: 1;
+  }
+  .pref-range::before,
+  .pref-thumb {
+    display: none;
   }
   .liquid-setting input {
     position: static;
@@ -8906,15 +8947,19 @@ html.native-page:is(.sheet-open, .personal-open):has(#workspace:not([hidden]))
   display: grid;
   padding: 7px 8px;
   gap: 4px;
-  background: #f1f3f5;
+  background: var(--preview-light-bg, #f1f3f1);
   box-shadow: inset 0 0 0 1px #8192a933;
   overflow: hidden;
 }
 .pref-theme[data-mode="dark"] {
-  background: #182530;
+  background: var(--preview-dark-bg, #111a20);
 }
 .pref-theme[data-mode="system"] {
-  background: linear-gradient(105deg, #f1f3f5 50%, #182530 50%);
+  background: linear-gradient(
+    105deg,
+    var(--preview-light-bg, #f1f3f1) 50%,
+    var(--preview-dark-bg, #111a20) 50%
+  );
 }
 .pref-theme i {
   display: block;
@@ -8929,7 +8974,7 @@ html.native-page:is(.sheet-open, .personal-open):has(#workspace:not([hidden]))
 .pref-theme i:last-child {
   width: 52%;
   justify-self: end;
-  background: #319f98;
+  background: var(--mint);
 }
 .pref-nav {
   display: flex;
@@ -9052,9 +9097,7 @@ html.native-page:is(.sheet-open, .personal-open):has(#workspace:not([hidden]))
   padding: 9px 13px 0;
   margin: 0;
 }
-.settings-view .liquid-control input[type="range"] {
-  height: 32px;
-}
+
 [data-choice="diaryScale"] .pref-options {
   gap: 2px;
   background: var(--pref-fill);
@@ -9131,7 +9174,7 @@ html.native-page:is(.sheet-open, .personal-open):has(#workspace:not([hidden]))
   width: 17px;
   flex: none;
 }
-.managed-session[open] summary > .icon {
+.managed-session summary[aria-expanded="true"] > .icon {
   transform: rotate(90deg);
 }
 .settings-view .session-details {
@@ -9182,6 +9225,7 @@ html.native-page:is(.sheet-open, .personal-open):has(#workspace:not([hidden]))
   padding: 14px;
 }
 .pref-usage strong {
+  font-variant-numeric: tabular-nums;
   font-size: 25px;
   letter-spacing: -0.6px;
 }
@@ -9224,7 +9268,7 @@ html.native-page:is(.sheet-open, .personal-open):has(#workspace:not([hidden]))
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
-.pref-usage + button {
+.storage-actions > button {
   width: 100%;
   border-top: 1px solid var(--divider-row);
   border-radius: 0;
@@ -9272,9 +9316,6 @@ html.native-page:is(.sheet-open, .personal-open):has(#workspace:not([hidden]))
     transition:
       font-size 180ms ease,
       padding 180ms ease;
-  }
-  .managed-session[open] .session-details {
-    animation: answer-appear 200ms ease-out;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -9326,10 +9367,7 @@ html.native-page:is(.sheet-open, .personal-open):has(#workspace:not([hidden]))
   background: transparent;
   box-shadow: none;
 }
-.settings-view .pref-usage + button {
-  min-height: 46px;
-  text-decoration: none;
-}
+
 .settings-view .push-buttons .text-button {
   color: var(--blue);
 }
@@ -9338,4 +9376,472 @@ html.native-page:is(.sheet-open, .personal-open):has(#workspace:not([hidden]))
 }
 .settings-view .pref-example .lesson-time {
   color: var(--muted);
+}
+
+/* WebKit reads the background of a full-width fixed box at the top
+   of an installed app. Clip its paint to avoid covering the header. */
+.system-edge {
+  display: none;
+}
+html[data-standalone="ios"] .system-edge {
+  display: block;
+  position: fixed;
+  inset: 0 0 auto;
+  height: 12px;
+  z-index: 21;
+  pointer-events: none;
+  background-color: var(--system-edge, var(--bg));
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+.pref-theme[data-mode="light"] i:first-child,
+.pref-theme[data-mode="system"] i:first-child {
+  background: var(--preview-light-primary, var(--primary-bg));
+}
+.pref-theme[data-mode="dark"] i:first-child {
+  background: var(--preview-dark-primary, var(--primary-bg));
+}
+.pref-theme[data-mode="dark"] i:last-child,
+.pref-theme[data-mode="system"] i:last-child {
+  background: var(--preview-dark-secondary, var(--mint));
+}
+.pref-theme[data-mode="light"] i:last-child {
+  background: var(--preview-light-secondary, var(--mint));
+}
+.pref-options {
+  --gap: 7px;
+  position: relative;
+  isolation: isolate;
+}
+[data-choice="diaryScale"] .pref-options {
+  --gap: 2px;
+  --inset: 3px;
+}
+.pref-marker {
+  position: absolute;
+  pointer-events: none;
+  z-index: 0;
+  inset: var(--inset, 0px) auto var(--inset, 0px) var(--inset, 0px);
+  width: calc(
+    (100% - var(--inset, 0px) * 2 + var(--gap)) / var(--choices) - var(--gap)
+  );
+  transform: translateX(calc(var(--selected) * (100% + var(--gap))));
+  background: var(--pref-accent);
+  border-radius: 16px;
+  box-shadow:
+    inset 0 0 0 1.6px var(--blue),
+    0 2px 5px #1018200d;
+}
+[data-choice="diaryScale"] .pref-marker {
+  border-radius: 12px;
+}
+.settings-view .pref-options input:checked + .pref-tile {
+  background: transparent;
+  box-shadow: none;
+}
+.pref-options label {
+  z-index: 1;
+}
+.pref-options .pref-tile {
+  background-color: transparent;
+}
+.pref-choices:not([data-choice="diaryScale"]) .pref-options label::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--surface);
+  border-radius: 16px;
+  z-index: -1;
+}
+.pref-choices:not([data-choice="diaryScale"]) .pref-options label {
+  z-index: auto;
+}
+.pref-options .pref-tile {
+  position: relative;
+}
+.pref-options input:checked + .pref-tile :is(.pref-nav, .pref-theme) {
+  transform: scale(1.045);
+}
+.pref-toggle .liquid-switch::after {
+  transform-origin: left center;
+}
+.pref-toggle:has(input:not(:disabled)):active .liquid-switch::after {
+  transform: scaleX(1.19);
+}
+.pref-toggle:active input:checked + .liquid-switch::after {
+  transform: translateX(12px) scaleX(1.19);
+}
+.pref-toggle:has(input:not(:disabled)):active .liquid-switch {
+  transform: scale(1.06);
+}
+.settings-view .accent-choices {
+  position: relative;
+  padding-inline: 0;
+}
+.settings-view .accent-option[aria-pressed="true"] .accent-swatch {
+  outline: none;
+}
+.accent-choices::before {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  top: 50%;
+  left: calc((var(--selected, 0) + 0.5) * 100% / var(--choices, 7));
+  width: calc(clamp(24px, 7.5vw, 32px) + 6px);
+  aspect-ratio: 1;
+  border: 2px solid var(--blue);
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+}
+.background-choices::before {
+  width: calc(clamp(35px, 10vw, 44px) + 5px);
+  height: 34px;
+  border-radius: 14px;
+}
+.accent-choices.custom-picked::before {
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.68);
+}
+.settings-view .accent-option .icon {
+  visibility: visible;
+  opacity: 0;
+  transform: scale(0.45) rotate(-20deg);
+}
+.settings-view .accent-option[aria-pressed="true"] .icon {
+  opacity: 1;
+  transform: none;
+}
+.settings-view .accent-custom {
+  overflow: hidden;
+  min-height: 0;
+  padding: 4px 6px;
+  gap: 9px;
+  cursor: pointer;
+}
+.color-editor {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+.settings-view .color-editor .accent-custom-editor {
+  width: 44px;
+  height: 44px;
+  padding: 4px;
+  margin: 0;
+  cursor: pointer;
+  background: var(--custom-color);
+  background-clip: content-box;
+  border-radius: 15px;
+  appearance: none;
+}
+.color-editor .icon {
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 50%;
+  width: 18px;
+  height: 18px;
+  padding: 3px;
+  pointer-events: none;
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  box-shadow: 0 1px 3px #17263830;
+  stroke-width: 2.2;
+}
+.settings-view .color-editor input::-webkit-color-swatch {
+  border-radius: 11px;
+}
+.settings-view .accent-custom-select {
+  gap: 2px;
+  display: grid;
+  align-content: center;
+  justify-items: start;
+}
+.settings-view .accent-custom-select strong {
+  font-size: 14px;
+}
+.settings-view .accent-hex {
+  margin: 0;
+  font-family: ui-monospace, monospace;
+  letter-spacing: 0.3px;
+}
+.settings-view .accent-custom.selected {
+  background: var(--pref-accent);
+  box-shadow: inset 0 0 0 1.35px var(--blue);
+}
+.settings-view .accent-custom-remove {
+  background: transparent;
+  border: none;
+  padding: 5px;
+}
+.settings-view .accent-custom-remove .icon {
+  width: 30px;
+  height: 30px;
+  padding: 7px;
+  border-radius: 50%;
+  background: var(--pref-fill);
+  color: var(--danger-ink);
+}
+.settings-view .liquid-control-value {
+  padding: 4px 8px;
+  background: var(--pref-fill);
+  font-size: 13px;
+  border-radius: 12px;
+  font-weight: 600;
+}
+.settings-view .liquid-control {
+  padding: 10px 14px 0;
+  font-weight: 500;
+}
+.settings-view .liquid-control + .liquid-control {
+  border-top: 1px solid var(--line);
+}
+.settings-view :is(.pref-action, .push-buttons button, .session-confirm button),
+:is(#appearance-reset, #custom-color-editor) .dialog-actions button {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 44px;
+  margin: 0;
+  padding: 9px 13px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--blue);
+  background: var(--pref-accent);
+  border-radius: 16px;
+  border: 0;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 11%, transparent);
+  text-decoration: none;
+  touch-action: manipulation;
+}
+.settings-view button.pref-action .icon {
+  width: 17px;
+  height: 17px;
+  stroke-width: 2.1;
+}
+.settings-view .push-buttons {
+  gap: 8px;
+}
+.settings-view .push-buttons button.primary-button,
+:is(#appearance-reset, #custom-color-editor) .dialog-actions .primary-button {
+  background: var(--primary-bg);
+  color: var(--on-accent);
+}
+.settings-view
+  :is(
+    button.danger-text,
+    .appearance-reset-section button,
+    .push-buttons .text-button:last-child
+  ) {
+  background: color-mix(in srgb, var(--danger-ink) 9%, var(--surface));
+  color: var(--danger-ink);
+}
+.settings-view .pref-action.accent-add {
+  margin-top: 7px;
+}
+.settings-view
+  .pref-action:is(
+    .liquid-controls-reset,
+    .storage-actions > button,
+    .managed-sessions > button
+  ) {
+  margin: 5px 10px 10px;
+  width: calc(100% - 20px);
+  border-radius: 13px;
+}
+.settings-view .session-body .pref-action {
+  margin: 10px 0 12px;
+}
+.settings-view .session-confirm {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+  align-items: stretch;
+  padding: 12px;
+}
+.session-confirm p {
+  grid-column: 1/-1;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.session-confirm button[aria-busy]::before {
+  content: "";
+  display: block;
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+}
+.settings-view[data-syncing] :is(.push-categories, .pref-card) {
+  position: relative;
+}
+.settings-view[data-syncing] :is(.push-categories, .pref-card)::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 14%;
+  height: 2px;
+  width: 72%;
+  border-radius: 4px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--blue), transparent);
+  opacity: 0.6;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .settings-view {
+    --settle: cubic-bezier(0.18, 0.82, 0.25, 1.13);
+  }
+  .pref-marker {
+    transition:
+      transform 330ms var(--settle),
+      background-color 190ms ease,
+      box-shadow 190ms ease;
+  }
+  .pref-nav,
+  .pref-theme,
+  .pref-theme i,
+  .settings-view .accent-custom,
+  .pref-toggle .liquid-switch,
+  .pref-range::before,
+  .liquid-control-value,
+  .settings-view .pref-card,
+  .settings-view .accent-choices {
+    transition:
+      background-color 210ms ease,
+      box-shadow 230ms ease,
+      color 170ms ease,
+      transform 285ms var(--settle);
+  }
+  .pref-toggle .liquid-switch::after {
+    transition:
+      transform 305ms cubic-bezier(0.23, 0.78, 0.28, 1.18),
+      background-color 185ms ease;
+  }
+  .accent-choices::before {
+    transition:
+      left 300ms var(--settle),
+      opacity 140ms ease,
+      transform 245ms var(--settle),
+      border-color 150ms ease;
+  }
+  .settings-view .accent-option .icon {
+    transition:
+      opacity 135ms ease,
+      transform 255ms var(--settle);
+  }
+  .settings-view
+    :is(
+      .pref-action,
+      .push-buttons button,
+      .session-confirm button,
+      .color-editor,
+      .accent-custom-remove,
+      .accent-custom-select
+    ),
+  :is(#appearance-reset, #custom-color-editor) .dialog-actions button {
+    transition:
+      transform 310ms cubic-bezier(0.2, 0.83, 0.24, 1.19),
+      background-color 160ms ease,
+      opacity 160ms ease;
+  }
+  .settings-view
+    :is(
+      .pref-action,
+      .push-buttons button,
+      .session-confirm button,
+      .accent-custom-select
+    ):active:not(:disabled),
+  :is(#appearance-reset, #custom-color-editor) .dialog-actions button:active {
+    transform: scale(0.968);
+    transition-duration: 75ms;
+  }
+  .settings-view :is(.color-editor, .accent-custom-remove):active {
+    transform: scale(0.89);
+    transition-duration: 75ms;
+  }
+  .pref-thumb::before {
+    transition:
+      transform 330ms cubic-bezier(0.19, 0.82, 0.28, 1.24),
+      box-shadow 210ms ease;
+  }
+  .pref-range input:active + .pref-thumb::before {
+    transition-duration: 145ms;
+  }
+  .settings-view .session-confirm button[aria-busy]::before {
+    animation: pref-turn 720ms linear infinite;
+  }
+  .settings-view[data-syncing] :is(.push-categories, .pref-card)::after {
+    animation: pref-pending 1s ease-in-out 160ms infinite both;
+  }
+}
+@keyframes pref-turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+@keyframes pref-pending {
+  0%,
+  100% {
+    opacity: 0;
+    transform: scaleX(0.15);
+  }
+  50% {
+    opacity: 0.7;
+    transform: scaleX(1);
+  }
+}
+
+.settings-view .storage-actions {
+  overflow: hidden;
+}
+.settings-view .appearance-reset-section {
+  margin-top: 12px;
+}
+.settings-view .pref-action:hover,
+.settings-view .session-confirm button:hover,
+.settings-view .push-buttons button:hover {
+  text-decoration: none;
+}
+.settings-view .pref-usage strong {
+  display: block;
+}
+.settings-view .accent-custom.retiring-color {
+  pointer-events: none;
+}
+.settings-view .pref-card:has(.pref-usage) {
+  overflow: hidden;
+}
+@media (prefers-reduced-motion: no-preference) {
+  body:has(.settings-view[data-settings="settings-appearance"]) {
+    transition: background-color 185ms ease-out;
+  }
+  .settings-view
+    :is(
+      .pref-title,
+      .accent-picker legend,
+      .settings-note,
+      .accent-custom-select
+    ) {
+    transition: color 160ms ease;
+  }
+  .settings-view .pref-options label:active .pref-tile,
+  .settings-view .accent-option:active .accent-swatch {
+    transition-duration: 75ms;
+  }
+  .settings-view .pref-options label:not(:active) .pref-tile,
+  .settings-view .accent-option:not(:active) .accent-swatch {
+    transition-timing-function: var(--settle);
+  }
+  .settings-view .pref-action:active:not(:disabled) {
+    filter: brightness(0.94);
+  }
 }

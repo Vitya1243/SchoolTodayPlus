@@ -35,12 +35,20 @@ export function settingChoices(name, title, options, read, save, preview) {
   const field = el("fieldset", undefined, "pref-choices");
   field.dataset.choice = name;
   const items = el("div", undefined, "pref-options");
+  const marker = el("span", undefined, "pref-marker");
+  marker.setAttribute("aria-hidden", "true");
+  items.style.setProperty("--choices", options.length);
+  items.append(marker);
   const note = el("p", "", "settings-note");
   note.setAttribute("role", "status");
   const controls = [];
   const refresh = () => {
     const selected = String(read());
-    for (const radio of controls) radio.checked = radio.value === selected;
+    const index = controls.findIndex((radio) => radio.value === selected);
+    controls.forEach((radio, i) => {
+      radio.checked = i === index;
+    });
+    marker.style.setProperty("--selected", Math.max(0, index));
   };
   for (const [value, text] of options) {
     const label = el("label");
@@ -66,4 +74,42 @@ export function settingChoices(name, title, options, read, save, preview) {
   field.append(el("legend", title, "pref-title"), items, note);
   refresh();
   return { field, refresh };
+}
+
+// Reverse from the current rendered height, including during rapid taps.
+export function revealPanel(panel, open, after) {
+  const start = panel.hidden ? 0 : panel.getBoundingClientRect().height;
+  panel._motion?.cancel();
+  panel.hidden = false;
+  panel.inert = !open;
+  const finish = () => {
+    panel.hidden = !open;
+    panel._motion = null;
+    after?.();
+  };
+  if (
+    !panel.isConnected ||
+    matchMedia("(prefers-reduced-motion: reduce)").matches
+  ) {
+    finish();
+    return;
+  }
+  const end = open ? panel.getBoundingClientRect().height : 0;
+  const motion = panel.animate(
+    [
+      { height: start + "px", overflow: "hidden", opacity: start ? 1 : 0 },
+      { height: end + "px", overflow: "hidden", opacity: open ? 1 : 0 },
+    ],
+    { duration: open ? 285 : 205, easing: "cubic-bezier(.2,.78,.23,1)" },
+  );
+  panel._motion = motion;
+  motion.onfinish = () => {
+    if (panel._motion === motion) finish();
+  };
+}
+
+export function styleAction(node, symbol) {
+  node.classList.add("pref-action");
+  if (symbol) node.prepend(icon(symbol));
+  return node;
 }

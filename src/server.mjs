@@ -94,6 +94,7 @@ export async function createApplication({
     ["/personal-model.js", "personal-model.js"],
     ["/settings.js", "settings.js"],
     ["/settings-controls.js", "settings-controls.js"],
+    ["/settings-sync.js", "settings-sync.js"],
     ["/diary-weeks.js", "diary-weeks.js"],
     ["/appearance.js", "appearance.js"],
     ["/themes.css", "themes.css"],

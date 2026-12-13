@@ -408,12 +408,27 @@
     const loginColor = document.querySelector("#login:not([hidden])")
       ? getComputedStyle(root).getPropertyValue("--login-bg").trim()
       : "";
+    const standalone = window.navigator?.standalone === true;
+    if (standalone) {
+      // iOS samples a fixed top edge independently from the browser theme tag.
+      const color = loginColor || background;
+      if (root.style.getPropertyValue("--system-edge") !== color) {
+        root.dataset.standalone = "ios";
+        root.style.setProperty("--system-edge", color);
+        // Invalidate the sampled layer even when the page is stationary.
+        const edge = document.querySelector(".system-edge");
+        if (edge) edge.replaceWith(edge.cloneNode(false));
+      }
+    }
     document
       .querySelector('meta[name="theme-color"]')
       ?.setAttribute("content", loginColor || background);
     document
       .querySelector('meta[name="apple-mobile-web-app-status-bar-style"]')
-      ?.setAttribute("content", theme === "dark" ? "black" : "default");
+      ?.setAttribute(
+        "content",
+        !standalone && theme === "dark" ? "black" : "default",
+      );
   }
   function applyGlassTuning() {
     for (const name of ["blur", "opacity", "highlights", "ambient"]) {
@@ -471,6 +486,19 @@
       );
     },
     mode: () => values.mode,
+    previewPalette(theme) {
+      const bg = backgroundColor(
+        values[theme === "dark" ? "darkBackground" : "background"],
+        theme,
+      );
+      const colors = palette(values.accent, theme, bg);
+      return {
+        bg,
+        primary:
+          colors["primary-bg"] || (theme === "dark" ? "#98c5f5" : "#356598"),
+        secondary: colors.mint || (theme === "dark" ? "#83d7c8" : "#197d75"),
+      };
+    },
     backgrounds,
     darkBackgrounds,
     theme: () => root.dataset.theme,

@@ -45,6 +45,7 @@ export function el(tag, text, className) {
   return n;
 }
 const paths = {
+  plus: ["M5 12h14M12 5v14"],
   palette: [
     "M12 3a9 9 0 1 0 0 18c2 0 3-1.5 2-3s0-3 2-3h2a4 4 0 0 0 4-4c0-4-5-8-10-8Z",
     "M7 11h.3M10 7.5h.3M15 7.5h.3M18 11h.3",

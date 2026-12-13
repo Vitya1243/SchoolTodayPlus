@@ -3,6 +3,8 @@ import {
   settingIcon,
   settingSwitch,
   settingChoices,
+  revealPanel,
+  styleAction,
 } from "./settings-controls.js";
 import { cacheSizes } from "./offline.js";
 import {
@@ -194,6 +196,16 @@ function editHexColor(id, appearance, saveColor, initialColor) {
   document.body.append(dialog);
   dialog.showModal();
 }
+function colorEditor(input) {
+  const holder = el("span", undefined, "color-editor");
+  holder.append(input, icon("edit"));
+  return holder;
+}
+function selectSwatch(choices, index) {
+  choices.style.setProperty("--choices", choices.childElementCount);
+  choices.style.setProperty("--selected", Math.max(index, 0));
+  choices.classList.toggle("custom-picked", index < 0);
+}
 function accentPicker(root) {
   const appearance = window.vTodayAppearance;
   if (!appearance) return;
@@ -229,7 +241,7 @@ function accentPicker(root) {
   const customList = el("div", undefined, "accent-custom-list");
   const rows = new Map();
   const add = button(
-    "+ Додати колір",
+    "Додати колір",
     () => {
       const result = appearance.addCustomColor();
       if (!result) return;
@@ -238,6 +250,7 @@ function accentPicker(root) {
     },
     "secondary-button accent-add",
   );
+  styleAction(add, "plus");
   const makeRow = (item) => {
     const node = el("div", undefined, "accent-custom");
     node.dataset.customId = item.id;
@@ -261,6 +274,7 @@ function accentPicker(root) {
         ? native
         : button("", () => editHexColor(item.id, appearance, saveColor), "");
     editor.classList.add("accent-custom-editor");
+    editor.dataset.read = "true";
     if (editor === native) {
       native.name = "accentCustom";
       native.addEventListener("input", () => saveColor(native.value));
@@ -281,8 +295,8 @@ function accentPicker(root) {
       },
       "icon-button accent-custom-remove",
     );
-    remove.append(icon("close"));
-    node.append(editor, select, remove);
+    remove.append(icon("trash"));
+    node.append(colorEditor(editor), select, remove);
     node.addEventListener("click", (event) => {
       if (!event.target.closest("button,input"))
         savedMessage(appearance.setAccent("custom:" + item.id));
@@ -303,6 +317,16 @@ function accentPicker(root) {
   root.append(field);
   root.refreshAppearance = () => {
     const value = appearance.accent();
+    selectSwatch(
+      choices,
+      appearance.accents.findIndex((p) => p.id === value),
+    );
+    for (const mode of ["light", "dark"]) {
+      const colors = appearance.previewPalette?.(mode);
+      if (colors)
+        for (const [key, color] of Object.entries(colors))
+          root.style.setProperty("--preview-" + mode + "-" + key, color);
+    }
     for (const option of choices.children)
       option.setAttribute(
         "aria-pressed",
@@ -312,7 +336,10 @@ function accentPicker(root) {
       ids = new Set(colors.map((item) => item.id));
     for (const [id, row] of rows) {
       if (!ids.has(id)) {
-        row.node.remove();
+        row.node.inert = true;
+        row.node.removeAttribute("data-custom-id");
+        row.node.classList.add("retiring-color");
+        revealPanel(row.node, false, () => row.node.remove());
         rows.delete(id);
       }
     }
@@ -322,6 +349,10 @@ function accentPicker(root) {
         row = makeRow(item);
         rows.set(item.id, row);
         customList.append(row.node);
+        if (root.isConnected) {
+          row.node.hidden = true;
+          revealPanel(row.node, true);
+        }
       }
       const label =
         index === 0 ? "Власний колір" : "Власний колір " + (index + 1);
@@ -415,13 +446,14 @@ function backgroundPicker(root, previousField) {
           "",
         );
   editor.classList.add("accent-custom-editor");
+  editor.dataset.read = "true";
   editor.setAttribute("aria-label", "Змінити власний колір фону");
   if (editor === native) {
     native.name = "backgroundCustom";
     native.addEventListener("input", () => save(native.value));
     native.addEventListener("change", () => save(native.value));
   }
-  custom.append(editor, select);
+  custom.append(colorEditor(editor), select);
   field.append(
     choices,
     custom,
@@ -442,6 +474,10 @@ function backgroundPicker(root, previousField) {
       return;
     }
     const selected = appearance.background(theme);
+    selectSwatch(
+      choices,
+      presets.findIndex((p) => p.id === selected),
+    );
     for (const option of choices.children)
       option.setAttribute(
         "aria-pressed",
@@ -495,7 +531,11 @@ function glassControls(root, glassSwitch, status) {
         ? ""
         : "Параметри застосовано до закриття застосунку.";
     });
-    label.append(el("span", title), value, range);
+    const track = el("span", undefined, "pref-range");
+    const thumb = el("span", undefined, "pref-thumb");
+    thumb.setAttribute("aria-hidden", "true");
+    track.append(range, thumb);
+    label.append(el("span", title), value, track);
     content.append(label);
     sliders.push({ name, range, value });
   }
@@ -510,6 +550,7 @@ function glassControls(root, glassSwitch, status) {
       "secondary-button liquid-controls-reset",
     ),
   );
+  styleAction(content.lastElementChild, "refresh");
   root.refreshGlass = () => {
     const open = appearance.liquidGlass();
     const tuning = appearance.glassTuning();
@@ -523,7 +564,7 @@ function glassControls(root, glassSwitch, status) {
       if (value.textContent !== label) {
         value.textContent = label;
         range.setAttribute("aria-valuetext", label);
-        range.style.setProperty(
+        range.parentElement.style.setProperty(
           "--liquid-control-progress",
           (tuning[name] / Number(range.max)) * 100 + "%",
         );
@@ -595,7 +636,7 @@ function resetAppearanceButton(root, actions) {
     },
     "secondary-button",
   );
-  section.append(reset, status);
+  section.append(styleAction(reset, "refresh"), status);
   root.append(section);
 }
 export function renderSettings(id, actions) {
@@ -734,6 +775,11 @@ export function renderSettings(id, actions) {
       el("p", "Завантаження сеансів…", "settings-status muted"),
       el("div", undefined, "managed-sessions"),
     );
+  // Device-only controls remain usable while account writes are offline.
+  for (const input of root.querySelectorAll(
+    'input[type="radio"], input[name="liquidGlass"], input[type="range"],input[name="confirmActions"]',
+  ))
+    input.dataset.read = "true";
   return root;
 }
 const when = (n) =>
@@ -748,55 +794,37 @@ const when = (n) =>
     : "Невідомо";
 const place = (s) =>
   [s.city, s.country].filter(Boolean).join(", ") || "Місце невідоме";
-export async function mountSettings(
-  root,
-  api,
-  { onWeekends, onHomework, onNextHomework, onLogout },
-) {
+export async function mountSettings(root, api, { calendar, onLogout }) {
   const id = root.dataset.settings;
   root.refreshAppearance?.();
   if (id === "settings-offline") return root.firstElementChild.refresh();
   root.refreshConfirmation?.();
   if (!["settings-calendar", "settings-sessions"].includes(id)) return;
   const status = root.querySelector(".settings-status");
+  if (!calendar.active()) {
+    status.textContent = "Для синхронізації потрібне підключення до інтернету.";
+    return;
+  }
+  if (id === "settings-calendar") {
+    const controls = root.querySelectorAll(".pref-toggle input");
+    for (const input of controls)
+      input.onchange = () => calendar.change(input.name, input.checked);
+    return calendar.watch(({ state, selected, error, saving }) => {
+      status.textContent =
+        error ||
+        (state?.available ? "" : "Синхронізація на цьому пристрої недоступна.");
+      root.toggleAttribute("data-syncing", saving);
+      for (const input of controls) {
+        input.disabled = !state?.available;
+        if (selected) input.checked = selected[input.name];
+      }
+    });
+  }
   try {
     let state = await api("/api/settings");
     if (!root.isConnected) return;
     if (!state.available) {
       status.textContent = "Доступно у хмарній версії SchoolToday+.";
-      return;
-    }
-    if (id === "settings-calendar") {
-      status.textContent = "";
-      for (const [name, callback] of [
-        ["showWeekends", onWeekends],
-        ["markHomework", onHomework],
-        ["showNextHomework", onNextHomework],
-      ]) {
-        const input = root.querySelector('input[name="' + name + '"]');
-        const read = (state) =>
-          name === "showWeekends" ? !!state[name] : state[name] !== false;
-        input.checked = read(state);
-        input.disabled = false;
-        input.onchange = async () => {
-          input.disabled = true;
-          const wanted = input.checked;
-          try {
-            const result = await api("/api/settings", {
-              method: "POST",
-              data: { action: "preferences", [name]: wanted },
-            });
-            input.checked = read(result);
-            callback?.(input.checked);
-            status.textContent = "";
-          } catch {
-            input.checked = !wanted;
-            status.textContent = "Не вдалося зберегти. Спробуй ще раз.";
-          } finally {
-            input.disabled = false;
-          }
-        };
-      }
       return;
     }
     const list = root.querySelector(".managed-sessions");
@@ -843,7 +871,22 @@ export async function mountSettings(
           ["Вузол Cloudflare", s.colo],
         ])
           if (value) fields.append(el("dt", label), el("dd", value));
-        card.append(title, fields);
+        const body = el("div", undefined, "session-body");
+        body.append(fields);
+        card.append(title, body);
+        let expanded = false;
+        title.addEventListener("click", (event) => {
+          event.preventDefault();
+          expanded = !expanded;
+          if (!card.open) {
+            body.hidden = true;
+            card.open = true;
+          }
+          title.setAttribute("aria-expanded", String(expanded));
+          revealPanel(body, expanded, () => {
+            card.open = expanded;
+          });
+        });
         const revoke = button(
           s.current ? "Вийти на цьому пристрої" : "Завершити сеанс",
           () => {
@@ -884,19 +927,24 @@ export async function mountSettings(
               button(
                 "Скасувати",
                 () => {
-                  confirm.remove();
-                  revoke.hidden = false;
+                  revealPanel(confirm, false, () => {
+                    confirm.remove();
+                    revoke.hidden = false;
+                    revoke.focus({ preventScroll: true });
+                  });
                 },
                 "text-button",
               ),
             );
             revoke.hidden = true;
-            card.append(confirm);
+            body.append(confirm);
+            confirm.hidden = true;
+            revealPanel(confirm, true);
           },
           "text-button danger-text",
         );
         delete revoke.dataset.read;
-        card.append(revoke);
+        body.append(styleAction(revoke));
         list.append(card);
       }
       if (state.sessions.some((s) => !s.current)) {
@@ -933,18 +981,23 @@ export async function mountSettings(
               button(
                 "Скасувати",
                 () => {
-                  confirm.remove();
-                  others.disabled = false;
+                  revealPanel(confirm, false, () => {
+                    confirm.remove();
+                    others.disabled = false;
+                    others.focus({ preventScroll: true });
+                  });
                 },
                 "text-button",
               ),
             );
             list.append(confirm);
+            confirm.hidden = true;
+            revealPanel(confirm, true);
           },
           "secondary-button danger-text",
         );
         delete others.dataset.read;
-        list.append(others);
+        list.append(styleAction(others));
       }
     };
     draw();
@@ -957,56 +1010,96 @@ export async function mountSettings(
   }
 }
 
+const byteFormat = new Intl.NumberFormat("uk-UA", { maximumFractionDigits: 1 });
 const bytes = (n) => {
   if (n === 0) return "0 Б";
   const i = Math.min(3, Math.floor(Math.log(n) / Math.log(1024)));
-  return (
-    Number((n / 1024 ** i).toFixed(1)).toLocaleString("uk-UA") +
-    " " +
-    ["Б", "КБ", "МБ", "ГБ"][i]
+  return byteFormat.format(n / 1024 ** i) + " " + ["Б", "КБ", "МБ", "ГБ"][i];
+};
+function swapAction(container, next) {
+  const from = container.getBoundingClientRect().height;
+  for (const motion of container.getAnimations()) motion.cancel();
+  for (const child of container.children) child.hidden = child !== next;
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const to = container.getBoundingClientRect().height;
+  container.animate([{ height: from + "px" }, { height: to + "px" }], {
+    duration: 255,
+    easing: "cubic-bezier(.2,.75,.2,1)",
+  });
+  next.animate(
+    [
+      { opacity: 0, transform: "translateY(-4px) scale(.98)" },
+      { opacity: 1, transform: "none" },
+    ],
+    { duration: 190, easing: "ease-out" },
   );
+}
+const sizeLabels = {
+  views: "Сторінки",
+  thumb: "Мініатюри",
+  original: "Вкладення",
 };
 function storagePanel(actions) {
   const panel = settingsGroup("Кеш цього акаунта");
+  const owner = actions.storageScope();
   const body = panel.lastElementChild;
-  const report = el("div", "Підрахунок…", "pref-usage");
+  const report = el("div", undefined, "pref-usage");
+  const sumLabel = el("strong", "Підрахунок…");
+  const bar = el("div", undefined, "pref-bar");
+  bar.setAttribute("aria-hidden", "true");
+  report.append(sumLabel, bar);
+  const rows = Object.entries(sizeLabels).map(([key, label]) => {
+    const row = el("div", undefined, "pref-meter"),
+      part = el("span"),
+      count = el("span", "—");
+    part.dataset.size = row.dataset.size = key;
+    bar.append(part);
+    row.append(el("span", label), count);
+    report.append(row);
+    return { key, part, count };
+  });
+  const total = el("p", "", "settings-note");
   const status = el("p", "", "settings-note");
   status.setAttribute("role", "status");
-  const total = el("p", "", "settings-note");
-  const clear = button(
-    "Очистити кеш",
-    () => {
-      clear.hidden = true;
-      confirm.hidden = false;
-      cancel.focus({ preventScroll: true });
-    },
-    "text-button danger-text",
-  );
   const confirm = el("div", undefined, "session-confirm");
   confirm.hidden = true;
-  const cancel = button(
-    "Скасувати",
-    () => {
-      confirm.hidden = true;
-      clear.hidden = false;
-      clear.focus({ preventScroll: true });
-    },
-    "text-button",
+  const clear = styleAction(
+    button(
+      "Очистити кеш",
+      () => {
+        swapAction(actionsBox, confirm);
+        cancel.focus({ preventScroll: true });
+      },
+      "danger-text",
+    ),
+    "trash",
   );
+  clear.disabled = true;
+  const close = () => {
+    swapAction(actionsBox, clear);
+    if (!clear.disabled) clear.focus({ preventScroll: true });
+  };
+  const cancel = button("Скасувати", close, "text-button");
   const yes = button(
     "Очистити",
     async () => {
+      if (owner !== actions.storageScope()) return;
       yes.disabled = cancel.disabled = true;
+      yes.setAttribute("aria-busy", "true");
+      yes.textContent = "Очищення…";
+      status.textContent = "";
       const success = await actions.clearOffline();
-      yes.disabled = cancel.disabled = false;
-      confirm.hidden = true;
-      clear.hidden = false;
-      await panel.refresh();
+      if (owner !== actions.storageScope()) return;
+      if (success) await refresh(true);
       status.textContent = success
         ? "Кеш очищено."
         : "Не вдалося очистити кеш.";
+      yes.disabled = cancel.disabled = false;
+      yes.removeAttribute("aria-busy");
+      yes.textContent = "Очистити";
+      close();
     },
-    "text-button danger-text",
+    "danger-text",
   );
   delete yes.dataset.read;
   confirm.append(
@@ -1017,7 +1110,9 @@ function storagePanel(actions) {
     cancel,
     yes,
   );
-  body.append(report, clear, confirm);
+  const actionsBox = el("div", undefined, "storage-actions");
+  actionsBox.append(clear, confirm);
+  body.append(report, actionsBox);
   panel.append(
     status,
     el(
@@ -1027,40 +1122,70 @@ function storagePanel(actions) {
     ),
     total,
   );
-  panel.refresh = async () => {
+  let previous,
+    frame,
+    revision = 0;
+  const sum = (s) => Object.values(s).reduce((a, b) => a + b, 0);
+  function draw(sizes, animate) {
+    cancelAnimationFrame(frame);
+    const target = sum(sizes),
+      start = previous;
+    previous = sizes;
+    const from = start ? sum(start) : 0;
+    const span =
+      animate &&
+      from > target &&
+      !matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? 460
+        : 0;
+    const begin = performance.now();
+    const paint = (now) => {
+      const progress =
+        span && panel.isConnected
+          ? Math.min(1, Math.max(0, (now - begin) / span))
+          : 1;
+      const remaining = (1 - progress) ** 3;
+      let displayed = 0;
+      for (const { key, part, count } of rows) {
+        const n = Math.round(
+          sizes[key] + ((start?.[key] ?? 0) - sizes[key]) * remaining,
+        );
+        const width =
+          (from ? start[key] / from : 0) * remaining +
+          (target ? sizes[key] / target : 0) * (1 - remaining);
+        part.style.width = 100 * width + "%";
+        displayed += n;
+        count.textContent = bytes(n);
+      }
+      sumLabel.textContent = (displayed ? "≈ " : "") + bytes(displayed);
+      if (progress < 1) frame = requestAnimationFrame(paint);
+    };
+    paint(begin);
+  }
+  async function refresh(animate = false) {
+    const id = ++revision;
     const scope = actions.storageScope();
-    total.textContent = "";
-    status.textContent = "";
+    total.textContent = status.textContent = "";
     try {
       const sizes = await cacheSizes(scope);
-      const sum = Object.values(sizes).reduce((a, b) => a + b, 0);
-      const bar = el("div", undefined, "pref-bar");
-      report.replaceChildren(el("strong", "≈ " + bytes(sum)), bar);
-      for (const [key, label] of [
-        ["views", "Сторінки"],
-        ["thumb", "Мініатюри"],
-        ["original", "Вкладення"],
-      ]) {
-        const row = el("div", undefined, "pref-meter");
-        const part = el("span");
-        part.dataset.size = row.dataset.size = key;
-        part.style.width = (sum ? (sizes[key] / sum) * 100 : 0) + "%";
-        bar.append(part);
-        row.append(el("span", label), el("span", bytes(sizes[key])));
-        report.append(row);
-      }
-      clear.disabled = !sum;
+      if (id !== revision || scope !== actions.storageScope()) return;
+      draw(sizes, animate);
+      clear.disabled = !sum(sizes);
     } catch {
-      report.textContent = "Браузер не надав розмір кешу.";
+      if (id !== revision) return;
+      status.textContent = "Браузер не надав розмір кешу.";
+      sumLabel.textContent = "—";
+      clear.disabled = false;
     }
     try {
       const estimate = await navigator.storage?.estimate?.();
-      if (Number.isFinite(estimate?.usage))
+      if (id === revision && Number.isFinite(estimate?.usage))
         total.textContent =
-          "Для всього сайту браузер оцінює використання у " +
+          "Увесь сайт займає приблизно " +
           bytes(estimate.usage) +
-          ". Це включає застосунок та інші локальні дані.";
+          ". Сюди входять застосунок та інші локальні дані.";
     } catch {}
-  };
+  }
+  panel.refresh = refresh;
   return panel;
 }

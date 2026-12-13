@@ -16,6 +16,7 @@ import {
 import { resolveGradeLink } from "./grade-links.js";
 import { createAttachments } from "./attachments.js";
 import { inlineAttachments, legacyHomework } from "./attachment-model.js";
+import { settingsChannel } from "./settings-sync.js";
 import { mountPushSettings, syncPushAccount, clearPushDevice } from "./push.js";
 import { settingsTitles, mountSettings } from "./settings.js";
 import { activitySession } from "./activity.js";
@@ -498,54 +499,99 @@ function warmSections(scope) {
   };
   backgroundTimer = setTimeout(next, 1200);
 }
-async function syncPreferences() {
-  if (!session?.authenticated) return;
+let settingsAccount;
+function accountSettings() {
   const scope = session.cacheScope;
-  const cachedPreferences = await getPreferences(scope).catch(() => ({
-    showWeekends: false,
-  }));
-  if (!session?.authenticated || session.cacheScope !== scope) return;
-  preferences = cachedPreferences;
-  if (!navigator.onLine) return;
-  try {
-    const state = await api("/api/settings", { background: true });
-    if (session.cacheScope !== scope || !session.authenticated) return;
-    if (state.available) {
-      const weekendsChanged =
-        preferences.showWeekends !== (state.showWeekends === true);
-      const changed =
-        weekendsChanged ||
-        (preferences.showNextHomework !== false) !==
-          (state.showNextHomework !== false);
-      if (changed) {
-        for (const [key, entry] of memory.views)
-          if (entry.result.value.kind === "daybook") memory.views.delete(key);
-      }
-      preferences = {
-        showWeekends: state.showWeekends === true,
-        markHomework: state.markHomework !== false,
-        showNextHomework: state.showNextHomework !== false,
-      };
-      savePreferences(scope, preferences).catch(() => {});
-      refreshHomeworkUI(document, actions);
-      if (
-        changed &&
-        lastResult?.value.kind === "daybook" &&
-        !pendingTabIntent
-      ) {
-        if (weekendsChanged) display(lastResult, { scroll: pageOffset() });
-        else {
-          updateDaybook(
-            $("view").firstElementChild,
-            lastResult.value,
-            actions,
-            current.day,
-          );
-          scheduleAttachments();
-        }
-      }
+  if (settingsAccount?.scope === scope) return settingsAccount;
+  const account = { scope };
+  settingsAccount = account;
+  const active = () =>
+    settingsAccount === account &&
+    session?.authenticated &&
+    session.cacheScope === scope;
+  account.calendar = settingsChannel({
+    active,
+    read: () => api("/api/settings", { background: true }),
+    write: (changes) =>
+      api("/api/settings", {
+        method: "POST",
+        data: { action: "preferences", ...changes },
+      }),
+    values: (state) => ({
+      showWeekends: state.showWeekends === true,
+      markHomework: state.markHomework !== false,
+      showNextHomework: state.showNextHomework !== false,
+    }),
+    persist: (value) => savePreferences(scope, value).catch(() => {}),
+    apply: applyPreferences,
+  });
+  account.push = settingsChannel({
+    active,
+    read: () => api("/api/push/status", { background: true }),
+    write: (_, categories) => {
+      // The backend interprets an empty selection as device revocation.
+      // A previously enabled category may have rolled back during this edit.
+      if (!Object.values(categories).some(Boolean))
+        throw Error("empty-categories");
+      return api("/api/push/preferences", {
+        method: "POST",
+        data: { categories },
+      });
+    },
+    values: (state) => state.categories || {},
+  });
+  return account;
+}
+function mountAccountSettings(node) {
+  if (node.dataset.settings === "settings-push")
+    mountPushSettings(node, api, accountSettings().push).catch(showError);
+  else
+    mountSettings(node, api, {
+      calendar: accountSettings().calendar,
+      onLogout: logout,
+    }).catch(showError);
+}
+function applyPreferences(next) {
+  const weekendsChanged = preferences.showWeekends !== next.showWeekends;
+  const changed =
+    weekendsChanged ||
+    (preferences.showNextHomework !== false) !== next.showNextHomework;
+  const marksChanged =
+    (preferences.markHomework !== false) !== next.markHomework;
+  preferences = next;
+  if (marksChanged) refreshHomeworkUI(document, actions);
+  if (!changed) return;
+  for (const [key, entry] of memory.views)
+    if (entry.result.value.kind === "daybook") memory.views.delete(key);
+  attachmentFiles.planDays([]);
+  if (weekendsChanged && !next.showWeekends) {
+    const remembered = memory.tabs.get("daybook");
+    if (
+      remembered?.day &&
+      [0, 6].includes(new Date(remembered.day + "T12:00:00Z").getUTCDay())
+    )
+      delete remembered.day;
+  }
+  if (
+    lastResult?.value.kind === "daybook" &&
+    !pendingTabIntent &&
+    $("view").firstElementChild?.matches(".daybook-view")
+  ) {
+    if (weekendsChanged) display(lastResult, { scroll: pageOffset() });
+    else {
+      updateDaybook(
+        $("view").firstElementChild,
+        lastResult.value,
+        actions,
+        current.day,
+      );
+      scheduleAttachments();
     }
-  } catch {}
+  }
+}
+async function syncPreferences() {
+  if (session?.authenticated && navigator.onLine)
+    await accountSettings().calendar.refresh();
 }
 const memory = new ViewMemory();
 const diaryWeeks = new DiaryWeeks();
@@ -893,11 +939,12 @@ async function showSession() {
   if (!session.authenticated) {
     pinDiaryDates(null);
     authenticatedScope = null;
+    settingsAccount = null;
     pendingTabIntent = null;
     lastResult = null;
     accountClass = "";
     reads.clear();
-    syncPushAccount(api, false).catch(() => {});
+    syncPushAccount().catch(() => {});
     preferences = { showWeekends: false };
     resetPersonal();
     attachmentFiles.clear();
@@ -993,6 +1040,7 @@ async function showSession() {
     }
   } else {
     if (authenticatedScope !== session.cacheScope) {
+      settingsAccount = null;
       resetPersonal();
       attachmentFiles.clear();
       diaryTemplate = null;
@@ -1043,7 +1091,7 @@ async function showSession() {
         return;
       }
       activitySession(api, scope);
-      syncPushAccount(api, true).catch(() => {});
+      syncPushAccount(accountSettings().push).catch(() => {});
       flushHomework(api, scope).catch(showError);
       await syncPreferences();
       if (session?.authenticated && session.cacheScope === scope)
@@ -2203,58 +2251,7 @@ function display(
   }
   if (result.value.kind === "daybook")
     layoutDaybook(node, { remounted: changed });
-  if (current.id === "settings-push")
-    mountPushSettings(node, api).catch(() => {});
-  const settingsScope = session.cacheScope;
-  if (settingsTitles[current.id])
-    mountSettings(node, api, {
-      onWeekends: (showWeekends) => {
-        if (!session.authenticated || session.cacheScope !== settingsScope)
-          return;
-        preferences = { ...preferences, showWeekends };
-        savePreferences(session.cacheScope, preferences).catch(() => {});
-        // Discard presentation only; source and personal records remain intact.
-        for (const [key, entry] of memory.views)
-          if (entry.result.value.kind === "daybook") memory.views.delete(key);
-        if (!showWeekends) {
-          const remembered = memory.tabs.get("daybook");
-          if (
-            remembered?.day &&
-            [0, 6].includes(new Date(remembered.day + "T12:00:00Z").getUTCDay())
-          )
-            delete remembered.day;
-        }
-      },
-      onHomework: (markHomework) => {
-        if (!session.authenticated || session.cacheScope !== settingsScope)
-          return;
-        preferences = { ...preferences, markHomework };
-        savePreferences(settingsScope, preferences).catch(() => {});
-        refreshHomeworkUI(document, actions);
-      },
-      onNextHomework: (showNextHomework) => {
-        if (!session.authenticated || session.cacheScope !== settingsScope)
-          return;
-        preferences = { ...preferences, showNextHomework };
-        savePreferences(settingsScope, preferences).catch(() => {});
-        for (const [key, entry] of memory.views)
-          if (entry.result.value.kind === "daybook") memory.views.delete(key);
-        attachmentFiles.planDays([]);
-        if (
-          lastResult?.value.kind === "daybook" &&
-          $("view").firstElementChild?.matches(".daybook-view")
-        ) {
-          updateDaybook(
-            $("view").firstElementChild,
-            lastResult.value,
-            actions,
-            current.day,
-          );
-          scheduleAttachments();
-        }
-      },
-      onLogout: logout,
-    }).catch(showError);
+  if (settingsTitles[current.id]) mountAccountSettings(node);
   const diary = result.value.kind === "daybook";
   document.documentElement.classList.toggle("diary-screen", diary);
   $("app-header").hidden = diary;
@@ -3283,6 +3280,7 @@ async function submitPending() {
 }
 $("confirm-action").addEventListener("click", submitPending);
 async function logout() {
+  settingsAccount = null;
   clearLaboratoryReads(session);
   clearTimeout(backgroundTimer);
   clearTimeout(personalRefreshTimer);
@@ -3725,15 +3723,7 @@ document.addEventListener("visibilitychange", async () => {
   if (session?.authenticated)
     flushHomework(api, session.cacheScope).catch(showError);
   markToday();
-  const previousWeekends = preferences.showWeekends;
   if (session?.authenticated) await syncPreferences();
-  if (
-    previousWeekends !== preferences.showWeekends &&
-    lastResult?.value.kind === "daybook"
-  ) {
-    memory.views.delete(routeKey(current));
-    display(lastResult, { scroll: pageOffset() });
-  }
   if (
     !session?.authenticated ||
     offline ||
@@ -3781,6 +3771,8 @@ window.addEventListener("online", () => {
     }
     offline = false;
     offlineControls($("view"), false);
+    const settings = $("view").querySelector(".settings-view");
+    if (settings) mountAccountSettings(settings);
     await flushHomework(api, scope);
   })().catch(showError);
 });

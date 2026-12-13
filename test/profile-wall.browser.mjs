@@ -2107,7 +2107,7 @@ test.describe("Liquid Glass at high pixel density", () => {
       await expect(elasticity).toHaveValue("100");
       expect(
         await elasticity.evaluate((node) =>
-          node.style.getPropertyValue("--liquid-control-progress"),
+          getComputedStyle(node).getPropertyValue("--liquid-control-progress"),
         ),
       ).toBe("50%");
     };
@@ -5588,6 +5588,8 @@ test("settings choices, scoped cache, device details and local homework light", 
 }, info) => {
   await page.clock.setFixedTime(new Date("2026-10-12T12:00:00Z"));
   await page.addInitScript(() => {
+    Object.defineProperty(navigator, "standalone", { value: true });
+    window.calendarWrites = [];
     const original = window.fetch;
     const settings = {
       available: true,
@@ -5605,8 +5607,12 @@ test("settings choices, scoped cache, device details and local homework light", 
           const data = JSON.parse(options.body);
           if (data.action !== "preferences")
             throw Error("unexpected session change");
+          window.calendarWrites.push(data);
+          if (window.calendarWrites.length === 1)
+            await new Promise((resolve) => (window.releaseCalendar = resolve));
           Object.assign(settings, data);
         }
+        window.calendarReady = true;
         return Response.json(settings);
       }
       return original(path, options);
@@ -5616,11 +5622,17 @@ test("settings choices, scoped cache, device details and local homework light", 
   const errors = await login(page, false);
   const { cacheScope } = await (await auth).json();
   await page.evaluate(() => window.vTodayAppearance.setLiquidGlass(true));
-  const check = page.locator(".daybook-view .homework-toggle").first();
+  await page.waitForFunction(
+    () =>
+      window.calendarReady &&
+      !document.querySelector("#workspace.login-arrival"),
+  );
+  const check = page.locator("#view .daybook-view .homework-toggle").first();
   await expect(check).toBeVisible();
   const assertLocal = async (button) => {
-    const box = await button.boundingBox();
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    // The first diary render can be replaced by the fresh week during login.
+    // Resolve the visible, stable control at the time the pointer moves.
+    await button.hover();
     await page.mouse.down();
     await expect(button).toHaveAttribute("data-liquid-light", "");
     await expect(
@@ -5649,10 +5661,21 @@ test("settings choices, scoped cache, device details and local homework light", 
   await capture(page, info, "preferences");
   await open("Оформлення");
   await expect(view.locator("select")).toHaveCount(0);
+  const edge = page.locator(".system-edge");
+  await view.getByRole("radio", { name: "Світла", exact: true }).check();
+  await expect(edge).toHaveCSS("background-color", "rgb(241, 243, 241)");
   await view.getByRole("radio", { name: "Темна", exact: true }).check();
+  await expect(edge).toHaveCSS("background-color", "rgb(17, 26, 32)");
+  await expect(edge).toHaveCSS("pointer-events", "none");
+  await expect(
+    view.locator(".pref-theme[data-mode=dark] i:last-child"),
+  ).toHaveCSS("background-color", "rgb(131, 215, 200)");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await view.locator('[data-background-option="graphite"]').click();
   await view.locator('[data-accent-option="purple"]').click();
+  await expect(
+    view.locator(".pref-theme[data-mode=dark] i:last-child"),
+  ).not.toHaveCSS("background-color", "rgb(131, 215, 200)");
   await view.getByRole("radio", { name: "Звичайна" }).check();
   await expect(page.locator("#navigation")).toHaveAttribute(
     "data-style",
@@ -5690,6 +5713,17 @@ test("settings choices, scoped cache, device details and local homework light", 
   });
   await weekends.check();
   await expect(weekends).toBeEnabled();
+  await weekends.uncheck();
+  await view.locator("[name=markHomework]").uncheck();
+  await expect(weekends).not.toBeChecked();
+  expect(await page.evaluate(() => window.calendarWrites.length)).toBe(1);
+  await page.evaluate(() => window.releaseCalendar());
+  await expect(view).not.toHaveAttribute("data-syncing", "");
+  expect(await page.evaluate(() => window.calendarWrites)).toEqual([
+    { action: "preferences", showWeekends: true },
+    { action: "preferences", showWeekends: false, markHomework: false },
+  ]);
+  await expect(weekends).not.toBeChecked();
   await capture(page, info, "calendar-new");
   await back();
   await expect(view.locator(".menu-row").nth(1)).toContainText("110%");
@@ -5721,6 +5755,7 @@ test("settings choices, scoped cache, device details and local homework light", 
   await open("Очистити кеш");
   await open("Очистити");
   await expect(view.getByRole("status")).toHaveText("Кеш очищено.");
+  await expect(view.locator(".pref-usage strong")).toHaveText("0 Б");
   expect(
     await page.evaluate(async (scope) => {
       const cache = await import("/offline.js");
@@ -5763,13 +5798,19 @@ test("push categories save immediately, recover on failure and keep a subscripti
     };
     const original = window.fetch;
     window.fetch = async (path, options) => {
-      if (path === "/api/push/status") return Response.json(state);
+      if (path === "/api/push/status") {
+        if (window.delayRefresh)
+          await new Promise((resolve) => (window.releasePushRead = resolve));
+        return Response.json(state);
+      }
       if (path !== "/api/push/preferences") return original(path, options);
       const { categories } = JSON.parse(options.body);
       window.pushWrites.push([options.method, categories]);
       if (window.pushWrites.length > 1)
         return Response.json({}, { status: 503 });
-      return Response.json({ ...state, categories });
+      await new Promise((resolve) => (window.releasePush = resolve));
+      state.categories = categories;
+      return Response.json(state);
     };
   });
   for (const name of [
@@ -5783,6 +5824,22 @@ test("push categories save immediately, recover on failure and keep a subscripti
     push.getByRole("switch", { name, exact: true }).click();
   await change("Оцінки");
   await expect(push.locator("[name=grades]")).not.toBeChecked();
+  await expect(push.locator("[name=grades]")).toBeEnabled();
+  await expect(push.locator("[name=messages]")).toBeEnabled();
+  await page.evaluate(() => window.releasePush());
+  await expect(page.locator(".settings-view")).not.toHaveAttribute(
+    "data-syncing",
+    "",
+  );
+  await page.evaluate(() => (window.delayRefresh = true));
+  await page.locator("#back").click();
+  await page
+    .getByRole("button", { name: "Push-сповіщення", exact: true })
+    .click();
+  await expect(push.locator("[name=grades]")).toBeVisible();
+  await expect(push.locator("[name=grades]")).not.toBeChecked();
+  await expect(push).not.toContainText(/Cloudflare|кожні|хвилин/);
+  await page.evaluate(() => window.releasePushRead());
   await change("Домашні завдання");
   await expect(push.locator("[name=homework]")).toBeChecked();
   await expect(push.getByRole("status")).toContainText("Залиш");
