@@ -167,8 +167,7 @@ function timetable(root, demo) {
   root.append(board, status);
 }
 
-// The server offers the guide only in the first login response. Replay is
-// always explicit. All example state dies with the dialog.
+// Manual login and settings share this guide. All example state dies with the dialog.
 export function openOnboarding() {
   if (document.getElementById("onboarding")) return;
   const dialog = el("dialog");

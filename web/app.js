@@ -933,7 +933,7 @@ function restorePrivacyTransition() {
     }
   } catch {}
 }
-async function showSession() {
+async function showSession({ manualLogin = false } = {}) {
   if (!session.authenticated || authenticatedScope !== session.cacheScope)
     document.getElementById("onboarding")?.close();
   if (!session.authenticated) clearLaboratoryReads(session);
@@ -1105,8 +1105,8 @@ async function showSession() {
     if (session.firstLogin) {
       delete session.firstLogin;
       window.vTodayAppearance?.initializeFirstLogin?.();
-      openOnboarding();
     }
+    if (manualLogin) openOnboarding();
     if (!current && !pendingTabIntent) await navigateLaunch();
     if (pendingPush) await consumePushLaunch();
     const scope = session.cacheScope;
@@ -3145,7 +3145,7 @@ $("login-form").addEventListener("submit", async (e) => {
     if (session.authenticated) announceAccountChange();
     for (const input of form.querySelectorAll("input:not([type=checkbox])"))
       input.value = "";
-    await showSession();
+    await showSession({ manualLogin: true });
   } catch (e) {
     showError(e);
   } finally {

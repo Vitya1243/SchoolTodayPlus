@@ -436,7 +436,13 @@ test.afterAll(async () => {
   expect(rejectedWrites).toBe(0);
 });
 
-async function login(page, withPhoto) {
+async function skipOnboarding(page) {
+  const guide = page.locator("#onboarding");
+  await guide.locator(".intro-skip").click();
+  await expect(guide).toHaveCount(0);
+}
+
+async function login(page, withPhoto, { skipGuide = true } = {}) {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("requestfailed", (request) => {
@@ -459,6 +465,7 @@ async function login(page, withPhoto) {
     .fill(withPhoto ? "photo@example.invalid" : "initials@example.invalid");
   await page.locator('[name="Password"]').fill("synthetic-password");
   await page.locator("#login-form button[type=submit]").click();
+  if (skipGuide) await skipOnboarding(page);
   await expect(
     page.getByRole("navigation", { name: "Основні розділи" }),
   ).toBeVisible();
@@ -3457,6 +3464,7 @@ test("restoring an authenticated cached document verifies the session without a 
             window.savedSettings,
       ),
     ).toBe(true);
+    await expect(page.locator("#onboarding")).toHaveCount(0);
     await capture(page, info, "cached-session-restored");
     expect(errors).toEqual([]);
   } finally {
@@ -3848,6 +3856,7 @@ test("animated login handles loading, rejection, additional step and logout", as
     "School Today повернув відмову",
   );
   await expect(password).toHaveValue("");
+  await expect(page.locator("#onboarding")).toHaveCount(0);
   await capture(page, info, "login-error");
 
   await email.fill("verify@example.invalid");
@@ -3856,9 +3865,11 @@ test("animated login handles loading, rejection, additional step and logout", as
   const code = page.getByLabel("Код підтвердження");
   await expect(code).toHaveAttribute("autocomplete", "one-time-code");
   await expect(password).toHaveCount(0);
+  await expect(page.locator("#onboarding")).toHaveCount(0);
   await capture(page, info, "login-verification");
   await code.fill("123456");
   await submit.click();
+  await skipOnboarding(page);
   await expect(
     page.getByRole("navigation", { name: "Основні розділи" }),
   ).toBeVisible();
@@ -6279,7 +6290,7 @@ test("onboarding first login, live choices, safe practice, replay and return", a
     if (r.method() === "POST" && new URL(r.url()).pathname === "/api/personal")
       writes.push(r.url());
   });
-  const errors = await login(page, false);
+  const errors = await login(page, false, { skipGuide: false });
   const guide = page.locator("#onboarding");
   const next = guide.locator(".intro-next");
   const open = (name) =>
@@ -6382,7 +6393,7 @@ test("onboarding keeps the installed app edge in sync and respects saved glass",
     Object.defineProperty(navigator, "standalone", { value: true });
     localStorage.setItem("vtoday-liquid-glass", "off");
   });
-  const errors = await login(page, false);
+  const errors = await login(page, false, { skipGuide: false });
   const guide = page.locator("#onboarding");
   const edge = guide.locator(".system-edge");
   await expect(edge).toBeVisible();
@@ -6426,21 +6437,32 @@ test("onboarding keeps the installed app edge in sync and respects saved glass",
   );
   expect(errors).toEqual([]);
 });
-test("onboarding skip is final on reauthentication, while manual replay is safe", async ({
+test("onboarding returns on manual login after skip but not on session restore", async ({
   page,
 }) => {
   localVault.delete("account-binding");
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await login(page, false);
+  await login(page, false, { skipGuide: false });
   const guide = page.locator("#onboarding");
-  await guide.locator(".intro-skip").click();
+  await guide.locator(".intro-next").click();
+  await guide.locator("[data-accent-option=purple]").click();
+  await guide.locator(".liquid-setting").click();
+  await skipOnboarding(page);
+  await page.reload();
+  await expect(page.locator("#view .daybook-view")).toBeVisible();
   await expect(guide).toHaveCount(0);
   await page.getByRole("button", { name: "Профіль", exact: true }).click();
   await page.getByRole("button", { name: "Вийти з SchoolToday+" }).click();
   await expect(page.locator("[name=Email]")).toBeVisible();
-  await login(page, false);
+  await login(page, false, { skipGuide: false });
+  await expect(guide).toHaveAttribute("data-step", "0");
+  await guide.locator(".intro-next").click();
+  await expect(guide.locator("[name=liquidGlass]")).not.toBeChecked();
+  expect(await page.evaluate(() => window.vTodayAppearance.accent())).toBe(
+    "purple",
+  );
+  await skipOnboarding(page);
   await expect(page.locator("#view .daybook-view")).toBeVisible();
-  await expect(guide).toHaveCount(0);
 });
 test("admin groups current and historical sessions by stable device key", async ({
   page,
