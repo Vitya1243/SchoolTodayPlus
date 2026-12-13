@@ -1,5 +1,6 @@
 const DB = "vtoday-offline-v1";
-let writeEpoch = 0;
+let writeEpoch = 0,
+  viewEpoch = 0;
 function open() {
   return new Promise((resolve, reject) => {
     const r = indexedDB.open(DB, 1);
@@ -15,9 +16,9 @@ function open() {
   });
 }
 export async function saveView(scope, key, value) {
-  const epoch = writeEpoch;
+  const epoch = viewEpoch;
   const db = await open();
-  if (epoch !== writeEpoch) {
+  if (epoch !== viewEpoch) {
     db.close();
     return;
   }
@@ -55,13 +56,13 @@ export async function offlineScope() {
 }
 // Use the existing scoped store; no IndexedDB migration or private SW cache.
 export async function saveAttachmentBlob(scope, type, key, blob) {
-  const epoch = writeEpoch;
+  const epoch = viewEpoch;
   const budget = type === "thumb" ? 8_000_000 : 24_000_000;
   if (blob.size > budget) return;
   // ArrayBuffer avoids WebKit Blob persistence failures; decoding stays lazy.
   const bytes = await blob.arrayBuffer(),
     db = await open();
-  if (epoch !== writeEpoch) {
+  if (epoch !== viewEpoch) {
     db.close();
     return;
   }
@@ -115,6 +116,7 @@ export async function getAttachmentBlob(scope, type, key) {
 }
 export async function clearOffline() {
   writeEpoch++;
+  viewEpoch++;
   const db = await open();
   await new Promise((resolve, reject) => {
     const t = db.transaction(["views", "meta"], "readwrite");
@@ -259,6 +261,58 @@ export async function getRoute(scope) {
         .get("route:" + scope);
       r.onsuccess = () => resolve(r.result);
       r.onerror = () => reject(r.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+// Only disposable read models and downloaded files live in views.
+// Keep meta (including offline writes) intact even across concurrent saves.
+function viewRange(scope) {
+  if (!scope) throw new Error("missing-cache-scope");
+  const prefix = scope + "|";
+  return IDBKeyRange.bound(prefix, prefix + "\uffff");
+}
+export async function clearCachedViews(scope) {
+  const range = viewRange(scope);
+  viewEpoch++;
+  const db = await open();
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction("views", "readwrite");
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error);
+      tx.objectStore("views").delete(range);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export async function cacheSizes(scope) {
+  const range = viewRange(scope);
+  const db = await open();
+  try {
+    return await new Promise((resolve, reject) => {
+      const sizes = { views: 0, thumb: 0, original: 0 };
+      const tx = db.transaction("views", "readonly");
+      tx.onabort = () => reject(tx.error);
+      tx.oncomplete = () => resolve(sizes);
+      const cursor = tx.objectStore("views").openCursor(range);
+      cursor.onsuccess = () => {
+        const row = cursor.result;
+        if (!row) return;
+        const entry = row.value;
+        const type = row.key
+          .slice(scope.length + 1)
+          .match(/^attachment-(thumb|original):/)?.[1];
+        if (type)
+          sizes[type] +=
+            entry.bytes?.byteLength ?? entry.blob?.size ?? entry.size ?? 0;
+        else sizes.views += new Blob([JSON.stringify(entry)]).size;
+        row.continue();
+      };
     });
   } finally {
     db.close();

@@ -1,8 +1,8 @@
-const ENTRY = "/start.586a85097411fa1d.js";
+const ENTRY = "/start.9070a98f91e09411.js";
 const STYLES = [
   "/themes.221d1ebbe5f32f4a.css",
-  "/style.f516e52b1cbaf784.css",
-  "/glass.2f0335e7f97645c2.css",
+  "/style.e3695975e9465be4.css",
+  "/glass.7ff59c1e4de29756.css",
   "/admin.9b5b98a82a2651b4.css",
 ];
 const CACHE = "vtoday-shell-v85-history-restore:" + ENTRY;
@@ -45,6 +45,7 @@ const ASSETS = [
   "/personal.js",
   "/personal-model.js",
   "/settings.js",
+  "/settings-controls.js",
   "/diary-weeks.js",
   "/appearance.js",
   "/themes.css",

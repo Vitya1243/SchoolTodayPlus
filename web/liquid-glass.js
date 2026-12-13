@@ -18,7 +18,7 @@ const capsuleSelector = ".nav-lens";
 const opticalSelector = primarySelector + ", " + capsuleSelector;
 const rowSelector =
   ".subject-row, .grade-entry, .menu-row, .setting-row, .other-conversation, .chat-person, " +
-  ".theme-mode-setting, .navigation-style-setting, .diary-scale-setting, .liquid-control, " +
+  ".liquid-control, " +
   ".profile-contact, .report-row:not(.report-head), .admin-user-row, .lab-course-row, .lab-data-row, " +
   ".chat-contact-tabs button, .chat-menu-item, .other-check-list > label, .lab-picker-list button";
 const lightSelector =
@@ -26,7 +26,7 @@ const lightSelector =
   ", " +
   modalSelector +
   ", .wall-reaction-picker, .chat-new-message, .chat-selection, .chat-reply-bar, " +
-  ".profile-photo-tools, .accent-option, .other-month-day, .wall-reaction-chip, " +
+  ".homework-toggle, .profile-photo-tools, .accent-option, .other-month-day, .wall-reaction-chip, " +
   ".daybook-view .lesson-card, .subject-summary, .profile-identity, .wall-post, " +
   ".other-book, .other-record, .managed-session, .lab-material-body";
 const contactSelector = rowSelector + ", " + lightSelector;

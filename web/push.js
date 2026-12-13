@@ -1,3 +1,4 @@
+import { settingSwitch } from "./settings-controls.js";
 import { el, button } from "./ui.js";
 const labels = {
   grades: "Оцінки",
@@ -93,7 +94,7 @@ export async function mountPushSettings(root, api) {
     const installed =
       matchMedia("(display-mode: standalone)").matches ||
       navigator.standalone === true;
-    const heading = el("h3", "Push-сповіщення SchoolToday+");
+    const heading = el("h3", "На цьому пристрої");
     const note = el("p", undefined, "muted push-note");
     note.setAttribute("role", "status");
     note.setAttribute("aria-live", "polite");
@@ -115,12 +116,12 @@ export async function mountPushSettings(root, api) {
     controls.append(el("legend", "Повідомляти про"));
     const inputs = {};
     for (const [key, label] of Object.entries(labels)) {
-      const row = el("label", undefined, "push-option");
-      const input = el("input");
-      input.type = "checkbox";
-      input.checked = !!state.categories[key];
+      const { row, control: input } = settingSwitch(
+        key,
+        label,
+        !!state.categories[key],
+      );
       inputs[key] = input;
-      row.append(input, el("span", label));
       controls.append(row);
     }
     const readCategories = () =>
@@ -130,20 +131,20 @@ export async function mountPushSettings(root, api) {
     const buttons = el("div", undefined, "push-buttons");
     const enable = button("Увімкнути Push", null, "primary-button");
     const disable = button("Вимкнути на цьому пристрої", null, "text-button");
-    const save = button("Зберегти категорії", null, "text-button");
+
     const test = button("Надіслати тестове сповіщення", null, "text-button");
-    const all = [enable, disable, save, test];
+    const all = [enable, test, disable];
     for (const b of all) delete b.dataset.read;
     const update = () => {
       enable.hidden = state.enabled;
-      disable.hidden = save.hidden = test.hidden = !state.enabled;
+      disable.hidden = test.hidden = !state.enabled;
       note.textContent =
         Notification.permission === "denied"
           ? "Дозвіл заблоковано. Увімкни сповіщення для SchoolToday+ у налаштуваннях iPhone або браузера."
           : state.enabled
             ? (statusText[state.status] || "Сповіщення увімкнено.") +
-              ` Орієнтовний інтервал: ${state.intervalMinutes} хв; уночі та при помилках — довше.`
-            : "Вимкнено. Сповіщення надходитимуть і коли SchoolToday+ закритий. У попередньому перегляді може бути назва предмета й оцінка; повні тексти ДЗ та повідомлень не показуємо.";
+              ` Приблизно кожні ${state.intervalMinutes} хв. Уночі перевірки рідші.`
+            : "Вимкнено. У сповіщеннях можуть відображатися предмет і оцінка. Текст повідомлень і завдань залишається в застосунку.";
     };
     const busy = (value) => {
       for (const b of all) b.disabled = value;
@@ -203,7 +204,19 @@ export async function mountPushSettings(root, api) {
         busy(false);
       }
     });
-    save.addEventListener("click", async () => {
+    controls.addEventListener("change", async (event) => {
+      if (!state.enabled) return;
+      if (!Object.values(readCategories()).some(Boolean)) {
+        event.target.checked = true;
+        note.textContent =
+          "Залиш хоча б одну категорію або вимкни сповіщення на пристрої.";
+        return;
+      }
+      const restore = () => {
+        for (const [key, input] of Object.entries(inputs))
+          input.checked = !!state.categories[key];
+      };
+
       busy(true);
       try {
         state = await api("/api/push/preferences", {
@@ -211,8 +224,10 @@ export async function mountPushSettings(root, api) {
           data: { categories: readCategories() },
         });
         if (!state.enabled) await clearPushDevice();
+        restore();
         update();
       } catch {
+        restore();
         fail();
       } finally {
         busy(false);
@@ -239,12 +254,13 @@ export async function mountPushSettings(root, api) {
       buttons,
       el(
         "p",
-        "Налаштування діють лише на цьому пристрої. Якщо School Today завершить сеанс, перевірки зупиняться до нового входу. Для тривалого входу використовуй «Запам’ятати мене».",
+        "Перевірки працюють, доки активний сеанс School Today. Для тривалого входу вибери «Запам’ятати мене».",
         "muted push-note",
       ),
     );
     update();
   } catch {
+    box.replaceChildren(pending);
     pending.textContent =
       "Налаштування Push зараз недоступні. Перевір підключення.";
   }

@@ -75,6 +75,7 @@ import {
   saveView,
   getView,
   offlineScope,
+  clearCachedViews,
   clearOffline,
   getPreferences,
   savePreferences,
@@ -2907,16 +2908,22 @@ const actions = {
     ).catch(showError),
   grade: (gradeLink) =>
     navigate(rootTarget("diary"), { gradeLink, direction: 1 }).catch(showError),
+  storageScope: () => session.cacheScope,
   clearOffline: async () => {
+    const scope = session.cacheScope;
     try {
-      await clearOffline();
-      attachmentFiles.clear();
+      await clearCachedViews(scope);
+      if (session?.cacheScope !== scope) return false;
+      // Keep mounted views with drafts, including local attachments.
+      if (![...memory.views.values()].some(({ node }) => hasDraft(node))) {
+        attachmentFiles.clear();
+        memory.clear();
+      } else memory.data.clear();
       clearLaboratoryReads(session);
-      memory.clear();
       diaryWeeks.clear();
-      message("Збережені офлайн-дані очищено.");
+      return true;
     } catch {
-      message("Не вдалося очистити офлайн-дані.");
+      return false;
     }
   },
   logout: () => logout(),

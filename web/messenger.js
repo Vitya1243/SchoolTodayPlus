@@ -794,9 +794,11 @@ export function renderMessenger(
     composer.prepend(selectionBar);
     root.replaceChildren(history, composer);
     history.append(older, stream);
-    const blank = empty(
-      "Повідомлень поки немає",
-      "Напиши перше повідомлення внизу.",
+    const blank = el("div", undefined, "chat-welcome");
+    blank.append(
+      icon("message"),
+      el("strong", "Повідомлень поки немає"),
+      el("p", "Напиши щось, щоб розпочати розмову."),
     );
     function stopReply({ immediately = false } = {}) {
       reply = null;

@@ -1,4 +1,11 @@
 import {
+  settingsGroup,
+  settingIcon,
+  settingSwitch,
+  settingChoices,
+} from "./settings-controls.js";
+import { cacheSizes } from "./offline.js";
+import {
   el,
   button,
   icon,
@@ -12,16 +19,127 @@ export const settingsTitles = {
   "settings-calendar": "Календар щоденника",
   "settings-sessions": "Активні сеанси",
   "settings-confirmations": "Підтвердження дій",
-  "settings-offline": "Офлайн-дані",
+  "settings-offline": "Дані та сховище",
 };
+const themes = [
+  ["system", "Системна"],
+  ["light", "Світла"],
+  ["dark", "Темна"],
+];
+const navigation = [
+  ["regular", "Звичайна"],
+  ["floating", "Плаваюча"],
+];
 export function settingsMenu(actions) {
-  const list = el("div", undefined, "menu-list");
-  for (const id of Object.keys(settingsTitles).slice(1)) {
-    const b = button("", () => actions.settings(id), "menu-row");
-    b.append(el("span", settingsTitles[id]), icon("next"));
-    list.append(b);
+  const list = el("div", undefined, "menu-list pref-menu");
+  const appearance = window.vTodayAppearance;
+  const values = [];
+  for (const [title, entries] of [
+    [
+      "Персоналізація",
+      [
+        [
+          "appearance",
+          "palette",
+          "violet",
+          () => themes.find(([key]) => key === appearance?.mode())?.[1],
+        ],
+        [
+          "calendar",
+          "calendar",
+          "green",
+          () => (appearance?.diaryScale() ?? 85) + "%",
+        ],
+      ],
+    ],
+    [
+      "На пристрої",
+      [
+        [
+          "push",
+          "bell",
+          "coral",
+          () =>
+            typeof Notification === "undefined"
+              ? ""
+              : Notification.permission === "denied"
+                ? "Заблоковано"
+                : "",
+        ],
+        ["offline", "storage", "blue"],
+      ],
+    ],
+    [
+      "Безпека",
+      [
+        [
+          "confirmations",
+          "shield",
+          "amber",
+          () => (actions.confirmationEnabled?.() ? "Увімкнено" : "Вимкнено"),
+        ],
+        ["sessions", "devices", "teal"],
+      ],
+    ],
+  ]) {
+    const group = settingsGroup(title);
+    for (const [key, symbol, tone, read] of entries) {
+      const id = "settings-" + key;
+      const row = button("", () => actions.settings(id), "menu-row");
+      row.setAttribute("aria-label", settingsTitles[id]);
+      const value = el("span", "", "pref-value");
+      if (read)
+        values.push(() => {
+          value.textContent = read();
+          row.setAttribute("aria-description", value.textContent);
+        });
+      row.append(
+        settingIcon(symbol, tone),
+        el("span", settingsTitles[id], "pref-name"),
+        value,
+        icon("next"),
+      );
+      group.lastElementChild.append(row);
+    }
+    list.append(group);
   }
+  list.refresh = () => values.forEach((fn) => fn());
+  list.refresh();
   return list;
+}
+
+function themePreview(mode) {
+  const demo = el("span", undefined, "pref-theme");
+  demo.dataset.mode = mode;
+  demo.setAttribute("aria-hidden", "true");
+  demo.append(el("i"), el("i"), el("i"));
+  return demo;
+}
+function navigationPreview(style) {
+  const demo = el("span", undefined, "pref-nav");
+  demo.dataset.style = style;
+  demo.setAttribute("aria-hidden", "true");
+  for (const name of ["daybook", "diary", "other", "profile"])
+    demo.append(icon(name));
+  return demo;
+}
+function lessonPreview() {
+  const box = el("div", undefined, "pref-example daybook-view");
+  box.setAttribute("aria-label", "Приклад картки уроку");
+  const card = el("div", undefined, "lesson-card");
+  const head = el("div", undefined, "lesson-heading");
+  head.append(el("h3", "Алгебра"), el("span", "11", "pref-mark"));
+  const task = el("div", undefined, "lesson-homework");
+  const text = el("div", undefined, "source-document");
+  text.append(el("p", "Розв’яжи рівняння з вправи 24."));
+  task.append(el("h4", "ДЗ на поточний урок"), text);
+  card.append(
+    head,
+    el("div", "08:30–09:15", "lesson-secondary lesson-time"),
+    task,
+  );
+  box.append(card);
+  return box;
 }
 const appearanceWindows = new WeakSet();
 function editHexColor(id, appearance, saveColor, initialColor) {
@@ -82,20 +200,10 @@ function accentPicker(root) {
   const field = el("fieldset", undefined, "accent-picker");
   field.append(el("legend", "Акцентний колір"));
   const choices = el("div", undefined, "accent-choices");
-  const status = el(
-    "p",
-    "Зберігається на цьому пристрої.",
-    "muted settings-note",
-  );
+  const status = el("p", "", "muted settings-note");
   status.setAttribute("role", "status");
-  const savedMessage = (
-    saved,
-    success = "Колір збережено на цьому пристрої.",
-  ) => {
-    const text = saved
-      ? success
-      : "Застосовано. Браузер заборонив збереження — колір діятиме до закриття застосунку.";
-    if (status.textContent !== text) status.textContent = text;
+  const savedMessage = (saved) => {
+    status.textContent = saved ? "" : "Колір діятиме до закриття застосунку.";
   };
   for (const preset of appearance.accents) {
     const option = button(
@@ -125,7 +233,7 @@ function accentPicker(root) {
     () => {
       const result = appearance.addCustomColor();
       if (!result) return;
-      savedMessage(result.saved, "Новий колір додано.");
+      savedMessage(result.saved);
       rows.get(result.id)?.select.focus({ preventScroll: true });
     },
     "secondary-button accent-add",
@@ -164,7 +272,7 @@ function accentPicker(root) {
         const index = appearance
           .customColors()
           .findIndex((entry) => entry.id === item.id);
-        savedMessage(appearance.removeCustomColor(item.id), "Колір видалено.");
+        savedMessage(appearance.removeCustomColor(item.id));
         const next =
           customList.children[Math.min(index, customList.children.length - 1)];
         (next?.querySelector(".accent-custom-select") || add).focus({
@@ -187,7 +295,7 @@ function accentPicker(root) {
     add,
     el(
       "p",
-      "До 6 власних кольорів на цьому пристрої. Квадратик змінює колір, плашка — вибирає. Кольори оцінок School Today залишаються незмінними.",
+      "Торкнися зразка для редагування. До 6 власних кольорів.",
       "muted settings-note",
     ),
     status,
@@ -229,24 +337,21 @@ function accentPicker(root) {
         row.editor.value = item.color;
     }
     add.disabled = colors.length >= appearance.maxCustomColors;
-    const themeSelect = root.querySelector('select[name="themeMode"]');
-    if (themeSelect) themeSelect.value = appearance.mode();
-    const navigationSelect = root.querySelector(
-      'select[name="navigationStyle"]',
-    );
-    if (navigationSelect) navigationSelect.value = navigationStyle();
+    root.refreshChoices?.();
     const glassSwitch = root.querySelector('input[name="liquidGlass"]');
     if (glassSwitch) glassSwitch.checked = appearance.liquidGlass();
     root.refreshGlass?.();
     root.refreshBackground?.();
   };
   root.refreshAppearance();
+}
+function observeAppearance() {
   if (!appearanceWindows.has(window)) {
     // One listener, without retaining detached/cached screens.
     window.addEventListener("vtoday-appearance-change", () => {
-      document
-        .querySelectorAll('[data-settings="settings-appearance"]')
-        .forEach((view) => view.refreshAppearance?.());
+      document.querySelectorAll(".settings-view").forEach((view) => {
+        view.refreshAppearance?.();
+      });
     });
     window.addEventListener("vtoday-glass-change", () => {
       document
@@ -273,7 +378,7 @@ function backgroundPicker(root, previousField) {
   const save = (value) => {
     const saved = appearance.setBackground(value, theme);
     status.textContent = saved
-      ? "Збережено на цьому пристрої."
+      ? ""
       : "Застосовано. Браузер заборонив збереження.";
   };
   for (const preset of presets) {
@@ -323,8 +428,8 @@ function backgroundPicker(root, previousField) {
     el(
       "p",
       theme === "dark"
-        ? "Лише для темної теми. Надто світлі власні відтінки затемнюються для читабельності."
-        : "Лише для світлої теми. Темні власні відтінки освітлюються для читабельності.",
+        ? "Світлі відтінки автоматично затемнюються."
+        : "Темні відтінки автоматично освітлюються.",
       "muted settings-note",
     ),
     status,
@@ -387,7 +492,7 @@ function glassControls(root, glassSwitch, status) {
     });
     range.addEventListener("change", () => {
       status.textContent = saved
-        ? "Параметри скла збережено."
+        ? ""
         : "Параметри застосовано до закриття застосунку.";
     });
     label.append(el("span", title), value, range);
@@ -494,135 +599,89 @@ function resetAppearanceButton(root, actions) {
   root.append(section);
 }
 export function renderSettings(id, actions) {
+  observeAppearance();
   const root = el("div", undefined, "settings-view");
   root.dataset.settings = id;
-  if (id === "settings") root.append(settingsMenu(actions));
-  else if (id === "settings-push")
+  if (id === "settings") {
+    const menu = settingsMenu(actions);
+    root.refreshAppearance = menu.refresh;
+    root.append(menu);
+  } else if (id === "settings-push")
     root.append(el("section", undefined, "push-settings"));
   else if (id === "settings-confirmations") {
     const status = el("p", undefined, "muted settings-note");
     status.setAttribute("role", "status");
-    const label = el("label", undefined, "setting-row weekend-setting");
-    const input = el("input");
-    input.type = "checkbox";
-    const sync = () => {
+    const { row: label, control: input } = settingSwitch(
+      "confirmActions",
+      "Підтверджувати важливі дії",
+    );
+    const sync = (root.refreshConfirmation = () => {
       input.checked = actions.confirmationEnabled();
-    };
+    });
     sync();
     input.addEventListener("focus", sync);
     input.addEventListener("change", () => {
       const saved = actions.setConfirmationEnabled(input.checked);
       if (!saved) sync();
-      status.textContent = saved
-        ? "Збережено на цьому пристрої."
-        : "Не вдалося зберегти налаштування.";
+      status.textContent = saved ? "" : "Не вдалося зберегти налаштування.";
     });
-    label.append(el("span", "Підтверджувати важливі дії"), input);
+
     root.append(
       label,
       el(
         "p",
-        "Наприклад, видалення повідомлень, фото профілю та запис змін у Лабораторії. Налаштування зберігається для цього акаунта на пристрої.",
+        "Запитувати підтвердження перед видаленням повідомлень, фото профілю та записом змін у Лабораторії. Діє для цього акаунта на пристрої.",
         "muted settings-note",
       ),
       status,
     );
   } else if (id === "settings-appearance") {
-    const themeLabel = el("label", undefined, "theme-mode-setting"),
-      themeSelect = el("select"),
-      themeStatus = el(
-        "p",
-        "Системна тема повторює оформлення пристрою. Вибір зберігається на цьому пристрої.",
-        "muted settings-note",
-      );
-    themeLabel.append(el("span", "Тема"));
-    themeSelect.name = "themeMode";
-    for (const [value, text] of [
-      ["system", "Системна"],
-      ["light", "Світла"],
-      ["dark", "Темна"],
-    ]) {
-      const option = el("option", text);
-      option.value = value;
-      themeSelect.append(option);
-    }
-    const syncTheme = () => {
-      themeSelect.value = window.vTodayAppearance?.mode() || "system";
+    const appearance = window.vTodayAppearance;
+    const theme = settingChoices(
+      "themeMode",
+      "Тема",
+      themes,
+      () => appearance.mode(),
+      (v) => appearance.setMode(v),
+      themePreview,
+    );
+    const nav = settingChoices(
+      "navigationStyle",
+      "Нижня навігація",
+      navigation,
+      navigationStyle,
+      (v) => {
+        const saved = saveNavigationStyle(v);
+        actions.navigationStyle?.();
+        return saved;
+      },
+      navigationPreview,
+    );
+    root.refreshChoices = () => {
+      theme.refresh();
+      nav.refresh();
     };
-    syncTheme();
-    // Cached screens also refresh the selector when reached by keyboard/touch.
-    themeSelect.addEventListener("focus", syncTheme);
-    themeSelect.addEventListener("change", () => {
-      const saved = window.vTodayAppearance?.setMode(themeSelect.value);
-      themeStatus.textContent = saved
-        ? "Збережено на цьому пристрої. Системна тема автоматично враховує оформлення ОС."
-        : "Застосовано. Браузер заборонив збереження — вибір діятиме до закриття застосунку.";
-    });
-    themeLabel.append(themeSelect);
-    themeStatus.setAttribute("role", "status");
-    root.append(themeLabel, themeStatus);
+    root.append(theme.field);
     accentPicker(root);
     backgroundPicker(root);
-    const label = el("label", undefined, "navigation-style-setting"),
-      select = el("select"),
-      status = el(
-        "p",
-        "Зберігається на цьому пристрої.",
-        "muted settings-note",
-      );
-    label.append(el("span", "Нижня навігація"));
-    select.name = "navigationStyle";
-    for (const [value, text] of [
-      ["regular", "Звичайна"],
-      ["floating", "Плаваюча"],
-    ]) {
-      const option = el("option", text);
-      option.value = value;
-      select.append(option);
-    }
-    select.value = navigationStyle();
-    select.addEventListener("change", () => {
-      const saved = saveNavigationStyle(select.value);
-      actions.navigationStyle?.();
-      status.textContent = saved
-        ? "Збережено на цьому пристрої."
-        : "Застосовано. Браузер заборонив збереження — вибір діятиме до закриття застосунку.";
-    });
-    label.append(select);
-    status.setAttribute("role", "status");
-    root.append(label, status);
-    const glassLabel = el("label", undefined, "setting-row liquid-setting"),
-      glassSwitch = el("input"),
-      glassCopy = el("span"),
-      glassStatus = el("p", "", "muted settings-note");
-    glassSwitch.type = "checkbox";
-    glassSwitch.name = "liquidGlass";
-    glassSwitch.setAttribute("role", "switch");
-    glassSwitch.setAttribute("aria-label", "Liquid Glass");
-    glassSwitch.setAttribute("aria-describedby", "liquid-glass-description");
-    glassSwitch.checked = window.vTodayAppearance?.liquidGlass() || false;
-    glassCopy.append(
-      el("strong", "Liquid Glass"),
-      el(
-        "span",
-        "Прозорі панелі з відблисками та заломленням під час прокручування.",
-        "muted",
-      ),
+    root.append(nav.field);
+    const { row: glassLabel, control: glassSwitch } = settingSwitch(
+      "liquidGlass",
+      "Liquid Glass",
+      appearance.liquidGlass(),
     );
-    glassCopy.lastElementChild.id = "liquid-glass-description";
-    glassLabel.append(
-      glassCopy,
-      glassSwitch,
-      el("span", undefined, "liquid-switch"),
+    glassLabel.classList.add("liquid-setting");
+    glassLabel.firstElementChild.append(
+      el("small", "Заломлення, відблиски й пружність", "muted"),
     );
-    glassLabel.lastElementChild.setAttribute("aria-hidden", "true");
+    const glassStatus = el("p", "", "muted settings-note");
     glassStatus.setAttribute("role", "status");
     glassSwitch.addEventListener("change", () => {
       const saved = window.vTodayAppearance?.setLiquidGlass(
         glassSwitch.checked,
       );
       glassStatus.textContent = saved
-        ? "Збережено на цьому пристрої."
+        ? ""
         : "Застосовано. Браузер заборонив збереження — вибір діятиме до закриття застосунку.";
     });
     root.append(
@@ -632,75 +691,44 @@ export function renderSettings(id, actions) {
     );
     resetAppearanceButton(root, actions);
   } else if (id === "settings-calendar") {
-    const scaleLabel = el("label", undefined, "diary-scale-setting"),
-      scaleSelect = el("select"),
-      scaleStatus = el(
-        "p",
-        "Зберігається на цьому пристрої. Змінює лише картки щоденника.",
-        "muted settings-note",
-      );
-    scaleLabel.append(el("span", "Масштаб щоденника"));
-    scaleSelect.name = "diaryScale";
-    for (const value of [70, 80, 85, 90, 100, 110]) {
-      const option = el(
-        "option",
-        `${value}%${value === 85 ? " — стандартний" : ""}`,
-      );
-      option.value = String(value);
-      scaleSelect.append(option);
-    }
-    scaleSelect.value = String(window.vTodayAppearance?.diaryScale() ?? 85);
-    scaleStatus.setAttribute("role", "status");
-    scaleSelect.addEventListener("change", () => {
-      const saved = window.vTodayAppearance?.setDiaryScale(scaleSelect.value);
-      scaleStatus.textContent = saved
-        ? "Збережено на цьому пристрої. Змінює лише картки щоденника."
-        : "Застосовано. Браузер заборонив збереження — вибір діятиме до закриття застосунку.";
-    });
-    scaleLabel.append(scaleSelect);
-    root.append(scaleLabel, scaleStatus);
-    const label = el("label", undefined, "setting-row weekend-setting"),
-      input = el("input");
-    input.type = "checkbox";
-    input.name = "showWeekends";
-    input.disabled = true;
-    label.append(el("span", "Показувати суботу й неділю"), input);
-    root.append(
-      label,
-      el(
-        "p",
-        "Власні уроки на вихідних зберігаються незалежно від цього налаштування. Вибрана дата з Push також може відкритися окремо.",
-        "muted settings-note",
-      ),
-      el("p", "Завантаження…", "settings-status muted"),
+    const appearance = window.vTodayAppearance;
+    const scale = settingChoices(
+      "diaryScale",
+      "Масштаб карток",
+      [70, 80, 85, 90, 100, 110].map((n) => [String(n), n + "%"]),
+      () => appearance.diaryScale(),
+      (v) => appearance.setDiaryScale(v),
     );
-    const homeworkLabel = el("label", undefined, "setting-row weekend-setting"),
-      homeworkInput = el("input");
-    homeworkInput.type = "checkbox";
-    homeworkInput.name = "markHomework";
-    homeworkInput.disabled = true;
-    homeworkLabel.append(el("span", "Позначення виконаного ДЗ"), homeworkInput);
-    root.append(homeworkLabel);
-    const nextLabel = el("label", undefined, "setting-row weekend-setting"),
-      nextInput = el("input");
-    nextInput.type = "checkbox";
-    nextInput.name = "showNextHomework";
-    nextInput.disabled = true;
-    nextLabel.append(el("span", "Показувати ДЗ на наступний урок"), nextInput);
-    root.append(nextLabel);
-  } else if (id === "settings-offline")
+    root.refreshAppearance = scale.refresh;
+    scale.field.append(lessonPreview());
+    const group = settingsGroup("Календар і домашні завдання");
+    for (const [name, title] of [
+      ["showWeekends", "Показувати суботу й неділю"],
+      ["markHomework", "Позначення виконаного ДЗ"],
+      ["showNextHomework", "Показувати ДЗ на наступний урок"],
+    ]) {
+      const { row, control } = settingSwitch(name, title);
+      control.disabled = true;
+      group.lastElementChild.append(row);
+    }
+    const status = el("p", "Завантаження…", "settings-status muted");
+    status.setAttribute("role", "status");
     root.append(
+      scale.field,
       el(
         "p",
-        "Останні відкриті розділи та власні уроки доступні без інтернету на цьому пристрої. Очищення не видаляє дані з сервера й не вимикає Push.",
+        "85% — стандартний розмір. Масштаб діє лише на цьому пристрої.",
         "settings-note",
       ),
-      button(
-        "Очистити офлайн-дані",
-        () => actions.clearOffline(),
-        "secondary-button",
+      group,
+      el(
+        "p",
+        "Вибір синхронізується між пристроями. Приховані уроки й позначки ДЗ зберігаються.",
+        "settings-note",
       ),
+      status,
     );
+  } else if (id === "settings-offline") root.append(storagePanel(actions));
   else if (id === "settings-sessions")
     root.append(
       el("p", "Завантаження сеансів…", "settings-status muted"),
@@ -726,13 +754,10 @@ export async function mountSettings(
   { onWeekends, onHomework, onNextHomework, onLogout },
 ) {
   const id = root.dataset.settings;
-  if (id === "settings-appearance") {
-    root.refreshAppearance?.();
-    return;
-  }
+  root.refreshAppearance?.();
+  if (id === "settings-offline") return root.firstElementChild.refresh();
+  root.refreshConfirmation?.();
   if (!["settings-calendar", "settings-sessions"].includes(id)) return;
-  const scale = root.querySelector('select[name="diaryScale"]');
-  if (scale) scale.value = String(window.vTodayAppearance?.diaryScale() ?? 85);
   const status = root.querySelector(".settings-status");
   try {
     let state = await api("/api/settings");
@@ -742,83 +767,48 @@ export async function mountSettings(
       return;
     }
     if (id === "settings-calendar") {
-      const input = root.querySelector('input[name="showWeekends"]');
-      input.checked = !!state.showWeekends;
-      input.disabled = false;
-      status.textContent = "Синхронізується між пристроями твого акаунта.";
-      input.onchange = async () => {
-        input.disabled = true;
-        const wanted = input.checked;
-        try {
-          state = await api("/api/settings", {
-            method: "POST",
-            data: { action: "preferences", showWeekends: wanted },
-          });
-          input.checked = !!state.showWeekends;
-          onWeekends(input.checked);
-          status.textContent = "Збережено.";
-        } catch {
-          input.checked = !wanted;
-          status.textContent = "Не вдалося зберегти. Спробуй ще раз.";
-        } finally {
-          input.disabled = false;
-        }
-      };
-      const homework = root.querySelector('input[name="markHomework"]');
-      homework.checked = state.markHomework !== false;
-      homework.disabled = false;
-      homework.onchange = async () => {
-        const wanted = homework.checked;
-        homework.disabled = true;
-        try {
-          state = await api("/api/settings", {
-            method: "POST",
-            data: { action: "preferences", markHomework: wanted },
-          });
-          homework.checked = state.markHomework !== false;
-          onHomework?.(homework.checked);
-          status.textContent =
-            "Збережено. Позначки ДЗ залишаються у твоєму акаунті.";
-        } catch {
-          homework.checked = !wanted;
-          status.textContent = "Не вдалося зберегти. Спробуй ще раз.";
-        } finally {
-          homework.disabled = false;
-        }
-      };
-      const nextHomework = root.querySelector('input[name="showNextHomework"]');
-      nextHomework.checked = state.showNextHomework !== false;
-      nextHomework.disabled = false;
-      nextHomework.onchange = async () => {
-        const wanted = nextHomework.checked;
-        nextHomework.disabled = true;
-        try {
-          state = await api("/api/settings", {
-            method: "POST",
-            data: { action: "preferences", showNextHomework: wanted },
-          });
-          nextHomework.checked = state.showNextHomework !== false;
-          onNextHomework?.(nextHomework.checked);
-          status.textContent = "Збережено. Позначки виконання не видаляються.";
-        } catch {
-          nextHomework.checked = !wanted;
-          status.textContent = "Не вдалося зберегти. Спробуй ще раз.";
-        } finally {
-          nextHomework.disabled = false;
-        }
-      };
+      status.textContent = "";
+      for (const [name, callback] of [
+        ["showWeekends", onWeekends],
+        ["markHomework", onHomework],
+        ["showNextHomework", onNextHomework],
+      ]) {
+        const input = root.querySelector('input[name="' + name + '"]');
+        const read = (state) =>
+          name === "showWeekends" ? !!state[name] : state[name] !== false;
+        input.checked = read(state);
+        input.disabled = false;
+        input.onchange = async () => {
+          input.disabled = true;
+          const wanted = input.checked;
+          try {
+            const result = await api("/api/settings", {
+              method: "POST",
+              data: { action: "preferences", [name]: wanted },
+            });
+            input.checked = read(result);
+            callback?.(input.checked);
+            status.textContent = "";
+          } catch {
+            input.checked = !wanted;
+            status.textContent = "Не вдалося зберегти. Спробуй ще раз.";
+          } finally {
+            input.disabled = false;
+          }
+        };
+      }
       return;
     }
     const list = root.querySelector(".managed-sessions");
     const draw = () => {
       list.replaceChildren();
       status.textContent =
-        "Сеанси лише SchoolToday+. Місце приблизне, за IP; VPN і мобільна мережа можуть змінювати його. Активність оновлюється до 5 хвилин. Вкладки одного браузера використовують спільний сеанс.";
+        "Місце визначено приблизно за IP. Активність оновлюється протягом 5 хвилин.";
       if (state.sessions.some((s) => s.migrated))
         list.append(
           el(
             "p",
-            "Сеанси старих версій з’являються після наступного з’єднання. Для них час входу невідомий — показано час додавання до списку. «Вийти з усіх інших пристроїв» також блокує старі сеанси, які ще не з’явилися.",
+            "Старі сеанси з’являться після підключення з датою додавання. Загальний вихід охоплює й невидимі сеанси.",
             "muted settings-note",
           ),
         );
@@ -826,20 +816,25 @@ export async function mountSettings(
         (a, b) =>
           Number(b.current) - Number(a.current) || b.lastActive - a.lastActive,
       )) {
-        const card = el("article", undefined, "managed-session");
-        const title = el("div", undefined, "session-heading");
-        title.append(el("h2", `${s.device} · ${s.browser}`));
-        if (s.current)
-          title.append(el("span", "Цей пристрій", "current-session"));
-        card.append(
-          title,
-          el("p", `${s.os} · ${place(s)}`, "session-location"),
-          el("p", `Остання активність: ${when(s.lastActive)}`, "muted"),
+        const card = el("details", undefined, "managed-session");
+        const title = el("summary");
+        const copy = el("span", undefined, "session-heading");
+        copy.append(
+          el("strong", s.device + " · " + s.browser),
+          el("small", place(s)),
         );
-        const details = el("details"),
-          summary = el("summary", "Деталі сеансу"),
-          fields = el("dl", undefined, "session-details");
+        if (s.current)
+          copy.append(el("small", "Цей пристрій", "current-session"));
+        else copy.append(el("small", when(s.lastActive)));
+        title.append(
+          settingIcon("devices", s.current ? "green" : "blue"),
+          copy,
+          icon("next"),
+        );
+        const fields = el("dl", undefined, "session-details");
         for (const [label, value] of [
+          ["Система", s.os],
+          ["Активність", when(s.lastActive)],
           [s.migrated ? "Додано до списку" : "Вхід", when(s.created)],
           ["Сеанс дійсний до", when(s.expires)],
           ["Регіон", s.region],
@@ -848,8 +843,7 @@ export async function mountSettings(
           ["Вузол Cloudflare", s.colo],
         ])
           if (value) fields.append(el("dt", label), el("dd", value));
-        details.append(summary, fields);
-        card.append(details);
+        card.append(title, fields);
         const revoke = button(
           s.current ? "Вийти на цьому пристрої" : "Завершити сеанс",
           () => {
@@ -961,4 +955,112 @@ export async function mountSettings(
           ? "Для керування сеансами й синхронізації налаштувань потрібно один раз вийти та ввійти у SchoolToday+ заново."
           : "Не вдалося завантажити. Перевір з’єднання й відкрий цей розділ знову.";
   }
+}
+
+const bytes = (n) => {
+  if (n === 0) return "0 Б";
+  const i = Math.min(3, Math.floor(Math.log(n) / Math.log(1024)));
+  return (
+    Number((n / 1024 ** i).toFixed(1)).toLocaleString("uk-UA") +
+    " " +
+    ["Б", "КБ", "МБ", "ГБ"][i]
+  );
+};
+function storagePanel(actions) {
+  const panel = settingsGroup("Кеш цього акаунта");
+  const body = panel.lastElementChild;
+  const report = el("div", "Підрахунок…", "pref-usage");
+  const status = el("p", "", "settings-note");
+  status.setAttribute("role", "status");
+  const total = el("p", "", "settings-note");
+  const clear = button(
+    "Очистити кеш",
+    () => {
+      clear.hidden = true;
+      confirm.hidden = false;
+      cancel.focus({ preventScroll: true });
+    },
+    "text-button danger-text",
+  );
+  const confirm = el("div", undefined, "session-confirm");
+  confirm.hidden = true;
+  const cancel = button(
+    "Скасувати",
+    () => {
+      confirm.hidden = true;
+      clear.hidden = false;
+      clear.focus({ preventScroll: true });
+    },
+    "text-button",
+  );
+  const yes = button(
+    "Очистити",
+    async () => {
+      yes.disabled = cancel.disabled = true;
+      const success = await actions.clearOffline();
+      yes.disabled = cancel.disabled = false;
+      confirm.hidden = true;
+      clear.hidden = false;
+      await panel.refresh();
+      status.textContent = success
+        ? "Кеш очищено."
+        : "Не вдалося очистити кеш.";
+    },
+    "text-button danger-text",
+  );
+  delete yes.dataset.read;
+  confirm.append(
+    el(
+      "p",
+      "Для повторного відкриття сторінок і вкладень знадобиться інтернет.",
+    ),
+    cancel,
+    yes,
+  );
+  body.append(report, clear, confirm);
+  panel.append(
+    status,
+    el(
+      "p",
+      "Очищення не зачіпає чернетки, власні уроки, налаштування й позначки ДЗ, які очікують синхронізації.",
+      "settings-note",
+    ),
+    total,
+  );
+  panel.refresh = async () => {
+    const scope = actions.storageScope();
+    total.textContent = "";
+    status.textContent = "";
+    try {
+      const sizes = await cacheSizes(scope);
+      const sum = Object.values(sizes).reduce((a, b) => a + b, 0);
+      const bar = el("div", undefined, "pref-bar");
+      report.replaceChildren(el("strong", "≈ " + bytes(sum)), bar);
+      for (const [key, label] of [
+        ["views", "Сторінки"],
+        ["thumb", "Мініатюри"],
+        ["original", "Вкладення"],
+      ]) {
+        const row = el("div", undefined, "pref-meter");
+        const part = el("span");
+        part.dataset.size = row.dataset.size = key;
+        part.style.width = (sum ? (sizes[key] / sum) * 100 : 0) + "%";
+        bar.append(part);
+        row.append(el("span", label), el("span", bytes(sizes[key])));
+        report.append(row);
+      }
+      clear.disabled = !sum;
+    } catch {
+      report.textContent = "Браузер не надав розмір кешу.";
+    }
+    try {
+      const estimate = await navigator.storage?.estimate?.();
+      if (Number.isFinite(estimate?.usage))
+        total.textContent =
+          "Для всього сайту браузер оцінює використання у " +
+          bytes(estimate.usage) +
+          ". Це включає застосунок та інші локальні дані.";
+    } catch {}
+  };
+  return panel;
 }

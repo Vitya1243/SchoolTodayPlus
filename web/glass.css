@@ -176,7 +176,7 @@
     var(--liquid-contact-tone) min(100%, calc(2 * var(--glass-highlights, 35%))),
     transparent
   );
-  --surface-ambient: calc(var(--glass-ambient, 30%) * 0.65);
+  --surface-ambient: var(--glass-ambient, 30%);
   box-shadow:
     var(--liquid-rim),
     0 3px 12px -5px var(--liquid-shadow);
@@ -648,4 +648,27 @@
     var(--mint-soft) var(--liquid-opacity),
     transparent
   );
+}
+
+:root[data-liquid][data-theme="dark"]
+  :is(.app-header :is(.section-title, .icon-button), button.glass-control) {
+  --liquid-base: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--surface), white 12%) var(--liquid-opacity),
+    transparent
+  );
+  --liquid-edge-tone: rgb(240 251 255 / 65%);
+  --liquid-edge-shade: color-mix(
+    in srgb,
+    white calc(var(--surface-ambient) * 0.32),
+    transparent
+  );
+}
+:root[data-liquid] .homework-toggle[data-liquid-light]::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: inherit;
+  pointer-events: none;
+  background-image: var(--liquid-glow);
 }

@@ -3530,7 +3530,7 @@ test("native wall animates confirmed reactions and keeps the date readable", asy
     .getByRole("button", { name: "Підтвердження дій", exact: true })
     .click();
   await page
-    .getByRole("checkbox", { name: "Підтверджувати важливі дії" })
+    .getByRole("switch", { name: "Підтверджувати важливі дії" })
     .check();
   await page.getByRole("button", { name: "Інше", exact: true }).click();
   await page.getByRole("button", { name: "Стіна класу", exact: true }).click();
@@ -4900,7 +4900,7 @@ test("modern messenger reconciles server writes without remounting the conversat
     await page
       .getByRole("button", { name: "Підтвердження дій", exact: true })
       .click();
-    const confirmations = page.getByRole("checkbox", {
+    const confirmations = page.getByRole("switch", {
       name: "Підтверджувати важливі дії",
     });
     await expect(
@@ -5581,4 +5581,218 @@ test("voice recording produces the native WAV upload and plays it in chat", asyn
     .toBe(true);
   await capture(page, info, "chat-voice-player");
   expect(errors).toEqual([]);
+});
+
+test("settings choices, scoped cache, device details and local homework light", async ({
+  page,
+}, info) => {
+  await page.clock.setFixedTime(new Date("2026-10-12T12:00:00Z"));
+  await page.addInitScript(() => {
+    const original = window.fetch;
+    const settings = {
+      available: true,
+      showWeekends: false,
+      markHomework: true,
+      showNextHomework: true,
+      sessions: [
+        { device: "Телефон", browser: "Safari", os: "iOS", current: true },
+        { device: "Планшет", browser: "Chrome", os: "Android", id: "demo" },
+      ],
+    };
+    window.fetch = async (path, options) => {
+      if (path === "/api/settings") {
+        if (options.body) {
+          const data = JSON.parse(options.body);
+          if (data.action !== "preferences")
+            throw Error("unexpected session change");
+          Object.assign(settings, data);
+        }
+        return Response.json(settings);
+      }
+      return original(path, options);
+    };
+  });
+  const auth = page.waitForResponse((r) => r.url().endsWith("/api/auth/login"));
+  const errors = await login(page, false);
+  const { cacheScope } = await (await auth).json();
+  await page.evaluate(() => window.vTodayAppearance.setLiquidGlass(true));
+  const check = page.locator(".daybook-view .homework-toggle").first();
+  await expect(check).toBeVisible();
+  const assertLocal = async (button) => {
+    const box = await button.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await expect(button).toHaveAttribute("data-liquid-light", "");
+    await expect(
+      page.locator(
+        "#lesson-sheet[data-liquid-light],.lesson-card[data-liquid-light]",
+      ),
+    ).toHaveCount(0);
+    await page.mouse.up();
+  };
+  await assertLocal(check);
+  await page.locator(".lesson-tap").first().press("Enter");
+  await expect(page.locator("#lesson-sheet")).toBeVisible();
+  await expect(page.locator("#lesson-sheet")).not.toHaveAttribute(
+    "data-motion",
+    /.+/,
+  );
+  await assertLocal(page.locator("#lesson-sheet .homework-toggle").first());
+  await page.locator("#close-lesson").click();
+  const open = (name) =>
+    page.getByRole("button", { name, exact: true }).click();
+  const back = () => page.locator("#back").click();
+  await open("Профіль");
+  await open("Налаштування SchoolToday+");
+  const view = page.locator(".settings-view");
+  await expect(view.locator(".pref-icon")).toHaveCount(6);
+  await capture(page, info, "preferences");
+  await open("Оформлення");
+  await expect(view.locator("select")).toHaveCount(0);
+  await view.getByRole("radio", { name: "Темна", exact: true }).check();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await view.locator('[data-background-option="graphite"]').click();
+  await view.locator('[data-accent-option="purple"]').click();
+  await view.getByRole("radio", { name: "Звичайна" }).check();
+  await expect(page.locator("#navigation")).toHaveAttribute(
+    "data-style",
+    "regular",
+  );
+  const before = await view
+    .locator(".accent-custom-list .accent-custom")
+    .count();
+  await view.locator(".accent-add").click();
+  await expect(view.locator(".accent-custom-list .accent-custom")).toHaveCount(
+    before + 1,
+  );
+  await capture(page, info, "appearance-new");
+  await back();
+  await expect(view.locator(".menu-row").first()).toContainText("Темна");
+  await open("Календар щоденника");
+  const preview = view.locator(".pref-example h3");
+  await view.getByRole("radio", { name: "70%" }).check();
+  await expect(preview).toHaveCSS("font-size", "14px");
+  await page.evaluate(() => {
+    const key = "vtoday-diary-scale-v1";
+    localStorage.setItem(key, "100");
+    window.dispatchEvent(new StorageEvent("storage", { key }));
+  });
+  await expect(view.getByRole("radio", { name: "100%" })).toBeChecked();
+  await view.getByRole("radio", { name: "100%" }).press("ArrowRight");
+  await expect(view.getByRole("radio", { name: "110%" })).toBeChecked();
+  await expect
+    .poll(() =>
+      preview.evaluate((node) => parseFloat(getComputedStyle(node).fontSize)),
+    )
+    .toBeCloseTo(19.8, 2);
+  const weekends = view.getByRole("switch", {
+    name: "Показувати суботу й неділю",
+  });
+  await weekends.check();
+  await expect(weekends).toBeEnabled();
+  await capture(page, info, "calendar-new");
+  await back();
+  await expect(view.locator(".menu-row").nth(1)).toContainText("110%");
+  await open("Активні сеанси");
+  const session = view.locator(".managed-session").last();
+  await session.locator("summary").click();
+  await expect(session.locator("dl")).toContainText("Android");
+  await session
+    .getByRole("button", { name: "Завершити сеанс", exact: true })
+    .click();
+  await session.getByRole("button", { name: "Скасувати" }).click();
+  await capture(page, info, "sessions-new");
+  await back();
+  await page.evaluate(async (scope) => {
+    const cache = await import("/offline.js");
+    await cache.saveView("second-scope", "example", { other: true });
+    await cache.saveCompletionQueue(scope, { local: true });
+    await cache.savePersonal(scope, { demo: true });
+    await cache.saveAttachmentBlob(
+      scope,
+      "thumb",
+      "example",
+      new Blob(["example"]),
+    );
+  }, cacheScope);
+  await open("Дані та сховище");
+  await expect(view.locator(".pref-meter")).toHaveCount(3);
+  await capture(page, info, "storage-new");
+  await open("Очистити кеш");
+  await open("Очистити");
+  await expect(view.getByRole("status")).toHaveText("Кеш очищено.");
+  expect(
+    await page.evaluate(async (scope) => {
+      const cache = await import("/offline.js");
+      return [
+        await cache.getCompletionQueue(scope),
+        await cache.getPersonal(scope),
+        await cache.getView("second-scope", "example"),
+        !!(await cache.getAttachmentBlob(scope, "thumb", "example")),
+      ];
+    }, cacheScope),
+  ).toEqual([{ local: true }, { demo: true }, { other: true }, false]);
+  expect(errors).toEqual([]);
+});
+
+test("push categories save immediately, recover on failure and keep a subscription", async ({
+  page,
+}) => {
+  await login(page, false);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "standalone", { value: true });
+    Object.defineProperty(navigator, "serviceWorker", {
+      value: { ready: Promise.resolve({}) },
+    });
+    Object.defineProperty(window, "Notification", {
+      value: { permission: "granted" },
+    });
+    Object.defineProperty(window, "PushManager", { value: class {} });
+    window.pushWrites = [];
+    const state = {
+      available: true,
+      enabled: true,
+      status: "active",
+      intervalMinutes: 10,
+      categories: {
+        grades: true,
+        homework: true,
+        messages: false,
+        timetable: false,
+      },
+    };
+    const original = window.fetch;
+    window.fetch = async (path, options) => {
+      if (path === "/api/push/status") return Response.json(state);
+      if (path !== "/api/push/preferences") return original(path, options);
+      const { categories } = JSON.parse(options.body);
+      window.pushWrites.push([options.method, categories]);
+      if (window.pushWrites.length > 1)
+        return Response.json({}, { status: 503 });
+      return Response.json({ ...state, categories });
+    };
+  });
+  for (const name of [
+    "Профіль",
+    "Налаштування SchoolToday+",
+    "Push-сповіщення",
+  ])
+    await page.getByRole("button", { name, exact: true }).click();
+  const push = page.locator(".push-settings");
+  const change = (name) =>
+    push.getByRole("switch", { name, exact: true }).click();
+  await change("Оцінки");
+  await expect(push.locator("[name=grades]")).not.toBeChecked();
+  await change("Домашні завдання");
+  await expect(push.locator("[name=homework]")).toBeChecked();
+  await expect(push.getByRole("status")).toContainText("Залиш");
+  await change("Повідомлення");
+  await expect(push.getByRole("status")).toContainText("Не вдалося");
+  await expect(push.locator("[name=messages]")).not.toBeChecked();
+  expect(await page.evaluate(() => window.pushWrites)).toEqual(
+    [false, true].map((messages) => [
+      "POST",
+      { grades: false, homework: true, messages, timetable: false },
+    ]),
+  );
 });

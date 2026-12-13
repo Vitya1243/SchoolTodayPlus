@@ -45,6 +45,21 @@ export function el(tag, text, className) {
   return n;
 }
 const paths = {
+  palette: [
+    "M12 3a9 9 0 1 0 0 18c2 0 3-1.5 2-3s0-3 2-3h2a4 4 0 0 0 4-4c0-4-5-8-10-8Z",
+    "M7 11h.3M10 7.5h.3M15 7.5h.3M18 11h.3",
+  ],
+  devices: [
+    "M12 17H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v1M9 17v3m-4 0h7",
+    "M15 10h7v11h-7zM18 18.5h1",
+  ],
+  storage: [
+    "M3 7a9 3.5 0 1 0 18 0 9 3.5 0 1 0-18 0M3 7v10a9 3.5 0 0 0 18 0V7M3 12a9 3.5 0 0 0 18 0",
+  ],
+  shield: [
+    "M12 2 3.8 5v6q0 7 8.2 11 8.2-4 8.2-11V5z",
+    "m8.5 11.5 2.5 2.6 4.8-5",
+  ],
   loginMail: ["M3 5h18v14H3z", "m3 6 9 7 9-7"],
   loginCode: ["M7 8h10M7 12h10M7 16h5", "M4 4h16v16H4z"],
   loginEye: [
