@@ -10479,7 +10479,6 @@ html[data-glass="on"] .intro-star .icon {
 }
 .keyboard-open .personal-editor {
   --editor-bottom: 6px;
-  --editor-gap: 6px;
 }
 .personal-editor::backdrop {
   background: var(--personal-backdrop);
@@ -10645,8 +10644,10 @@ html[data-glass="on"] .intro-star .icon {
   text-align: center;
 }
 .personal-times {
+  display: grid;
+  grid-template-columns: 32px repeat(2, minmax(0, 1fr));
   padding-block: 8px;
-  gap: 12px;
+  column-gap: 14px;
 }
 .personal-times .personal-field {
   flex: 1;
@@ -10674,13 +10675,17 @@ html[data-glass="on"] .intro-star .icon {
 .personal-times input:not(:focus):has(+ .personal-end-empty:not([hidden])) {
   opacity: 0;
 }
-.personal-times input[type="time"] {
+.personal-times .personal-field input[type="time"] {
+  /* iOS adds its own intrinsic padding to native time fields. */
+  box-sizing: border-box;
+  padding-inline: 0;
+  min-inline-size: 0;
   width: 100%;
   max-width: 100%;
 }
 .personal-schedule .personal-times,
 .personal-form .personal-schedule .pref-toggle,
-.personal-copy .personal-field + .personal-field {
+.personal-copy .personal-notes-toggle {
   border-radius: 0;
   border-top: 1px solid var(--divider-row);
 }
@@ -10710,6 +10715,59 @@ html[data-glass="on"] .intro-star .icon {
   resize: none;
   max-height: min(28dvh, 220px);
   min-height: 2.7em;
+}
+
+.personal-notes-toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  padding: 10px 14px;
+  min-height: 44px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.personal-notes-toggle.has-note::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--blue);
+}
+.personal-notes-toggle svg {
+  order: 1;
+  margin-left: auto;
+  width: 18px;
+  height: 18px;
+}
+.personal-notes-toggle[aria-expanded="true"] svg {
+  rotate: 180deg;
+}
+.personal-notes-toggle:active {
+  background: var(--pref-accent);
+}
+#personal-notes {
+  padding-top: 0;
+}
+#personal-notes span {
+  display: none;
+}
+.personal-field :is(input[type="time"], input[type="date"]):active {
+  scale: 0.96;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #personal-notes:not([hidden]) {
+    animation: personal-appear 0.22s ease-out;
+  }
+  .personal-notes-toggle svg {
+    transition: rotate 0.24s cubic-bezier(0.2, 0.8, 0.25, 1);
+  }
+  .personal-field :is(input[type="time"], input[type="date"]) {
+    transition: scale 0.2s ease-out;
+  }
 }
 .personal-inputs .personal-hint {
   text-wrap: pretty;
@@ -10773,7 +10831,7 @@ html[data-glass="on"] .intro-star .icon {
   color: var(--ink);
 }
 .personal-discard {
-  padding: 0 0 12px;
+  padding: 12px 0 14px;
 }
 .personal-discard button {
   font-size: 13px;

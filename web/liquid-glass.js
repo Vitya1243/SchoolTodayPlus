@@ -18,7 +18,7 @@ const capsuleSelector = ".nav-lens";
 const opticalSelector = primarySelector + ", " + capsuleSelector;
 const rowSelector =
   ".subject-row, .grade-entry, .menu-row, .setting-row, .other-conversation, .chat-person, " +
-  ".personal-field, .personal-submit, .personal-add, .personal-pill, " +
+  ".personal-submit, .personal-add, .personal-pill, " +
   ".liquid-control, " +
   ".profile-contact, .report-row:not(.report-head), .admin-user-row, .lab-course-row, .lab-data-row, " +
   ".chat-contact-tabs button, .chat-menu-item, .other-check-list > label, .lab-picker-list button";
@@ -226,7 +226,14 @@ function lightOnContact(motion) {
       )
     )
       return;
-    if (!node || node.id === "personal-editor") return;
+    // Editable controls and the switch already paint focus/press feedback.
+    // Never project a contact from one of them onto the entire dialog.
+    if (
+      !node ||
+      node.id === "personal-editor" ||
+      node.matches("#personal-editor .setting-row")
+    )
+      return;
     const { left, top, width, height } = node.getBoundingClientRect();
     if (!width || !height) return;
     const percent = (position, size) =>
@@ -366,10 +373,8 @@ function lensImages(lens, radius, profile, native) {
   if (native) return Promise.all([rays]);
   // Apply the same optical coverage after displacement in WebKit.
   const pixels = new Uint8ClampedArray(image.pixels.length);
-  for (let i = 0; i < pixels.length; i += 4) {
-    pixels[i] = pixels[i + 1] = pixels[i + 2] = 255;
-    pixels[i + 3] = image.pixels[i + 2];
-  }
+  pixels.fill(255);
+  for (let i = 3; i < pixels.length; i += 4) pixels[i] = image.pixels[i - 1];
   const images = [rays, canvasImage({ ...image, pixels })];
   if (image.spectrum)
     images.push(
@@ -531,9 +536,10 @@ function mount(native, mirror, tuning, motion) {
     const guide = front?.id === "onboarding";
     const preview = guide && front.querySelector(".intro-scene");
     sceneRoot = preview || shell;
+    const editor = front?.id === "personal-editor";
     const next = guide
       ? [...front.querySelectorAll(compactSelector)]
-      : front
+      : front && !editor
         ? front.matches(modalSelector)
           ? [front, ...front.querySelectorAll(compactSelector)]
           : []
@@ -542,6 +548,9 @@ function mount(native, mirror, tuning, motion) {
               mirror ? opticalSelector : primarySelector,
             ),
           ];
+    // The diary stays visible under this editor. Keep its existing panes
+    // registered instead of tearing down and rebuilding them on every close.
+    if (editor) next.push(front);
     const detail = document.querySelector("#lesson-sheet[open][data-docked]");
     if (!front && detail) next.push(detail);
     for (const target of targets)
@@ -875,7 +884,9 @@ function mount(native, mirror, tuning, motion) {
       paint();
       if (
         trackingScene &&
-        (targets.some((node) => moving(node)) ||
+        (targets.some(
+          (node) => node.id !== "personal-editor" && moving(node),
+        ) ||
           (capsuleActive && dock && moving(dock, true)) ||
           moving(view, true))
       )

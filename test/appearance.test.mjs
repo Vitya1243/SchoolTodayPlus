@@ -1216,3 +1216,21 @@ test("the full-size lesson ray field matches the original trace byte for byte", 
     "67308c4e1bd0e846713a3a178a4b37c7a0a58dcfd29ce07545099c505928c0cf",
   );
 });
+
+test("dialog rim optimization preserves every byte of the original displacement and coverage", () => {
+  for (const [width, height, expected] of [
+    [
+      836,
+      584,
+      "c147d9c57a1e391776d95515ceb37406dffc1b3b21833850add1d99fe2afdc3d",
+    ],
+    [
+      370,
+      717,
+      "b4a0dffd0adae7003b1b6e2a29a4655b9ffb69defb668da02a6e59e40f2f0e27",
+    ],
+  ]) {
+    const { pixels } = lensPixels(width, height, 28, 23, 41);
+    assert.equal(createHash("sha256").update(pixels).digest("hex"), expected);
+  }
+});

@@ -6830,7 +6830,24 @@ test("personal editor opens before sync and manages a weekly lesson and dated ho
   await field("start").fill("16:00");
   await expect(field("end")).toHaveValue("16:45");
   await editor.locator(".pref-toggle").click();
+  const notes = editor.locator(".personal-notes-toggle");
+  await expect(field("notes")).toBeHidden();
+  await expect(editor.locator(".pref-toggle")).not.toHaveAttribute(
+    "data-liquid-light",
+    "",
+  );
+  expect(
+    await editor.evaluate((el) => {
+      const rect = (name) =>
+        el.querySelector("[name=" + name + "]").getBoundingClientRect();
+      return rect("end").left - rect("start").right;
+    }),
+  ).toBeGreaterThanOrEqual(12);
+  await notes.click();
   await field("notes").fill("Студія 2");
+  await notes.click();
+  await expect(field("notes")).toBeHidden();
+  await expect(editor.locator(".personal-preview")).toContainText("Студія 2");
   await field("homework").fill("Вивчити акорди");
   await expect(editor.locator(".personal-preview")).toContainText(
     "Вивчити акорди",
@@ -6853,6 +6870,9 @@ test("personal editor opens before sync and manages a weekly lesson and dated ho
   await expect(editor).toHaveCount(0);
   await expect(card).toContainText("Повторити гами");
   await open("Редагувати урок");
+  await expect(field("notes")).toBeHidden();
+  await notes.click();
+  await expect(field("notes")).toHaveValue("Студія 2");
   await field("title").fill("Гітара");
   await save.click();
   await expect(editor).toHaveCount(0);
@@ -6931,7 +6951,9 @@ test("personal editor protects drafts on sync errors, conflicts, resize and manu
   await editor.getByText("Повторити", { exact: true }).click();
   await expect(save).toBeEnabled();
   await page.keyboard.press("Escape");
+  await expect(save).toBeHidden();
   await editor.getByText("Продовжити").click();
+  await expect(save).toBeVisible();
   await expect(name).toHaveValue("Студія");
   await editor.locator("[name=end]").fill("10:00");
   await save.click();
@@ -6979,5 +7001,92 @@ test("personal editor protects drafts on sync errors, conflicts, resize and manu
   await editor.getByText("Відкинути зміни").click();
   await expect(editor).toHaveCount(0);
   expect(await page.evaluate(() => window.attempts.length)).toBe(3);
+  expect(errors).toEqual([]);
+});
+
+test("personal editor keeps the glass registered and restores a scrolled diary on quick reopens", async ({
+  page,
+  hasTouch,
+}, info) => {
+  await page.clock.setFixedTime(new Date("2026-10-12T12:00:00Z"));
+  const errors = await login(page, false);
+  await page.evaluate(() => window.vTodayAppearance.setLiquidGlass(true));
+  await page.waitForLoadState("networkidle");
+  const add = page.locator("#view .personal-add");
+  const editor = page.locator("#personal-editor");
+  await add.scrollIntoViewIfNeeded();
+  const offset = () =>
+    page.evaluate(
+      () =>
+        document.querySelector("#view .lesson-tap").getBoundingClientRect().top,
+    );
+  await add.evaluate((n) =>
+    n.addEventListener(
+      "click",
+      () => {
+        window.beforeOpen = document
+          .querySelector("#view .lesson-tap")
+          .getBoundingClientRect().top;
+      },
+      { capture: true, once: true },
+    ),
+  );
+  await page.evaluate(() => {
+    window.originalLens = document.querySelector(".diary-top > .liquid-pane");
+    window.personalScale = [];
+    const frame = () => {
+      const panel = document.querySelector("#personal-editor");
+      if (panel)
+        window.personalScale.push(
+          Math.abs(panel.offsetWidth - panel.getBoundingClientRect().width),
+        );
+      else if (window.personalScale.length) return;
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  });
+  if (hasTouch) await add.tap();
+  else await add.click();
+  const y = await page.evaluate(() => window.beforeOpen);
+  await expect(editor).toHaveAttribute("data-liquid-filter", /pane|backdrop/);
+  await expect(editor.locator(".personal-close")).toHaveAttribute(
+    "data-liquid-filter",
+    /pane|backdrop/,
+  );
+  await editor.locator("[name=title]").click();
+  await expect(
+    editor.locator(".personal-field[data-liquid-light]"),
+  ).toHaveCount(0);
+  await expect(editor).not.toHaveAttribute("data-liquid-light", "");
+  const entry = editor.locator("[name=title]");
+  await entry.fill("Чернетка");
+  await editor.locator(".personal-close").click();
+  await expect(editor.locator(".personal-submit")).toBeHidden();
+  await expect(editor.locator(".personal-discard")).toBeVisible();
+  await capture(page, info, "po-discard");
+  await page.keyboard.press("Escape");
+  await expect(entry).toHaveValue("Чернетка");
+  await expect(editor.locator(".personal-discard")).toBeHidden();
+  await editor.locator(".personal-close").click();
+  await editor.getByText("Відкинути зміни").click();
+  await expect(editor).toHaveCount(0);
+  expect(
+    await page.evaluate(() => Math.max(...window.personalScale)),
+  ).toBeLessThan(1);
+  await expect.poll(async () => Math.abs((await offset()) - y)).toBeLessThan(2);
+  for (let i = 0; i < 2; i++) {
+    await add.evaluate((n) => n.click());
+    await expect(entry).toHaveValue("");
+    await editor.locator(".personal-close").evaluate((n) => n.click());
+    await expect(editor).toHaveCount(0);
+  }
+  await expect.poll(async () => Math.abs((await offset()) - y)).toBeLessThan(2);
+  expect(
+    await page.evaluate(
+      () =>
+        !document.documentElement.classList.contains("personal-open") &&
+        (!window.originalLens || window.originalLens.isConnected),
+    ),
+  ).toBe(true);
   expect(errors).toEqual([]);
 });

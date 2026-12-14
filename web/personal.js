@@ -7,11 +7,7 @@ import {
   getCompletionQueue,
 } from "./offline.js";
 import { lessonPreview } from "./settings.js";
-import {
-  settingIcon,
-  settingSwitch,
-  revealPanel,
-} from "./settings-controls.js";
+import { settingIcon, settingSwitch } from "./settings-controls.js";
 import { pageOffset, restorePage } from "./experience.js";
 import { validDate, weekStart, occurrence } from "./personal-model.js";
 let cacheScope = null,
@@ -379,20 +375,51 @@ function personalFields({ form, body, inputs, mode, original, action }) {
     const notes = el("div", undefined, "personal-group personal-copy");
     field(
       notes,
-      "notes",
-      "Нотатки",
-      "textarea",
-      4000,
-      "Тема, місце або посилання",
-    );
-    field(
-      notes,
       "homework",
       "Домашнє завдання",
       "textarea",
       12000,
       "Що потрібно зробити?",
     );
+    const toggle = action("Нотатки", toggleNotes, "personal-notes-toggle");
+    toggle.append(icon("down"));
+    toggle.setAttribute("aria-expanded", "false");
+    notes.append(toggle);
+    const note = field(
+      notes,
+      "notes",
+      "Нотатки",
+      "textarea",
+      4000,
+      "Тема, місце або посилання",
+    );
+    const section = note.parentElement;
+    section.id = "personal-notes";
+    note.setAttribute("aria-label", "Нотатки");
+    section.hidden = true;
+    toggle.setAttribute("aria-controls", section.id);
+    const noteState = () =>
+      toggle.classList.toggle("has-note", !!note.value.trim());
+    noteState();
+    note.addEventListener("input", noteState);
+    function toggleNotes() {
+      const open = section.hidden;
+      toggle.setAttribute("aria-expanded", String(open));
+      // One layout change. Animating the height would rebuild a full-size
+      // refraction map for every intermediate height of the dialog.
+      section.hidden = !open;
+      if (open) {
+        const bounds = body.getBoundingClientRect(),
+          bottom = section.getBoundingClientRect().bottom;
+        if (bottom > bounds.bottom)
+          body.scrollBy({
+            top: bottom - bounds.bottom + 8,
+            behavior: matchMedia("(prefers-reduced-motion: reduce)").matches
+              ? "instant"
+              : "smooth",
+          });
+      }
+    }
     const hint = el("p", undefined, "personal-hint");
     inputs.append(identity, schedule, notes, hint);
     const refreshPreview = personalPreview(
@@ -576,44 +603,81 @@ export async function openPersonalEditor({
     cacheScope === scope;
   const discard = el("div", undefined, "personal-discard");
   discard.hidden = true;
-  const stay = action("Продовжити", () => {
-    revealPanel(discard, false);
-    close.focus({ preventScroll: true });
-  });
+  discard.setAttribute("role", "group");
+  discard.setAttribute("aria-label", "Відкинути незбережені зміни?");
+  const stay = action("Продовжити", () => setDiscard(false, true));
   discard.append(
     stay,
-    action("Відкинути зміни", () => dismiss(), "personal-pill danger-text"),
+    action("Відкинути зміни", dismiss, "personal-pill danger-text"),
   );
   form.append(discard);
+  let previousFocus;
+  function setDiscard(show, focus = false) {
+    if (show === !discard.hidden || busy || closing) return;
+    footer.hidden = show;
+    discard.hidden = !show;
+    const bar = show ? discard : footer;
+    if (!reduced.matches)
+      bar.animate(
+        [
+          { opacity: 0, transform: "translateY(5px)" },
+          { opacity: 1, transform: "none" },
+        ],
+        { duration: 190, easing: "ease-out" },
+      );
+    if (focus)
+      (show ? stay : previousFocus || close).focus({ preventScroll: true });
+  }
   function requestClose() {
     if (busy || closing) return;
-    if (!committed && JSON.stringify(values()) !== baseline) {
-      if (discard.hidden || discard.inert) revealPanel(discard, true);
-      stay.focus({ preventScroll: true });
-    } else dismiss();
+    if (!discard.hidden) {
+      setDiscard(false, true);
+      return;
+    }
+    if (!committed && JSON.stringify(values()) !== baseline)
+      setDiscard(true, true);
+    else dismiss();
   }
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  let entrance;
   function animate(out) {
     if (reduced.matches) return;
-    const offset = matchMedia("(min-width: 600px)").matches
-      ? "translateY(14px) scale(.974)"
-      : "translateY(64px) scale(.984)";
-    const rest = { opacity: 1, transform: "none" },
-      away = { opacity: 0, transform: offset };
-    return dialog.animate(
+    const timing = {
+      duration: out ? 165 : 330,
+      easing: out ? "cubic-bezier(.4,0,.8,.45)" : "cubic-bezier(.2,.8,.2,1)",
+      fill: out ? "forwards" : "none",
+    };
+    const compact = !matchMedia("(min-width: 600px)").matches;
+    const glass = document.documentElement.hasAttribute("data-liquid");
+    // The glass stays registered with the diary. Only the content travels.
+    // Keep the close lens fixed as it samples the same scene independently.
+    const target = glass ? body : dialog;
+    const offset = glass
+      ? compact
+        ? "translateY(24px)"
+        : "translateY(12px)"
+      : compact
+        ? "translateY(64px) scale(.984)"
+        : "translateY(14px) scale(.974)";
+    const from = out ? getComputedStyle(target).transform : offset;
+    const opacity = out ? getComputedStyle(dialog).opacity : 0;
+    entrance?.forEach((animation) => animation.cancel());
+    const move = target.animate(
       out
-        ? [rest, away]
+        ? [{ transform: from }, { transform: offset }]
         : [
-            away,
-            { opacity: 1, transform: "translateY(-2px)", offset: 0.76 },
-            rest,
+            { transform: offset },
+            { transform: "translateY(-2px)", offset: 0.76 },
+            { transform: "none" },
           ],
-      {
-        duration: out ? 165 : 330,
-        easing: out ? "cubic-bezier(.4,0,.8,.45)" : "cubic-bezier(.2,.8,.2,1)",
-        fill: out ? "forwards" : "none",
-      },
+      timing,
     );
+    const fade = dialog.animate(
+      [{ opacity }, { opacity: out ? 0 : 1 }],
+      timing,
+    );
+    entrance = [move, fade];
+    return fade;
   }
   function dismiss() {
     if (closing) return;
@@ -652,10 +716,12 @@ export async function openPersonalEditor({
   );
   document.documentElement.classList.add("personal-open");
   document.body.append(dialog);
-  body.addEventListener("focusin", ensureVisible);
-  body.addEventListener("input", () => {
-    if (!discard.hidden && !discard.inert) revealPanel(discard, false);
+  body.addEventListener("focusin", (event) => {
+    previousFocus = event.target;
+    setDiscard(false);
+    ensureVisible();
   });
+  body.addEventListener("input", () => setDiscard(false));
   // Observe the final scrollport after the viewport, split layout and footer
   // have settled. A keyboard resize event alone can precede all three.
   const resize = new ResizeObserver(ensureVisible);
@@ -668,7 +734,12 @@ export async function openPersonalEditor({
       dialog.remove();
       document.documentElement.classList.remove("personal-open");
       document.documentElement.style.removeProperty("--personal-locked-top");
-      if (!committed && generation === personalGeneration) restorePage(scroll);
+      if (
+        !committed &&
+        generation === personalGeneration &&
+        Math.abs(pageOffset() - scroll) > 0.5
+      )
+        restorePage(scroll);
       window.dispatchEvent(new Event("personal-editor-closed"));
     },
     { once: true },
@@ -700,7 +771,7 @@ export async function openPersonalEditor({
     if (!active()) return;
     notice.textContent = "";
     if (!snapshot.available || snapshot.requiresLogin) {
-      body.hidden = footer.hidden = true;
+      discard.hidden = body.hidden = footer.hidden = true;
       const info = el("div", undefined, "personal-info");
       info.append(
         el(
@@ -750,7 +821,8 @@ export async function openPersonalEditor({
   }
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (!active() || submit.disabled || busy || committed) return;
+    if (!active() || !discard.hidden || submit.disabled || busy || committed)
+      return;
     if (full) {
       if (!fields.title.value.trim())
         fields.title.setCustomValidity("Введи назву уроку.");

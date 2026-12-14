@@ -92,7 +92,9 @@ export function refreshHomeworkUI(root, actions) {
 }
 export function renderHomeworkToggle(toggle, state) {
   const enabled = state.enabled !== false;
-  toggle.hidden = !enabled;
+  // A notebook revalidation also runs when opening the editor. Rewriting
+  // identical attributes invalidates every visible homework mirror in WebKit.
+  if (toggle.hidden !== !enabled) toggle.hidden = !enabled;
   const wasDone = toggle.getAttribute("aria-pressed");
   if (enabled && wasDone !== null && wasDone !== String(!!state.done)) {
     const check = toggle.firstElementChild;
@@ -121,7 +123,8 @@ export function renderHomeworkToggle(toggle, state) {
       toggle.homeworkMotion.finished.catch(() => {});
     }
   }
-  toggle.setAttribute("aria-pressed", String(!!state.done));
+  if (wasDone !== String(!!state.done))
+    toggle.setAttribute("aria-pressed", String(!!state.done));
   const homeworkLabel =
     toggle.homeworkDirection === "next"
       ? "ДЗ на наступний урок"

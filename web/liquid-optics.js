@@ -63,11 +63,16 @@ export function lensPixels(width, height, radius, rim, depth, profile) {
   // Between the rounded ends each scanline has identical side rays.
   // Reuse only when both vertical rays are exactly zero and neither arc
   // nor the coverage ramp can contribute. Keep the original sample grid.
-  const flat = Math.max(reach, ...corners, 2);
+  const flat = Math.max(profile ? reach : rim, ...corners, 2);
+  // The default dialog uses a narrow rim only. Outside both corner arcs
+  // the horizontal run has exactly the same normal and edge distance.
+  const run = Math.ceil((flat * columns) / width);
+  const words =
+    !profile && 2 * run < columns ? new Uint32Array(pixels.buffer) : null;
   let straightRow;
   for (let y = 0; y < rows; y++) {
     const py = ((y + 0.5) * height) / rows - halfY;
-    if (profile && !spectrum && halfY - Math.abs(py) >= flat) {
+    if (!spectrum && halfY - Math.abs(py) >= flat) {
       const stride = columns * 4;
       if (straightRow !== undefined) {
         pixels.copyWithin(y * stride, straightRow, straightRow + stride);
@@ -129,6 +134,11 @@ export function lensPixels(width, height, radius, rim, depth, profile) {
       pixels[offset + 1] = 128 + bendY;
       pixels[offset + 2] = 255 * weight;
       pixels[offset + 3] = 255;
+      if (words && x === run) {
+        const start = y * columns + run;
+        words.fill(words[start], start + 1, (y + 1) * columns - run);
+        x = columns - run - 1;
+      }
       if (spectrum) {
         // Red and blue take slightly different paths through the curved bevel.
         const spread = 0.11 * smoothstep((18 - distance) / 11);
