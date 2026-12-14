@@ -279,7 +279,7 @@ test("today stays marked independently of selection and the diary exposes only t
       view.querySelector(".date-button.selected").dataset.day,
       other,
     );
-    assert.ok(view.textContent.includes("+ Додати урок"));
+    assert.ok(view.textContent.includes("Додати урок"));
     assert.ok(!view.textContent.includes("Повний розклад"));
   } finally {
     globalThis.document = old;

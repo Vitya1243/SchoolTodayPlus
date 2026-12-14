@@ -2307,7 +2307,7 @@ textarea {
   justify-content: flex-start;
   gap: 8px;
 }
-#lesson-content .lesson-actions button {
+#lesson-content .lesson-actions button:not(.personal-pill) {
   padding: 10px 12px;
   min-height: 44px;
   background: var(--sheet-action-bg);
@@ -3209,105 +3209,6 @@ textarea {
   font-size: 13px;
   margin-top: 12px;
 }
-.personal-editor {
-  width: min(100%, 540px);
-  max-width: 100%;
-  max-height: calc(
-    var(--visible-height, 100dvh) - env(safe-area-inset-top) - 12px
-  );
-  overflow: hidden;
-  padding: 0;
-  border: 1px solid var(--personal-form-border);
-  border-radius: 20px 20px 0 0;
-  margin: auto auto 0;
-  position: fixed;
-  inset: auto 0 0;
-  background: var(--surface);
-  color: var(--ink);
-}
-.keyboard-open .personal-editor {
-  top: calc(var(--visible-top, 0px) + 8px);
-  bottom: auto;
-  margin: 0 auto;
-  max-height: calc(var(--visible-height, 100dvh) - 16px);
-  border-radius: 16px;
-}
-.personal-panel .sheet-header {
-  position: sticky;
-  top: 0;
-  background: var(--surface);
-  z-index: 1;
-  padding: 0 0 14px;
-  gap: 12px;
-  align-items: center;
-}
-.personal-editor::backdrop {
-  background: var(--personal-backdrop);
-}
-.personal-panel {
-  padding: 14px 16px calc(20px + env(safe-area-inset-bottom));
-  max-height: inherit;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-.personal-panel h2 {
-  font-size: 19px;
-}
-.personal-form {
-  display: grid;
-  gap: 18px;
-}
-.personal-form label {
-  display: grid;
-  gap: 6px;
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-}
-.personal-form input:not([type="checkbox"]),
-.personal-form textarea {
-  width: 100%;
-  min-width: 0;
-  font: inherit;
-  font-size: 16px;
-  font-weight: 400;
-  padding: 11px;
-  border: 1px solid var(--input-border);
-  border-radius: 9px;
-  background: var(--surface);
-  color: var(--ink);
-  margin-top: 0;
-}
-.personal-times {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 18px;
-}
-.personal-times label {
-  min-width: 0;
-}
-.personal-form input[type="time"],
-.personal-form input[type="date"] {
-  display: block;
-  box-sizing: border-box;
-  min-height: 46px;
-  max-width: 100%;
-  text-align: left;
-  -webkit-appearance: none;
-}
-.personal-form input::-webkit-date-and-time-value {
-  text-align: left;
-}
-.personal-close {
-  flex: 0 0 44px;
-  background: var(--series-bg);
-  border-radius: 50%;
-  color: var(--series-ink);
-}
-.personal-panel .sheet-header h2 {
-  margin: 0;
-  line-height: 1.3;
-}
 .settings-note {
   font-size: 14px;
   line-height: 1.6;
@@ -3374,44 +3275,10 @@ textarea {
 .session-confirm button {
   margin: 4px 8px 4px 0;
 }
-@media (min-width: 600px) {
-  .personal-editor {
-    margin: auto;
-    inset: 0;
-    max-height: min(860px, calc(var(--visible-height, 100dvh) - 48px));
-    border-radius: 20px;
-    height: fit-content;
-  }
-  .personal-panel {
-    padding: 20px 24px 24px;
-  }
-  .personal-times {
-    gap: 24px;
-  }
-}
-.personal-form label.personal-weekly {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 44px;
-}
-.personal-weekly input {
-  width: 20px;
-  height: 20px;
-  accent-color: var(--mint);
-}
 .personal-hint {
   font-size: 13px;
   line-height: 1.5;
   margin: 10px 0;
-}
-.personal-error {
-  color: var(--danger-ink);
-  font-size: 14px;
-  margin: 0;
-}
-.personal-form button {
-  min-height: 44px;
 }
 .personal-open body {
   position: fixed;
@@ -10528,5 +10395,510 @@ html[data-glass="on"] .intro-star .icon {
   }
   .wide-workspace #onboarding[data-step="0"] .intro-copy {
     align-self: start;
+  }
+}
+
+/* Personal lessons share the settings controls and the diary card. */
+.personal-add,
+.personal-pill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 0;
+  border-radius: 999px;
+  min-height: 42px;
+  padding: 9px 14px;
+  font-size: 14px;
+  font-weight: 600;
+  background: color-mix(in srgb, currentColor 10%, var(--surface));
+  color: var(--blue);
+}
+.personal-pill.danger-text {
+  color: var(--danger-ink);
+}
+.personal-add {
+  margin: 16px auto;
+  padding: 8px 19px 8px 11px;
+  font-size: 15px;
+  gap: 9px;
+  min-height: 46px;
+}
+.personal-add svg {
+  width: 27px;
+  height: 27px;
+  padding: 4px;
+  background: var(--primary-bg);
+  color: var(--on-accent);
+  border-radius: 50%;
+}
+.personal-pill svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+#lesson-content .lesson-actions.personal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+.personal-actions .personal-pill {
+  font-size: 13px;
+  padding: 8px 12px;
+}
+.personal-editor {
+  --editor-gap: 10px;
+  --editor-top: calc(
+    var(--visible-top, 0px) + env(safe-area-inset-top) + var(--editor-gap)
+  );
+  --editor-bottom: max(var(--editor-gap), env(safe-area-inset-bottom));
+  --editor-limit: calc(
+    var(--visible-height, 100dvh) + var(--visible-top, 0px) -
+      var(--editor-top) - var(--editor-bottom)
+  );
+  position: fixed;
+  inset: var(--editor-top) 0
+    calc(
+      100% - var(--visible-top, 0px) - var(--visible-height, 100dvh) +
+        var(--editor-bottom)
+    );
+  width: min(476px, 100% - 2 * var(--editor-gap));
+  max-width: none;
+  max-height: var(--editor-limit);
+  height: fit-content;
+  margin: auto auto 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--ink);
+  border: 0;
+  border-radius: 28px;
+  overflow: hidden;
+  isolation: isolate;
+  box-shadow: 0 18px 70px #0003;
+}
+.keyboard-open .personal-editor {
+  --editor-bottom: 6px;
+  --editor-gap: 6px;
+}
+.personal-editor::backdrop {
+  background: var(--personal-backdrop);
+}
+:root[data-liquid] #personal-editor[open] {
+  --liquid-base: color-mix(
+    in srgb,
+    var(--bg) var(--liquid-opacity),
+    transparent
+  );
+  box-shadow:
+    inset 0 1px 1px var(--liquid-edge-light),
+    0 16px 46px -10px var(--liquid-shadow);
+}
+.personal-editor.is-closing {
+  pointer-events: none;
+}
+.personal-form.settings-view {
+  display: flex;
+  flex-direction: column;
+  max-height: var(--editor-limit);
+  margin: 0;
+  max-width: none;
+  padding: 0 14px;
+}
+.personal-header,
+.personal-footer,
+.personal-discard {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 12px 0;
+  flex: none;
+}
+.personal-header {
+  justify-content: space-between;
+  padding-left: 6px;
+}
+.personal-header h2 {
+  outline: none;
+  margin: 0;
+  font-size: clamp(18px, 5vw, 21px);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+.personal-header .personal-close {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  flex: none;
+  background-color: var(--surface);
+  color: var(--ink);
+}
+.personal-body,
+.personal-info {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 10px;
+  margin: 0 -14px;
+  padding: 2px 14px;
+}
+.personal-info {
+  padding-bottom: 16px;
+}
+.personal-inputs {
+  display: grid;
+  gap: 11px;
+  min-width: 0;
+}
+.personal-group,
+.personal-form .personal-schedule .pref-toggle {
+  background: var(--surface);
+  border-radius: 18px;
+  box-shadow: none;
+  min-width: 0;
+}
+.personal-group {
+  overflow: hidden;
+}
+.personal-identity,
+.personal-times,
+.personal-field,
+.personal-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.personal-field {
+  font-weight: 500;
+  font-size: 15px;
+  margin: 0;
+  cursor: text;
+}
+.personal-identity,
+.personal-schedule > .personal-field,
+.personal-times {
+  padding: 0 13px;
+}
+.personal-identity .personal-field,
+.personal-copy .personal-field {
+  flex: 1;
+  align-items: stretch;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 0;
+}
+.personal-identity .personal-field span,
+.personal-copy .personal-field span,
+.personal-times .personal-field span {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  line-height: 1.3;
+}
+.personal-field :is(input, textarea) {
+  display: block;
+  border: none;
+  box-shadow: none;
+  border-radius: 0;
+  min-width: 0;
+  width: 100%;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 1.35;
+  padding: 0;
+  margin: 0;
+  color: var(--ink);
+  background: transparent;
+  outline: none;
+  accent-color: var(--blue);
+}
+.personal-identity input {
+  font-size: 18px;
+  font-weight: 600;
+}
+.personal-field :is(input, textarea)::placeholder {
+  color: var(--muted);
+  opacity: 0.76;
+  font-weight: 400;
+}
+.personal-schedule > .personal-field {
+  min-height: 52px;
+}
+.personal-field :is(input[type="date"], input[type="time"]) {
+  border-radius: 11px;
+  padding: 6px;
+  width: auto;
+  min-height: 36px;
+  color: var(--blue);
+  background: var(--pref-accent);
+  text-align: center;
+  font-weight: 550;
+  margin-left: auto;
+  max-width: 68%;
+}
+.personal-field input::-webkit-date-and-time-value {
+  margin: 0;
+  text-align: center;
+}
+.personal-times {
+  padding-block: 8px;
+  gap: 12px;
+}
+.personal-times .personal-field {
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.personal-times .personal-field:has(.personal-end-empty) {
+  position: relative;
+}
+.personal-times .personal-field .personal-end-empty {
+  position: absolute;
+  inset: auto 0 0;
+  display: grid;
+  place-items: center;
+  height: 36px;
+  border-radius: 11px;
+  color: var(--blue);
+  background: var(--pref-accent);
+  pointer-events: none;
+}
+.personal-times input:focus + .personal-end-empty {
+  display: none;
+}
+.personal-times input:not(:focus):has(+ .personal-end-empty:not([hidden])) {
+  opacity: 0;
+}
+.personal-times input[type="time"] {
+  width: 100%;
+  max-width: 100%;
+}
+.personal-schedule .personal-times,
+.personal-form .personal-schedule .pref-toggle,
+.personal-copy .personal-field + .personal-field {
+  border-radius: 0;
+  border-top: 1px solid var(--divider-row);
+}
+.personal-form .pref-toggle > .pref-icon {
+  flex: none;
+}
+.personal-form .pref-toggle > span:nth-child(2) {
+  flex: 1;
+}
+.personal-form .personal-schedule .pref-toggle {
+  gap: 10px;
+}
+.personal-field:focus-within span:not(.pref-icon) {
+  color: var(--blue);
+}
+:where(html:not([data-touch-focus]))
+  .personal-field
+  :is(input, textarea):focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+.personal-copy .personal-field {
+  padding: 11px 14px;
+}
+.personal-field textarea {
+  resize: none;
+  max-height: min(28dvh, 220px);
+  min-height: 2.7em;
+}
+.personal-inputs .personal-hint {
+  text-wrap: pretty;
+  color: var(--muted);
+  font-size: 13px;
+  margin: 0 6px 2px;
+}
+.personal-editor[data-mode="homework"] textarea {
+  min-height: min(130px, 28dvh);
+}
+.personal-preview {
+  min-width: 0;
+  margin: 14px 0 0;
+}
+.personal-form .personal-preview .pref-example {
+  margin: 0;
+  width: 100%;
+  max-width: none;
+}
+.personal-preview :is(h3, p) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.personal-preview .personal-topic {
+  margin: 6px 0 0;
+}
+.personal-topic:empty,
+.personal-notice:empty {
+  display: none;
+}
+.personal-footer {
+  flex-wrap: wrap;
+  padding: 12px 0 14px;
+}
+.personal-footer button,
+.personal-discard button {
+  flex: 1;
+  min-height: 46px;
+}
+.personal-footer .personal-submit {
+  border-radius: 24px;
+  font-size: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  line-height: 1.2;
+}
+.personal-submit:disabled {
+  opacity: 0.64;
+}
+.personal-notice {
+  margin: 0 6px;
+  flex: 1 0 94%;
+  font-size: 14px;
+  line-height: 1.35;
+  color: var(--ink);
+}
+.personal-discard {
+  padding: 0 0 12px;
+}
+.personal-discard button {
+  font-size: 13px;
+  padding: 6px;
+}
+.personal-summary {
+  padding: 3px 6px;
+}
+.personal-summary strong {
+  overflow-wrap: anywhere;
+}
+.personal-summary p {
+  color: var(--muted);
+  margin: 3px 0 0;
+  font-size: 14px;
+}
+.personal-consequence {
+  margin: 0 6px 4px;
+  font-size: 15px;
+  line-height: 1.45;
+}
+.personal-editor[data-mode="delete"] .personal-submit {
+  background: var(--danger-ink);
+  border: 0;
+  color: var(--surface);
+  flex: 1.5;
+}
+.personal-inputs > .personal-pill {
+  justify-self: start;
+}
+.personal-form[aria-busy] .personal-submit::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid;
+  border-right-color: transparent;
+  animation: personal-spin 0.65s linear infinite;
+}
+@keyframes personal-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .personal-preview .lesson-homework:not([hidden]),
+  .personal-topic:not(:empty),
+  .personal-notice:not(:empty) {
+    animation: personal-appear 0.22s ease-out;
+  }
+  @keyframes personal-appear {
+    from {
+      opacity: 0;
+      translate: 0 4px;
+    }
+    to {
+      opacity: 1;
+      translate: 0;
+    }
+  }
+  .personal-editor::backdrop {
+    animation: personal-scrim 0.23s ease-out;
+  }
+  .personal-editor.is-closing::backdrop {
+    animation: personal-scrim 0.165s ease-in reverse both;
+  }
+  @keyframes personal-scrim {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  :is(.personal-pill, .personal-submit, .personal-add) {
+    transition:
+      scale 0.32s cubic-bezier(0.18, 0.92, 0.29, 1.4),
+      opacity 0.18s;
+  }
+  :is(.personal-pill, .personal-submit, .personal-add):active:not(:disabled) {
+    scale: 0.955;
+    transition-duration: 0.08s;
+  }
+}
+@media (min-width: 600px) {
+  .personal-editor {
+    margin: auto;
+  }
+}
+@media (min-width: 760px) and (min-height: 540px) {
+  .personal-editor:is([data-mode="create"], [data-mode="edit"]) {
+    width: min(836px, 100% - 48px);
+  }
+  .personal-editor:is([data-mode="create"], [data-mode="edit"]) .personal-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1.14fr) minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+  }
+  .personal-preview {
+    position: sticky;
+    top: 0;
+    margin: 0;
+  }
+  .personal-editor:is([data-mode="create"], [data-mode="edit"])
+    .personal-footer {
+    justify-content: flex-end;
+  }
+  .personal-editor:is([data-mode="create"], [data-mode="edit"])
+    .personal-footer
+    button {
+    flex: 0 1 220px;
+  }
+}
+@media (max-height: 480px) {
+  .personal-header,
+  .personal-footer {
+    padding-block: 5px;
+  }
+  .personal-editor {
+    --editor-gap: 4px;
+    border-radius: 20px;
+  }
+  .personal-form .personal-close {
+    height: 36px;
+    width: 36px;
   }
 }

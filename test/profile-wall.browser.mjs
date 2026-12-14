@@ -6780,3 +6780,204 @@ test("wide workspace follows window size without losing the lesson, grades or ch
   await expect(page.locator(".chat-list-heading")).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test("personal editor opens before sync and manages a weekly lesson and dated homework", async ({
+  page,
+}, info) => {
+  await page.clock.setFixedTime(new Date("2026-10-12T12:00:00Z"));
+  const auth = page.waitForResponse((r) => r.url().endsWith("/api/auth/login"));
+  const errors = await login(page, false);
+  const { cacheScope } = await (await auth).json();
+  await page.evaluate((scope) => {
+    localStorage.setItem("vtoday-confirmation:" + scope + ":important", "on");
+    window.vTodayAppearance.setLiquidGlass(true);
+  }, cacheScope);
+  await page.waitForLoadState("networkidle");
+  await page.evaluate(() => {
+    const network = window.fetch;
+    const gate = new Promise((resolve) => {
+      window.releasePersonal = resolve;
+    });
+    window.personalWrites = [];
+    window.fetch = async (url, opts) => {
+      if (new URL(url, location.href).pathname === "/api/personal") {
+        if (opts?.method === "POST")
+          window.personalWrites.push(JSON.parse(opts.body));
+        else await gate;
+      }
+      return network(url, opts);
+    };
+  });
+  const editor = page.locator("#personal-editor");
+  const field = (name) => editor.locator('[name="' + name + '"]');
+  const save = editor.locator(".personal-submit");
+  const card = page.locator("#view .lesson-tap.personal-card").first();
+  const open = async (label) => {
+    await card.press("Enter");
+    await page
+      .locator("#lesson-sheet .personal-actions")
+      .getByRole("button", { name: label, exact: true })
+      .click();
+    await expect(editor).toBeVisible();
+  };
+  await page.locator("#view .personal-add").click();
+  await expect(editor).toBeVisible();
+  await field("title").fill("Гра на гітарі");
+  await expect(save).toBeDisabled();
+  await page.evaluate(() => window.releasePersonal());
+  await expect(save).toBeEnabled();
+  await expect(field("title")).toHaveValue("Гра на гітарі");
+  await field("start").fill("16:00");
+  await expect(field("end")).toHaveValue("16:45");
+  await editor.locator(".pref-toggle").click();
+  await field("notes").fill("Студія 2");
+  await field("homework").fill("Вивчити акорди");
+  await expect(editor.locator(".personal-preview")).toContainText(
+    "Вивчити акорди",
+  );
+  await expect(editor).not.toHaveAttribute("data-liquid-light", "");
+  await field("homework").blur();
+  await capture(page, info, "pe-create");
+  await save.click();
+  await expect(editor).toHaveCount(0);
+  await expect(card).toContainText("Гра на гітарі");
+  await expect(card).toContainText("Вивчити акорди");
+  await open("Редагувати ДЗ");
+  await editor.getByText("Видалити ДЗ").click();
+  await expect(field("homework")).toHaveValue("");
+  await editor.getByText("Відновити ДЗ").click();
+  await expect(field("homework")).toHaveValue("Вивчити акорди");
+  await field("homework").fill("Повторити гами");
+  await capture(page, info, "pe-task");
+  await save.click();
+  await expect(editor).toHaveCount(0);
+  await expect(card).toContainText("Повторити гами");
+  await open("Редагувати урок");
+  await field("title").fill("Гітара");
+  await save.click();
+  await expect(editor).toHaveCount(0);
+  await expect(card).toContainText("Гітара");
+  await open("Видалити урок");
+  await expect(editor).toContainText("наступні повторення");
+  await capture(page, info, "pe-delete");
+  await save.click();
+  await expect(editor).toHaveCount(0);
+  await expect(card).toHaveCount(0);
+  const writes = await page.evaluate(() => window.personalWrites);
+  expect(writes.map((w) => w.action)).toEqual([
+    "create",
+    "homework",
+    "edit",
+    "delete",
+  ]);
+  expect(writes[0].data.weekly).toBe(true);
+  expect(writes[1].data).toEqual({ homework: "Повторити гами" });
+  expect(errors).toEqual([]);
+});
+
+test("personal editor protects drafts on sync errors, conflicts, resize and manual retry", async ({
+  page,
+  hasTouch,
+}, info) => {
+  await page.clock.setFixedTime(new Date("2026-10-12T12:00:00Z"));
+  const errors = await login(page, false);
+  await page.waitForLoadState("networkidle");
+  await page.evaluate(() => {
+    const theme = vTodayAppearance.theme();
+    vTodayAppearance.setBackground(
+      theme === "dark" ? "#221728" : "#faf2ec",
+      theme,
+    );
+    vTodayAppearance.setLiquidGlass(false);
+    const network = window.fetch;
+    window.blockPersonal = true;
+    window.attempts = [];
+    window.fetch = async (url, options) => {
+      if (new URL(url, location.href).pathname === "/api/personal") {
+        if (options?.method === "POST") {
+          window.attempts.push(JSON.parse(options.body));
+          if (window.attempts.length === 1)
+            return Response.json(
+              { code: "personal-conflict" },
+              { status: 409 },
+            );
+          const response = await network(url, options);
+          if (window.attempts.length === 2)
+            throw new TypeError("lost response");
+          return response;
+        }
+        if (
+          window.blockPersonal &&
+          document.querySelector("#personal-editor[open]")
+        ) {
+          throw new TypeError("offline");
+        }
+      }
+      return network(url, options);
+    };
+  });
+  const add = page.locator("#view .personal-add"),
+    editor = page.locator("#personal-editor");
+  const name = editor.locator("[name=title]"),
+    save = editor.locator(".personal-submit");
+  if (hasTouch) await add.tap();
+  else await add.press("Enter");
+  await expect(editor.locator(".personal-notice")).toContainText("перевірити");
+  await page.evaluate(() => {
+    window.blockPersonal = false;
+  });
+  await name.fill("Студія");
+  await expect(save).toBeDisabled();
+  await editor.getByText("Повторити", { exact: true }).click();
+  await expect(save).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await editor.getByText("Продовжити").click();
+  await expect(name).toHaveValue("Студія");
+  await editor.locator("[name=end]").fill("10:00");
+  await save.click();
+  expect(
+    await editor.locator("[name=end]").evaluate((n) => n.validity.valid),
+  ).toBe(false);
+  await editor.locator("[name=end]").fill("16:00");
+  const initial = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: 480 });
+  await editor.locator("[name=homework]").fill("Повторити вправу");
+  await expect
+    .poll(() =>
+      editor.evaluate((el) => {
+        const b = el.querySelector(".personal-body");
+        const h = el.querySelector("[name=homework]").getBoundingClientRect();
+        return (
+          b.scrollWidth <= b.clientWidth + 1 &&
+          h.top >= b.getBoundingClientRect().top - 1 &&
+          h.bottom <= b.getBoundingClientRect().bottom + 1 &&
+          el.getBoundingClientRect().bottom <= innerHeight + 1
+        );
+      }),
+    )
+    .toBe(true);
+  await capture(page, info, "pe-narrow");
+  await page.setViewportSize(initial);
+  await expect(name).toHaveValue("Студія");
+  await save.click();
+  await expect(editor.locator(".personal-notice")).toContainText(
+    "іншому пристрої",
+  );
+  await save.click();
+  await expect(editor.locator(".personal-notice")).toContainText(
+    "підтвердження",
+  );
+  await save.click();
+  await expect(editor).toHaveCount(0);
+  await expect(page.locator("#view .personal-card.lesson-tap")).toHaveCount(1);
+  const attempts = await page.evaluate(() => window.attempts);
+  expect(attempts).toHaveLength(3);
+  expect(attempts[1]).toEqual(attempts[2]);
+  await add.click();
+  await name.fill("Чернетка");
+  await editor.locator(".personal-close").click();
+  await editor.getByText("Відкинути зміни").click();
+  await expect(editor).toHaveCount(0);
+  expect(await page.evaluate(() => window.attempts.length)).toBe(3);
+  expect(errors).toEqual([]);
+});

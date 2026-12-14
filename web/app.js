@@ -32,7 +32,6 @@ import {
 } from "./diary-weeks.js";
 import {
   loadPersonal,
-  rememberPersonal,
   resetPersonal,
   openPersonalEditor,
   personalWeekModel,
@@ -1915,18 +1914,21 @@ async function editPersonal(lesson, mode = "create", date) {
     );
     return;
   }
+  if (document.getElementById("personal-editor")) return;
+  const scroll = readingPosition(),
+    scope = session.cacheScope;
   closeLessonPanel();
   if (current?.lesson) delete current.lesson;
   try {
     await openPersonalEditor({
       api,
-      scope: session.cacheScope,
+      scope,
       date,
       lesson,
       mode,
       onLogout: logout,
       onSaved: async (data, selectedDate) => {
-        await rememberPersonal(session.cacheScope, data);
+        if (session?.cacheScope !== scope) return;
         // Invalidate only diary views. Drafts in messages and other sections survive.
         for (const [key, entry] of memory.data)
           if (entry.result.value.kind === "daybook") memory.data.delete(key);
@@ -1943,7 +1945,10 @@ async function editPersonal(lesson, mode = "create", date) {
           }
           const result = { ...lastResult, value: mergePersonal(model, data) };
           current = { ...current, day: selectedDate };
-          display(result, { animate: true, scroll: panelScroll });
+          display(result, {
+            animate: true,
+            scroll: selectedDate === (lesson?.date || date) ? scroll : 0,
+          });
           memory.put(current, result, false);
           await saveView(
             session.cacheScope,

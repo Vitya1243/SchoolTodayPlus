@@ -6,7 +6,13 @@ import {
   saveCompletionQueue,
   getCompletionQueue,
 } from "./offline.js";
-import { motion, pageOffset, restorePage } from "./experience.js";
+import { lessonPreview } from "./settings.js";
+import {
+  settingIcon,
+  settingSwitch,
+  revealPanel,
+} from "./settings-controls.js";
+import { pageOffset, restorePage } from "./experience.js";
 import { validDate, weekStart, occurrence } from "./personal-model.js";
 let cacheScope = null,
   state = null,
@@ -185,38 +191,38 @@ export async function rememberPersonal(scope, value) {
 export async function loadPersonal(
   api,
   scope,
-  { force = false, background = false } = {},
+  { force = false, background = false, requireFresh = false } = {},
 ) {
   if (cacheScope !== scope) {
     cacheScope = scope;
     state = null;
     loadedAt = 0;
   }
-  if (!force && state && Date.now() - loadedAt < 30_000) return state;
-  if (pendingPersonal?.scope === scope) return pendingPersonal.promise;
-  const promise = (async () => {
-    try {
+  if (!force && !requireFresh && state && Date.now() - loadedAt < 30_000)
+    return state;
+  const generation = personalGeneration;
+  const active = () =>
+    generation === personalGeneration && cacheScope === scope;
+  // Share the network request, never the diary's offline fallback with a writer.
+  if (pendingPersonal?.scope !== scope) {
+    const promise = (async () => {
       const value = await api("/api/personal", { background });
-      return cacheScope === scope
-        ? await rememberPersonal(scope, value)
-        : value;
-    } catch (e) {
-      if (e.network) {
-        const value =
-          (cacheScope === scope ? state : null) || (await getPersonal(scope));
-        if (value) {
-          // Also seed immediate week previews after an offline page reload,
-          // without making the disk snapshot appear freshly synchronized.
-          if (cacheScope === scope && !state) state = value;
-          return value;
-        }
-      }
-      throw e;
-    }
-  })();
-  pendingPersonal = { scope, promise };
+      return active() ? rememberPersonal(scope, value) : value;
+    })();
+    pendingPersonal = { scope, promise };
+  }
+  const { promise } = pendingPersonal;
   try {
     return await promise;
+  } catch (error) {
+    if (!requireFresh && error.network && active()) {
+      const value = state || (await getPersonal(scope));
+      if (value && active()) {
+        state ||= value;
+        return state;
+      }
+    }
+    throw error;
   } finally {
     if (pendingPersonal?.promise === promise) pendingPersonal = null;
   }
@@ -246,6 +252,228 @@ const errors = {
   "personal-lesson-not-found":
     "Цей урок уже змінено або видалено на іншому пристрої. Закрий форму й онови щоденник.",
 };
+function personalPreview(body, hint, editingSeries, values) {
+  const preview = el("aside", undefined, "personal-preview");
+  const sample = lessonPreview();
+  sample.querySelector(".pref-mark").remove();
+  const task = sample.querySelector(".lesson-homework");
+  task.querySelector("h4").textContent = "Домашнє завдання";
+  const topic = el("p", undefined, "lesson-secondary personal-topic");
+  task.before(topic);
+  const label = el("h3", undefined, "pref-title");
+  preview.append(label, sample);
+  body.append(preview);
+  const subject = sample.querySelector("h3"),
+    time = sample.querySelector(".lesson-time"),
+    homework = task.querySelector("p");
+  const update = (n, text) => {
+    if (n.textContent !== text) n.textContent = text;
+  };
+  return () => {
+    const data = values();
+    const day = validDate(data.date) ? dateLabel(data.date) : "";
+    update(label, day ? "У щоденнику · " + day : "У щоденнику");
+    update(subject, data.title.trim() || "Власний урок");
+    update(
+      time,
+      [data.start, data.end].filter(Boolean).join("–") +
+        (data.weekly ? " · щотижня" : ""),
+    );
+    update(topic, data.notes.trim().slice(0, 250));
+    update(homework, data.homework.trim().slice(0, 250));
+    task.hidden = !homework.textContent;
+    update(
+      hint,
+      (editingSeries
+        ? "Зміни діятимуть із цього заняття. "
+        : "Лише в SchoolToday+. ") +
+        (data.weekly ? "ДЗ стосується тільки вибраної дати." : ""),
+    );
+  };
+}
+
+function personalFields({ form, body, inputs, mode, original, action }) {
+  const when = original.date,
+    deleting = mode === "delete",
+    taskOnly = mode === "homework";
+  const fields = {};
+  function field(group, name, label, type, max, placeholder) {
+    const row = el("label", undefined, "personal-field");
+    const caption = el("span", label);
+    const input = el(type === "textarea" ? "textarea" : "input");
+    if (type !== "textarea") input.type = type;
+    else input.rows = taskOnly ? 6 : 2;
+    input.name = name;
+    input.value = original[name] || "";
+    if (max) input.maxLength = max;
+    if (placeholder) input.placeholder = placeholder;
+    fields[name] = input;
+    row.append(caption, input);
+    group.append(row);
+    return input;
+  }
+  const values = () =>
+    Object.fromEntries(
+      Object.entries(fields).map(([key, n]) => [
+        key,
+        key === "weekly" ? n.checked : n.value,
+      ]),
+    );
+  if (!deleting && !taskOnly) {
+    const identity = el("div", undefined, "personal-group personal-identity");
+    identity.append(settingIcon("daybook", "blue"));
+    field(
+      identity,
+      "title",
+      "Назва уроку",
+      "text",
+      120,
+      "Наприклад, англійська",
+    ).required = true;
+    const schedule = el("div", undefined, "personal-group personal-schedule");
+    const day = field(schedule, "date", "Дата", "date");
+    day.parentElement.prepend(settingIcon("calendar", "coral"));
+    day.required = true;
+    day.min = mode === "edit" ? when : "2000-01-01";
+    day.max = "2099-12-31";
+    const times = el("div", undefined, "personal-times");
+    times.append(settingIcon("clock", "violet"));
+    const start = field(times, "start", "Початок", "time"),
+      end = field(times, "end", "Кінець", "time");
+    start.required = true;
+    // WebKit paints a sample time even when the optional end is empty.
+    const emptyEnd = el("span", "Не задано", "personal-end-empty");
+    emptyEnd.setAttribute("aria-hidden", "true");
+    end.after(emptyEnd);
+    const showEnd = () => {
+      emptyEnd.hidden = !!end.value;
+    };
+    showEnd();
+    // Moving the start preserves duration until the end is explicitly edited.
+    let previous = start.value,
+      follow = mode === "create";
+    const minutes = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+    end.addEventListener("input", () => {
+      follow = false;
+      showEnd();
+    });
+    start.addEventListener("input", () => {
+      if (!start.value) return;
+      if (follow && end.value && previous) {
+        const next =
+          minutes(start.value) + minutes(end.value) - minutes(previous);
+        end.value =
+          next < 1440
+            ? String(Math.floor(next / 60)).padStart(2, "0") +
+              ":" +
+              String(next % 60).padStart(2, "0")
+            : "";
+      }
+      previous = start.value;
+      showEnd();
+    });
+    const weekly = settingSwitch("weekly", "Щотижня", original.weekly);
+    fields.weekly = weekly.control;
+    weekly.row.prepend(settingIcon("refresh", "green"));
+    schedule.append(times, weekly.row);
+    const notes = el("div", undefined, "personal-group personal-copy");
+    field(
+      notes,
+      "notes",
+      "Нотатки",
+      "textarea",
+      4000,
+      "Тема, місце або посилання",
+    );
+    field(
+      notes,
+      "homework",
+      "Домашнє завдання",
+      "textarea",
+      12000,
+      "Що потрібно зробити?",
+    );
+    const hint = el("p", undefined, "personal-hint");
+    inputs.append(identity, schedule, notes, hint);
+    const refreshPreview = personalPreview(
+      body,
+      hint,
+      mode === "edit" && original.weekly,
+      values,
+    );
+    refreshPreview();
+    form.addEventListener("input", () => {
+      fields.title.setCustomValidity("");
+      end.setCustomValidity("");
+      refreshPreview();
+    });
+  } else {
+    const summary = el("div", undefined, "personal-summary");
+    summary.append(
+      settingIcon(deleting ? "trash" : "daybook", deleting ? "coral" : "blue"),
+    );
+    const details = el("div");
+    details.append(
+      el("strong", original.title),
+      el(
+        "p",
+        dateLabel(when) +
+          " · " +
+          [original.start, original.end].filter(Boolean).join("–"),
+      ),
+    );
+    summary.append(details);
+    inputs.append(summary);
+    if (deleting) {
+      inputs.append(
+        el(
+          "p",
+          original.weekly
+            ? "Це заняття та всі наступні повторення разом із завданнями буде видалено. Попередні заняття залишаться."
+            : "Урок, нотатки та домашнє завдання буде видалено. Цю дію не можна скасувати.",
+          "personal-consequence",
+        ),
+      );
+    } else {
+      const task = el("div", undefined, "personal-group personal-copy");
+      const text = field(
+        task,
+        "homework",
+        "Завдання на цю дату",
+        "textarea",
+        12000,
+        "Що потрібно зробити?",
+      );
+      inputs.append(task);
+      if (original.homework) {
+        let backup;
+        const clear = action(
+          "Видалити ДЗ",
+          () => {
+            if (backup === undefined) {
+              backup = text.value;
+              text.value = "";
+              clear.textContent = "Відновити ДЗ";
+            } else {
+              text.value = backup;
+              backup = undefined;
+              clear.textContent = "Видалити ДЗ";
+            }
+            text.focus();
+          },
+          "personal-pill danger-text",
+        );
+        text.addEventListener("input", () => {
+          backup = undefined;
+          clear.textContent = "Видалити ДЗ";
+        });
+        inputs.append(clear);
+      }
+    }
+  }
+  return { fields, values };
+}
+
 export async function openPersonalEditor({
   api,
   scope,
@@ -255,27 +483,168 @@ export async function openPersonalEditor({
   onSaved,
   onLogout,
 }) {
-  const snapshot = await loadPersonal(api, scope, { force: true });
+  const generation = personalGeneration;
+  const when = lesson?.date || (validDate(date) ? date : todayISO());
+  const id = lesson?.id || crypto.randomUUID();
+  const deleting = mode === "delete",
+    taskOnly = mode === "homework";
+  const full = !deleting && !taskOnly;
+  const confirmDelete = importantConfirmationsEnabled(scope);
+  const original = lesson || {
+    title: "",
+    date: when,
+    start: "15:00",
+    end: "15:45",
+    weekly: false,
+    notes: "",
+    homework: "",
+  };
   const dialog = el("dialog", undefined, "personal-editor");
   dialog.id = "personal-editor";
-  const wrap = el("div", undefined, "personal-panel");
-  dialog.append(wrap);
-  const header = el("header", undefined, "sheet-header");
-  const title =
-    mode === "create"
-      ? "Новий власний урок"
-      : mode === "homework"
-        ? "Домашнє завдання"
-        : mode === "delete"
-          ? "Видалення уроку"
-          : "Редагування уроку";
+  dialog.dataset.mode = mode;
+  const form = el("form", undefined, "settings-view personal-form");
+  const header = el("header", undefined, "personal-header");
+  const title = {
+    create: "Новий урок",
+    edit: "Редагувати урок",
+    homework: "Домашнє завдання",
+    delete: "Видалити урок?",
+  }[mode];
   dialog.setAttribute("aria-label", title);
-  const close = button("", () => dialog.close(), "icon-button personal-close");
-  close.setAttribute("aria-label", "Закрити");
+  const action = (label, handler, style = "personal-pill") => {
+    const node = button(label, handler, style);
+    delete node.dataset.read;
+    return node;
+  };
+  const close = action(
+    "",
+    requestClose,
+    "icon-button glass-control personal-close",
+  );
   close.append(icon("close"));
-  close.autofocus = true;
-  header.append(el("h2", title), close);
-  wrap.append(header);
+  close.setAttribute("aria-label", "Закрити");
+  const heading = el("h2", title);
+  heading.tabIndex = -1;
+  heading.autofocus = true;
+  header.append(heading, close);
+  const body = el("div", undefined, "personal-body");
+  const inputs = el("div", undefined, "personal-inputs");
+  const footer = el("footer", undefined, "personal-footer");
+  const notice = el("p", undefined, "personal-notice");
+  notice.setAttribute("role", "status");
+  const submit = el(
+    "button",
+    deleting
+      ? original.weekly
+        ? "Видалити з цієї дати"
+        : "Видалити урок"
+      : mode === "create"
+        ? "Додати урок"
+        : "Зберегти",
+    "primary-button personal-submit",
+  );
+  submit.type = "submit";
+  submit.disabled = true;
+  const retry = action("Повторити", () => sync(!!previousPayload));
+  retry.hidden = true;
+  const cancel = action("Скасувати", requestClose);
+  cancel.hidden = !deleting;
+  footer.append(notice, retry, cancel, submit);
+  body.append(inputs);
+  form.append(header, body, footer);
+  dialog.append(form);
+
+  const { fields, values } = personalFields({
+    form,
+    body,
+    inputs,
+    mode,
+    original,
+    action,
+  });
+  const baseline = JSON.stringify(values());
+  let busy = false,
+    closing = false,
+    committed = false,
+    revision,
+    previousPayload,
+    operationId;
+  const active = () =>
+    dialog.open &&
+    !closing &&
+    generation === personalGeneration &&
+    cacheScope === scope;
+  const discard = el("div", undefined, "personal-discard");
+  discard.hidden = true;
+  const stay = action("Продовжити", () => {
+    revealPanel(discard, false);
+    close.focus({ preventScroll: true });
+  });
+  discard.append(
+    stay,
+    action("Відкинути зміни", () => dismiss(), "personal-pill danger-text"),
+  );
+  form.append(discard);
+  function requestClose() {
+    if (busy || closing) return;
+    if (!committed && JSON.stringify(values()) !== baseline) {
+      if (discard.hidden || discard.inert) revealPanel(discard, true);
+      stay.focus({ preventScroll: true });
+    } else dismiss();
+  }
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  function animate(out) {
+    if (reduced.matches) return;
+    const offset = matchMedia("(min-width: 600px)").matches
+      ? "translateY(14px) scale(.974)"
+      : "translateY(64px) scale(.984)";
+    const rest = { opacity: 1, transform: "none" },
+      away = { opacity: 0, transform: offset };
+    return dialog.animate(
+      out
+        ? [rest, away]
+        : [
+            away,
+            { opacity: 1, transform: "translateY(-2px)", offset: 0.76 },
+            rest,
+          ],
+      {
+        duration: out ? 165 : 330,
+        easing: out ? "cubic-bezier(.4,0,.8,.45)" : "cubic-bezier(.2,.8,.2,1)",
+        fill: out ? "forwards" : "none",
+      },
+    );
+  }
+  function dismiss() {
+    if (closing) return;
+    closing = true;
+    dialog.classList.add("is-closing");
+    const motion = animate(true);
+    if (motion)
+      motion.finished.then(
+        () => dialog.close(),
+        () => dialog.close(),
+      );
+    else dialog.close();
+  }
+  dialog.addEventListener("cancel", (e) => {
+    e.preventDefault();
+    requestClose();
+  });
+  let frame;
+  const ensureVisible = () => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => {
+      const focused = document.activeElement;
+      if (!body.contains(focused)) return;
+      const box = body.getBoundingClientRect(),
+        field = focused.getBoundingClientRect();
+      if (field.bottom > box.bottom - 10)
+        body.scrollTop += field.bottom - box.bottom + 10;
+      else if (field.top < box.top + 8)
+        body.scrollTop += field.top - box.top - 8;
+    });
+  };
   const scroll = pageOffset();
   document.documentElement.style.setProperty(
     "--personal-locked-top",
@@ -283,216 +652,153 @@ export async function openPersonalEditor({
   );
   document.documentElement.classList.add("personal-open");
   document.body.append(dialog);
+  body.addEventListener("focusin", ensureVisible);
+  body.addEventListener("input", () => {
+    if (!discard.hidden && !discard.inert) revealPanel(discard, false);
+  });
+  // Observe the final scrollport after the viewport, split layout and footer
+  // have settled. A keyboard resize event alone can precede all three.
+  const resize = new ResizeObserver(ensureVisible);
+  resize.observe(body);
   dialog.addEventListener(
     "close",
     () => {
-      document.documentElement.classList.remove("personal-open");
-      restorePage(scroll);
+      resize.disconnect();
+      cancelAnimationFrame(frame);
       dialog.remove();
+      document.documentElement.classList.remove("personal-open");
+      document.documentElement.style.removeProperty("--personal-locked-top");
+      if (!committed && generation === personalGeneration) restorePage(scroll);
       window.dispatchEvent(new Event("personal-editor-closed"));
     },
     { once: true },
   );
-  if (!snapshot.available || snapshot.requiresLogin) {
-    wrap.append(
-      el(
-        "p",
-        snapshot.requiresLogin
-          ? "Для синхронізації власних уроків між пристроями потрібно один раз вийти й увійти в School Today у SchoolToday+. Після входу знову ввімкни Push у профілі, якщо користуєшся сповіщеннями."
-          : "Власні уроки доступні у хмарній версії SchoolToday+.",
-        "personal-hint",
-      ),
-    );
-    if (snapshot.requiresLogin)
-      wrap.append(
-        button(
-          "Вийти й підключити синхронізацію",
-          () => {
-            dialog.close();
-            onLogout();
-          },
-          "primary-button",
+  async function sync(conflict = false) {
+    retry.hidden = true;
+    submit.disabled = true;
+    notice.textContent = "";
+    const timer = setTimeout(() => {
+      if (active()) notice.textContent = "Синхронізація…";
+    }, 350);
+    let snapshot;
+    try {
+      snapshot = await loadPersonal(api, scope, {
+        force: true,
+        background: true,
+        requireFresh: true,
+      });
+    } catch {
+      if (active()) {
+        notice.textContent =
+          "Не вдалося перевірити записи. Введені дані залишилися у формі.";
+        retry.hidden = false;
+      }
+      return;
+    } finally {
+      clearTimeout(timer);
+    }
+    if (!active()) return;
+    notice.textContent = "";
+    if (!snapshot.available || snapshot.requiresLogin) {
+      body.hidden = footer.hidden = true;
+      const info = el("div", undefined, "personal-info");
+      info.append(
+        el(
+          "p",
+          snapshot.requiresLogin
+            ? "Для синхронізації власних уроків вийди й увійди в SchoolToday+ ще раз. Після входу знову ввімкни Push, якщо користуєшся сповіщеннями."
+            : "Власні уроки доступні у хмарній версії SchoolToday+.",
         ),
       );
-    dialog.showModal();
-    return;
-  }
-  let revision = snapshot.revision;
-  const original = lesson && snapshot.series.find((s) => s.id === lesson.id);
-  const when = lesson?.date || (validDate(date) ? date : todayISO());
-  const current = original && occurrence(original, when);
-  if (lesson && !current) {
-    document.documentElement.classList.remove("personal-open");
-    dialog.remove();
-    throw { code: "personal-lesson-not-found" };
-  }
-  const data = current
-    ? {
-        title: current.title,
-        date: when,
-        start: current.start,
-        end: current.end,
-        weekly: current.weekly,
-        notes: current.notes,
-        homework: snapshot.homework[lesson.id + ":" + when] || "",
+      if (snapshot.requiresLogin)
+        info.append(
+          action(
+            "Вийти й підключити синхронізацію",
+            () => {
+              dialog.close();
+              onLogout();
+            },
+            "primary-button",
+          ),
+        );
+      header.after(info);
+      return;
+    }
+    revision = snapshot.revision;
+    if (lesson) {
+      const series = snapshot.series.find((s) => s.id === id);
+      const latest = series && occurrence(series, when);
+      if (!latest) {
+        notice.textContent = errors["personal-lesson-not-found"];
+        return;
       }
-    : {
-        title: "",
-        date: when,
-        start: "15:00",
-        end: "15:45",
-        weekly: false,
-        notes: "",
-        homework: "",
-      };
-  const form = el("form", undefined, "personal-form");
-  wrap.append(form);
-  const fields = {};
-  const field = (name, label, type, max) => {
-    const row = el("label", label),
-      input = el(type === "textarea" ? "textarea" : "input");
-    input.name = name;
-    if (type !== "textarea") input.type = type;
-    if (max) input.maxLength = max;
-    input.value = data[name] || "";
-    if (type === "textarea") input.rows = name === "homework" ? 5 : 3;
-    fields[name] = input;
-    row.append(input);
-    form.append(row);
-    return input;
-  };
-  const confirmDelete = importantConfirmationsEnabled(scope);
-  if (mode === "delete") {
-    form.append(
-      el(
-        "p",
-        !confirmDelete
-          ? ""
-          : current.weekly
-            ? `«${current.title}» зникне з ${dateLabel(when)} та всіх наступних повторень. Попередні уроки збережуться.`
-            : `Видалити «${current.title}» за ${dateLabel(when)}?`,
-        "personal-hint",
-      ),
-    );
-  } else {
-    if (mode !== "homework") {
-      field("title", "Назва уроку", "text", 120).required = true;
-      const dateInput = field("date", "Дата", "date");
-      dateInput.required = true;
-      dateInput.min = mode === "edit" ? when : "2000-01-01";
-      dateInput.max = "2099-12-31";
-      const times = el("div", undefined, "personal-times");
-      form.append(times);
-      for (const [name, label] of [
-        ["start", "Початок"],
-        ["end", "Завершення"],
-      ]) {
-        const input = field(name, label, "time");
-        if (name === "start") input.required = true;
-        times.append(input.parentElement);
+      // A newer revision may only concern a different lesson. Never silently
+      // overwrite a changed occurrence or delete a series after a stale read.
+      const changed =
+        ["title", "start", "end", "weekly", "notes"].some(
+          (key) => latest[key] !== original[key],
+        ) || (snapshot.homework[id + ":" + when] || "") !== original.homework;
+      if (changed) {
+        notice.textContent =
+          "Урок змінився на іншому пристрої. Закрий форму й онови щоденник перед змінами.";
+        return;
       }
-      const weeklyLabel = el("label", undefined, "personal-weekly"),
-        weekly = el("input");
-      weekly.type = "checkbox";
-      weekly.checked = data.weekly;
-      fields.weekly = weekly;
-      weeklyLabel.append(weekly, el("span", "Повторювати щотижня"));
-      form.append(weeklyLabel);
-      field("notes", "Нотатки до уроку (необов’язково)", "textarea", 4000);
-    } else
-      form.append(
-        el("p", `${current.title} · ${dateLabel(when)}`, "personal-hint"),
-      );
-    field("homework", "Домашнє завдання лише на цю дату", "textarea", 12000);
-    if (mode === "homework" && data.homework)
-      form.append(
-        button(
-          "Видалити ДЗ",
-          () => {
-            fields.homework.value = "";
-            form.requestSubmit();
-          },
-          "text-button danger-text",
-        ),
-      );
-    form.append(
-      el(
-        "p",
-        mode === "edit" && current.weekly
-          ? "Назва й розклад зміняться з цього заняття вперед. ДЗ інших дат не переноситься й не повторюється."
-          : "Власні записи зберігаються тільки у SchoolToday+. Домашнє завдання не повторюється разом з уроком.",
-        "muted personal-hint",
-      ),
-    );
+    }
+    submit.disabled = false;
+    if (conflict) notice.textContent = errors["personal-conflict"];
+    else if (deleting && !confirmDelete) form.requestSubmit();
   }
-  const notice = el("p", undefined, "personal-error");
-  notice.setAttribute("role", "status");
-  form.append(notice);
-  const submit = el(
-    "button",
-    mode === "delete"
-      ? current.weekly
-        ? "Видалити з цієї дати"
-        : "Видалити урок"
-      : "Зберегти",
-    mode === "delete" ? "secondary-button danger-text" : "primary-button",
-  );
-  submit.type = "submit";
-  form.append(submit);
-  const id = lesson?.id || crypto.randomUUID();
-  let previousPayload, operationId;
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (submit.disabled) return;
-    const values =
-      mode === "delete"
-        ? undefined
-        : mode === "homework"
-          ? { homework: fields.homework.value }
-          : Object.fromEntries(
-              Object.entries(fields).map(([k, n]) => [
-                k,
-                k === "weekly" ? n.checked : n.value,
-              ]),
-            );
-    const request = { action: mode, id, date: when, revision, data: values };
+    if (!active() || submit.disabled || busy || committed) return;
+    if (full) {
+      if (!fields.title.value.trim())
+        fields.title.setCustomValidity("Введи назву уроку.");
+      if (fields.end.value && fields.end.value <= fields.start.value)
+        fields.end.setCustomValidity(errors["personal-invalid-time"]);
+      if (!form.reportValidity()) return;
+    }
+    const data = deleting ? undefined : values();
+    const request = { action: mode, id, date: when, revision, data };
     const fingerprint = JSON.stringify(request);
     if (previousPayload !== fingerprint) {
       previousPayload = fingerprint;
       operationId = crypto.randomUUID();
     }
-    for (const input of form.elements) input.disabled = true;
-    close.disabled = true;
-    notice.textContent = "Збереження…";
+    busy = true;
+    form.setAttribute("aria-busy", "true");
+    for (const node of form.elements) node.disabled = true;
+    notice.textContent = "";
     try {
       const result = await api("/api/personal", {
         method: "POST",
         data: { ...request, operationId },
       });
-      await rememberPersonal(scope, result);
-      await onSaved(result, values?.date || when);
-      dialog.close();
-    } catch (e) {
-      if (e.code === "personal-conflict") {
-        const fresh = await loadPersonal(api, scope, { force: true }).catch(
-          () => null,
-        );
-        if (fresh) revision = fresh.revision;
-      }
-      notice.textContent =
-        errors[e.code] ||
-        (e.network
-          ? "Немає зв’язку із сервером. Форму збережено; спробуй зберегти ще раз."
-          : "Не вдалося зберегти власний урок. Спробуй ще раз.");
-    } finally {
-      for (const input of form.elements) input.disabled = false;
-      close.disabled = false;
+      if (!active()) return;
+      committed = true;
+      const saved = await rememberPersonal(scope, result);
+      if (!active()) return;
+      await onSaved(saved, data?.date || when);
+      dismiss();
+    } catch (error) {
+      if (!active()) return;
+      busy = false;
+      form.removeAttribute("aria-busy");
+      for (const node of form.elements) node.disabled = false;
+      if (committed) {
+        notice.textContent =
+          "Зміни збережено. Онови щоденник, щоб побачити їх.";
+        submit.disabled = true;
+      } else if (error.code === "personal-conflict") await sync(true);
+      else
+        notice.textContent =
+          errors[error.code] ||
+          (error.network
+            ? "Немає підтвердження від сервера. Перевір з’єднання і спробуй ще раз."
+            : "Не вдалося зберегти зміни. Спробуй ще раз.");
     }
   });
-  dialog.addEventListener("cancel", (event) => {
-    if (submit.disabled) event.preventDefault();
-  });
   dialog.showModal();
-  motion(wrap, { sheet: true });
-  if (mode === "delete" && !confirmDelete) form.requestSubmit();
+  animate(false);
+  await sync();
 }

@@ -312,3 +312,23 @@ test("PWA icons are opaque correctly-sized PNGs with no black outer margin, stab
   assert.ok(manifest.icons.some((i) => i.purpose === "maskable"));
   assert.ok(!manifest.icons.some((i) => i.src.includes("icon.svg")));
 });
+
+test("a shared offline diary read cannot authorize personal changes from cache", async () => {
+  const scope = "offline-editor";
+  await rememberPersonal(scope, {
+    revision: 3,
+    available: true,
+    series: [],
+    homework: {},
+  });
+  let calls = 0;
+  const api = async () => {
+    calls++;
+    throw { network: true };
+  };
+  const reader = loadPersonal(api, scope, { force: true });
+  const writer = loadPersonal(api, scope, { requireFresh: true });
+  await assert.rejects(writer, (error) => error.network === true);
+  assert.equal((await reader).revision, 3);
+  assert.equal(calls, 1);
+});

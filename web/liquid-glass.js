@@ -18,6 +18,7 @@ const capsuleSelector = ".nav-lens";
 const opticalSelector = primarySelector + ", " + capsuleSelector;
 const rowSelector =
   ".subject-row, .grade-entry, .menu-row, .setting-row, .other-conversation, .chat-person, " +
+  ".personal-field, .personal-submit, .personal-add, .personal-pill, " +
   ".liquid-control, " +
   ".profile-contact, .report-row:not(.report-head), .admin-user-row, .lab-course-row, .lab-data-row, " +
   ".chat-contact-tabs button, .chat-menu-item, .other-check-list > label, .lab-picker-list button";
@@ -225,7 +226,7 @@ function lightOnContact(motion) {
       )
     )
       return;
-    if (!node) return;
+    if (!node || node.id === "personal-editor") return;
     const { left, top, width, height } = node.getBoundingClientRect();
     if (!width || !height) return;
     const percent = (position, size) =>

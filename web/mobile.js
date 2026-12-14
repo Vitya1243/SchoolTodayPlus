@@ -425,10 +425,11 @@ function renderDaybook(
   if (filters.children.length)
     root.append(disclosure("Період і клас", filters, "compact-filters"));
   const addPersonalButton = button(
-    "+ Додати урок",
+    "Додати урок",
     () => actions.addPersonal(root.dataset.day),
-    "secondary-button full-width",
+    "personal-add",
   );
+  addPersonalButton.prepend(icon("plus"));
   delete addPersonalButton.dataset.read;
   root.append(addPersonalButton);
   return root;
@@ -894,16 +895,22 @@ export function renderLesson(
   if (lesson.personal) {
     if (lesson.personal.weekly)
       card.append(el("p", "Повторюється щотижня", "muted personal-repeat"));
-    for (const [label, mode] of [
-      ["Редагувати ДЗ", "homework"],
-      ["Редагувати урок", "edit"],
-      ["Видалити урок", "delete"],
+    links.classList.add("personal-actions");
+    for (const [label, mode, glyph] of [
+      [
+        lesson.personal.homework ? "Редагувати ДЗ" : "Додати ДЗ",
+        "homework",
+        "file",
+      ],
+      ["Редагувати урок", "edit", "edit"],
+      ["Видалити урок", "delete", "trash"],
     ]) {
       const b = button(
         label,
         () => actions.editPersonal(lesson.personal, mode),
-        "text-button" + (mode === "delete" ? " danger-text" : ""),
+        "personal-pill" + (mode === "delete" ? " danger-text" : ""),
       );
+      b.prepend(icon(glyph));
       delete b.dataset.read;
       links.append(b);
     }
