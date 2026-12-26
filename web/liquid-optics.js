@@ -41,6 +41,11 @@ export function lensPixels(width, height, radius, rim, depth, profile) {
   const corners = (Array.isArray(radius) ? radius : Array(4).fill(radius)).map(
     (corner) => Math.min(corner, halfX, halfY),
   );
+  // A modal's rim must finish before the two corner normals meet.
+  // Keep the clear centre on the native backdrop, at full resolution.
+  const editor = profile === "editor";
+  if (editor) rim = Math.min(rim, ...corners);
+  const surface = profile && !editor;
   const pill = profile === "pill";
   const diameter = Math.min(width, height);
   const reach =
@@ -56,19 +61,19 @@ export function lensPixels(width, height, radius, rim, depth, profile) {
       const d = ((i + 0.5) * span) / count;
       return ray(d) - ray(span - d);
     });
-  const axisX = profile && !pill && axis(columns, width);
-  const axisY = profile && !pill && axis(rows, height);
+  const axisX = surface && !pill && axis(columns, width);
+  const axisY = surface && !pill && axis(rows, height);
   const units = 255 / displacement;
 
   // Between the rounded ends each scanline has identical side rays.
   // Reuse only when both vertical rays are exactly zero and neither arc
   // nor the coverage ramp can contribute. Keep the original sample grid.
-  const flat = Math.max(profile ? reach : rim, ...corners, 2);
+  const flat = Math.max(surface ? reach : rim, ...corners, 2);
   // The default dialog uses a narrow rim only. Outside both corner arcs
   // the horizontal run has exactly the same normal and edge distance.
   const run = Math.ceil((flat * columns) / width);
   const words =
-    !profile && 2 * run < columns ? new Uint32Array(pixels.buffer) : null;
+    !surface && 2 * run < columns ? new Uint32Array(pixels.buffer) : null;
   let straightRow;
   for (let y = 0; y < rows; y++) {
     const py = ((y + 0.5) * height) / rows - halfY;
@@ -101,7 +106,7 @@ export function lensPixels(width, height, radius, rim, depth, profile) {
         bendX = -Math.sign(px) * ox * shift;
         bendY = -Math.sign(py) * oy * shift;
         weight = smoothstep(distance / 2);
-      } else if (profile && distance > 0) {
+      } else if (surface && distance > 0) {
         // Superpose the two sides of each axis. Their rays meet continuously
         // at the centre and don't flip abruptly across equal-distance lines.
         const arc = smoothstep(ox / 8) * smoothstep(oy / 8);
@@ -120,6 +125,18 @@ export function lensPixels(width, height, radius, rim, depth, profile) {
         // Clip only the silhouette. The ray field itself controls the taper,
         // so the centre has no second, unwarped image blended over the scene.
         weight = smoothstep(distance / 2);
+      } else if (editor && distance > 0 && distance < rim) {
+        // Taper the ray itself. Blending an unwarped copy with a strongly
+        // displaced one produced two highlights around high-contrast text.
+        const bend =
+          traceRay(distance, rim, depth) *
+          smoothstep(distance / 6) *
+          smoothstep((rim - distance) / 7) *
+          units;
+        const factor = length ? bend / length : 0;
+        bendX = -Math.sign(px) * ox * factor;
+        bendY = -Math.sign(py) * oy * factor;
+        weight = smoothstep(distance / 2) * smoothstep((rim - distance) / 3);
       } else if (distance > 1 && distance < rim) {
         const shift = (traceRay(distance, rim, depth) * 255) / displacement,
           nx = length ? ox / length : Number(qx > qy),

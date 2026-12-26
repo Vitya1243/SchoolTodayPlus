@@ -1234,3 +1234,44 @@ test("dialog rim optimization preserves every byte of the original displacement 
     assert.equal(createHash("sha256").update(pixels).digest("hex"), expected);
   }
 });
+
+test("editor glass has a symmetric tapered bevel with a clear native centre", () => {
+  for (const [width, height] of [
+    [370, 710],
+    [836, 608],
+    [300, 264],
+  ]) {
+    const { pixels, columns, rows } = lensPixels(
+      width,
+      height,
+      28,
+      19,
+      16,
+      "editor",
+    );
+    const ray = (x, y) =>
+      Array.from(
+        pixels.slice((y * columns + x) * 4, (y * columns + x) * 4 + 3),
+      );
+    const horizontal = Math.floor(columns / 2),
+      vertical = Math.floor(rows / 2);
+    assert.deepEqual(ray(horizontal, vertical), [128, 128, 0]);
+    assert.deepEqual(ray(0, 0), [128, 128, 0]);
+    for (let i = 0; i < Math.ceil((21 * columns) / width); i++) {
+      const [x, y, alpha] = ray(i, vertical);
+      assert.deepEqual(ray(columns - 1 - i, vertical), [256 - x, 128, alpha]);
+      assert.equal(y, 128);
+      const v = ray(horizontal, i);
+      assert.deepEqual(ray(horizontal, rows - 1 - i), [128, 256 - v[1], v[2]]);
+      assert.ok(Math.abs(v[1] - x) <= 2);
+      const distance = ((i + 0.5) * width) / columns;
+      if (distance > 4 && distance < 10) assert.ok(x >= 135 && alpha === 255);
+      if (distance >= 19) assert.deepEqual([x, y, alpha], [128, 128, 0]);
+    }
+    const corner = ray(
+      Math.round((11 * columns) / width),
+      Math.round((11 * rows) / height),
+    );
+    assert.ok(corner[0] > 128 && Math.abs(corner[0] - corner[1]) <= 2);
+  }
+});

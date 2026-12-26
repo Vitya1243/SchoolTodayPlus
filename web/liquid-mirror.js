@@ -240,11 +240,16 @@ const layerCss = `
   .bottom-nav.optics-context .optics-copy > .icon { visibility:hidden !important }
 `;
 
-export function glassMirror(target, svg, dock) {
+export function glassLayer(target) {
   const layer = document.createElement("div");
   layer.className = "liquid-pane";
   layer.inert = true;
   layer.setAttribute("aria-hidden", "true");
+  target.prepend(layer);
+  return layer;
+}
+
+export function glassMirror(target, svg, dock, layer = glassLayer(target)) {
   const renderer = document.createElement("div");
   renderer.className = "liquid-pane-renderer";
   const shadow = renderer.attachShadow({ mode: "closed" });
@@ -272,7 +277,8 @@ export function glassMirror(target, svg, dock) {
     sample.append(group);
     dockVectors = { edge, icons };
   }
-  layer.append(svg("svg", { class: "liquid-pane-svg" }, defs, sample));
+  const image = svg("svg", { class: "liquid-pane-svg" }, defs, sample);
+  layer.append(image);
   if (!layerStyles) {
     layerStyles = new CSSStyleSheet();
     layerStyles.replaceSync(layerCss);
@@ -281,9 +287,9 @@ export function glassMirror(target, svg, dock) {
   const scene = document.createElement("div");
   scene.className = "optics-scene";
   shadow.append(scene);
-  target.prepend(layer);
   return {
     layer,
+    image,
     defs,
     sample,
     scene,

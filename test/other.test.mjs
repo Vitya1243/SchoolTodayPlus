@@ -11,6 +11,7 @@ import { renderOtherSection } from "../web/other.js";
 import { renderOther } from "../web/ui.js";
 import {
   otherSources,
+  courseCardSource,
   courseSource,
   calendarEvents,
 } from "./other-fixtures.mjs";
@@ -279,4 +280,14 @@ test("wall posts extract native identity and attachments, with controls scoped t
     text(post),
     /synthetic-signature|123_[124]|потребує перевірки/,
   );
+});
+
+test("current course cards keep the old list identity, sanitized link and access metadata", () => {
+  const { model } = parse("courses", courseCardSource());
+  const r = model.groups[0].rows[0];
+  assert.equal(r.courseKey, parse("courses").model.groups[0].rows[0].courseKey);
+  assert.match(text(r.cells[0]), /Алгебра/);
+  assert.match(text(r.cells[0]), /"kind":"page"/);
+  assert.match(text(r.cells[2]), /Редагують усі/);
+  assert.doesNotMatch(text(r), /courseID|sourceid/);
 });

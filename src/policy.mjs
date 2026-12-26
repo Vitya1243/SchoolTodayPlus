@@ -60,6 +60,7 @@ const verifiedReads = new Set([
   "/api/GeneralApi/GetMenuCounts",
   "/api/TimetableApi/GetTimetableByPupil",
   "/api/TimetableApi/GetClasses",
+  "/api/CalendarApi/GetClasses",
   "/api/CalendarApi/GetCalendarByClass",
   "/api/CalendarApi/GetCalendarEventTasks",
   "/Profile/ProfileCardPartial",
@@ -153,6 +154,7 @@ export function readUrl(value, base = SCHOOL_ORIGIN) {
     throw new AppError("confirmation-required-for-source-action", 409);
   if (
     !knownReadPath(url.pathname) ||
+    (url.pathname === "/api/CalendarApi/GetClasses" && url.search) ||
     (messageModalPath.test(url.pathname) && !messageModal)
   )
     throw new AppError("unclassified-source-route", 409);

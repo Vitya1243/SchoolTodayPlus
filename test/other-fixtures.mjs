@@ -317,3 +317,14 @@ export function messengerSource({
       </tbody></table>
     </main><div id="sendMessageModal"><input id="senderID" value="123"><input id="recipientID" value="${recipient}"><button id="btnSend"></button></div>`;
 }
+
+export const courseCardSource = (access = "Редагують усі", key = "2") =>
+  wrap(`<div class="list-group-item st-course-row" data-course-id="${key}">
+    <div class="st-course-row-inner">
+      <div class="st-course-row-main">
+        <a class="st-course-row-name" href="/Course/Item?sourceid=1&amp;courseID=2">Алгебра</a>
+        <div class="small text-muted st-course-row-meta">Розділів 3</div>
+      </div>
+      <div class="st-course-row-tags"><span class="badge"><i class="fas fa-edit"></i> ${access}</span></div>
+    </div>
+  </div>`);

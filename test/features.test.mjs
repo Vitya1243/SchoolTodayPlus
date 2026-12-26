@@ -112,35 +112,36 @@ test("adapter upgrades retain authentication but invalidate data and pending sou
   );
 });
 
-test("calendar obtains the declared dynamic class list and blocks unoffered classes before event fetch", async () => {
-  let eventCalls = 0;
-  const manager = new Sessions(memoryVault(), {
-    fetchImpl: async (url) => {
-      if (url.pathname === "/Calendar/Calendar")
-        return new Response(
-          '<select id="class"></select><script>const url="/api/TimetableApi/GetClasses";</script>',
-          { headers: { "content-type": "text/html" } },
-        );
-      if (url.pathname === "/api/TimetableApi/GetClasses")
-        return Response.json([{ id: 12, name: "Synthetic class" }]);
-      eventCalls++;
-      assert.equal(url.searchParams.get("classId"), "12");
-      return Response.json([]);
-    },
+for (const api of ["CalendarApi", "TimetableApi"]) {
+  test(`calendar uses the declared ${api} class list and blocks unoffered classes before event fetch`, async () => {
+    let eventCalls = 0;
+    const manager = new Sessions(memoryVault(), {
+      fetchImpl: async (url) => {
+        if (url.pathname === "/Calendar/Calendar")
+          return new Response(
+            `<select id="class"></select><script>const url="/api/${api}/GetClasses";</script>`,
+            { headers: { "content-type": "text/html" } },
+          );
+        if (url.pathname === `/api/${api}/GetClasses`)
+          return Response.json([{ id: 12, name: "Synthetic class" }]);
+        eventCalls++;
+        assert.equal(url.searchParams.get("classId"), "12");
+        return Response.json([]);
+      },
+    });
+    const s = await manager.create();
+    s.menu = [{ path: "/Calendar/Calendar" }];
+    const f = new Features(manager);
+    await assert.rejects(
+      () => f.section(s, "calendar", { classId: "99" }),
+      (e) => e.code === "calendar-class-not-offered",
+    );
+    assert.equal(eventCalls, 0);
+    const result = await f.section(s, "calendar");
+    assert.equal(result.value.selectedClassId, "12");
+    assert.equal(eventCalls, 1);
   });
-  const s = await manager.create();
-  s.menu = [{ path: "/Calendar/Calendar" }];
-  const f = new Features(manager);
-  await assert.rejects(
-    () => f.section(s, "calendar", { classId: "99" }),
-    (e) => e.code === "calendar-class-not-offered",
-  );
-  assert.equal(eventCalls, 0);
-  const result = await f.section(s, "calendar");
-  assert.equal(result.value.selectedClassId, "12");
-  assert.equal(eventCalls, 1);
-});
-
+}
 test("calendar follows the observed class selector and exposes only read task handles", async () => {
   const calls = [];
   const manager = new Sessions(memoryVault(), {

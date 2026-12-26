@@ -10477,6 +10477,16 @@ html[data-glass="on"] .intro-star .icon {
   isolation: isolate;
   box-shadow: 0 18px 70px #0003;
 }
+/* The editor changes size only with the viewport, never with the draft. */
+.personal-editor:is([data-mode="create"], [data-mode="edit"]) {
+  height: min(710px, var(--editor-limit));
+}
+.personal-editor[data-mode="homework"] {
+  height: min(424px, var(--editor-limit));
+}
+.personal-editor[data-mode="delete"] {
+  height: min(310px, var(--editor-limit));
+}
 .keyboard-open .personal-editor {
   --editor-bottom: 6px;
 }
@@ -10497,6 +10507,7 @@ html[data-glass="on"] .intro-star .icon {
   pointer-events: none;
 }
 .personal-form.settings-view {
+  height: 100%;
   display: flex;
   flex-direction: column;
   max-height: var(--editor-limit);
@@ -10536,6 +10547,7 @@ html[data-glass="on"] .intro-star .icon {
 }
 .personal-body,
 .personal-info {
+  flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
@@ -10749,8 +10761,31 @@ html[data-glass="on"] .intro-star .icon {
 .personal-notes-toggle:active {
   background: var(--pref-accent);
 }
-#personal-notes {
-  padding-top: 0;
+.personal-notes-fold {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+.personal-notes-fold[inert] {
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  opacity: 0;
+}
+.personal-copy .personal-notes-fold .personal-field {
+  padding-block: 0;
+  overflow: hidden;
+  min-height: 0;
+}
+.personal-notes-fold textarea {
+  flex-shrink: 0;
+  margin-bottom: 12px;
+}
+.personal-hint span {
+  display: block;
+}
+.personal-hint span[aria-hidden="true"] {
+  visibility: hidden;
+  opacity: 0;
+  transform: translateY(-4px);
 }
 #personal-notes span {
   display: none;
@@ -10759,8 +10794,25 @@ html[data-glass="on"] .intro-star .icon {
   scale: 0.96;
 }
 @media (prefers-reduced-motion: no-preference) {
-  #personal-notes:not([hidden]) {
-    animation: personal-appear 0.22s ease-out;
+  .personal-notes-fold {
+    transition:
+      grid-template-rows 265ms cubic-bezier(0.24, 0.78, 0.22, 1),
+      opacity 180ms ease,
+      visibility 265ms;
+  }
+  .personal-hint span {
+    transition:
+      opacity 180ms ease,
+      transform 250ms var(--settle),
+      visibility 190ms;
+  }
+  .personal-form .pref-toggle .liquid-switch::after {
+    transition:
+      transform 305ms cubic-bezier(0.19, 0.86, 0.28, 1.15),
+      background-color 160ms ease;
+  }
+  .personal-form .pref-toggle:active .liquid-switch::after {
+    transition-duration: 95ms;
   }
   .personal-notes-toggle svg {
     transition: rotate 0.24s cubic-bezier(0.2, 0.8, 0.25, 1);
@@ -10803,7 +10855,6 @@ html[data-glass="on"] .intro-star .icon {
   display: none;
 }
 .personal-footer {
-  flex-wrap: wrap;
   padding: 12px 0 14px;
 }
 .personal-footer button,
@@ -10812,6 +10863,7 @@ html[data-glass="on"] .intro-star .icon {
   min-height: 46px;
 }
 .personal-footer .personal-submit {
+  position: relative;
   border-radius: 24px;
   font-size: 16px;
   display: flex;
@@ -10823,10 +10875,24 @@ html[data-glass="on"] .intro-star .icon {
 .personal-submit:disabled {
   opacity: 0.64;
 }
+.personal-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-height: 30%;
+  overflow: auto;
+  flex: none;
+}
+.personal-status:has(.personal-notice:empty) {
+  display: none;
+}
+.personal-status button {
+  flex: none;
+}
 .personal-notice {
-  margin: 0 6px;
-  flex: 1 0 94%;
-  font-size: 14px;
+  margin: 6px;
+  flex: 1;
+  font-size: 13px;
   line-height: 1.35;
   color: var(--ink);
 }
@@ -10862,6 +10928,11 @@ html[data-glass="on"] .intro-star .icon {
 .personal-inputs > .personal-pill {
   justify-self: start;
 }
+.personal-editor:not([data-mode="delete"]) .personal-submit[aria-busy]::before {
+  position: absolute;
+  left: 16px;
+}
+.personal-submit[aria-busy]::before,
 .personal-form[aria-busy] .personal-submit::before {
   content: "";
   width: 14px;
@@ -10870,6 +10941,25 @@ html[data-glass="on"] .intro-star .icon {
   border: 2px solid;
   border-right-color: transparent;
   animation: personal-spin 0.65s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  #personal-editor .liquid-switch,
+  #personal-editor .liquid-switch::after,
+  #personal-editor .personal-submit::before {
+    transition: none;
+    animation: none;
+  }
+  #personal-editor .liquid-switch,
+  #personal-editor input:not(:checked) + .liquid-switch::after,
+  .personal-hint span[aria-hidden="true"] {
+    transform: none;
+  }
+  #personal-editor input:checked + .liquid-switch::after {
+    transform: translateX(16px);
+  }
+  #personal-editor .personal-field input:active {
+    scale: none;
+  }
 }
 @keyframes personal-spin {
   to {
@@ -10896,7 +10986,7 @@ html[data-glass="on"] .intro-star .icon {
     animation: personal-scrim 0.23s ease-out;
   }
   .personal-editor.is-closing::backdrop {
-    animation: personal-scrim 0.165s ease-in reverse both;
+    animation: personal-scrim 0.215s ease-in reverse both;
   }
   @keyframes personal-scrim {
     from {
@@ -10924,6 +11014,7 @@ html[data-glass="on"] .intro-star .icon {
 @media (min-width: 760px) and (min-height: 540px) {
   .personal-editor:is([data-mode="create"], [data-mode="edit"]) {
     width: min(836px, 100% - 48px);
+    height: min(608px, var(--editor-limit));
   }
   .personal-editor:is([data-mode="create"], [data-mode="edit"]) .personal-body {
     display: grid;

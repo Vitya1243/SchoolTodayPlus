@@ -262,6 +262,13 @@ function personalPreview(body, hint, editingSeries, values) {
   const subject = sample.querySelector("h3"),
     time = sample.querySelector(".lesson-time"),
     homework = task.querySelector("p");
+  const recurrence = el("span", "ДЗ стосується тільки вибраної дати.");
+  hint.append(
+    editingSeries
+      ? "Зміни діятимуть із цього заняття."
+      : "Лише в SchoolToday+.",
+    recurrence,
+  );
   const update = (n, text) => {
     if (n.textContent !== text) n.textContent = text;
   };
@@ -277,14 +284,10 @@ function personalPreview(body, hint, editingSeries, values) {
     );
     update(topic, data.notes.trim().slice(0, 250));
     update(homework, data.homework.trim().slice(0, 250));
-    task.hidden = !homework.textContent;
-    update(
-      hint,
-      (editingSeries
-        ? "Зміни діятимуть із цього заняття. "
-        : "Лише в SchoolToday+. ") +
-        (data.weekly ? "ДЗ стосується тільки вибраної дати." : ""),
-    );
+    if (task.hidden !== !homework.textContent)
+      task.hidden = !homework.textContent;
+    if (recurrence.getAttribute("aria-hidden") !== String(!data.weekly))
+      recurrence.setAttribute("aria-hidden", String(!data.weekly));
   };
 }
 
@@ -393,32 +396,33 @@ function personalFields({ form, body, inputs, mode, original, action }) {
       4000,
       "Тема, місце або посилання",
     );
-    const section = note.parentElement;
+    const section = el("div", undefined, "personal-notes-fold");
     section.id = "personal-notes";
+    section.append(note.parentElement);
+    notes.append(section);
     note.setAttribute("aria-label", "Нотатки");
-    section.hidden = true;
+    section.inert = true;
     toggle.setAttribute("aria-controls", section.id);
     const noteState = () =>
       toggle.classList.toggle("has-note", !!note.value.trim());
     noteState();
     note.addEventListener("input", noteState);
     function toggleNotes() {
-      const open = section.hidden;
+      const open = section.inert;
+      section.inert = !open;
       toggle.setAttribute("aria-expanded", String(open));
-      // One layout change. Animating the height would rebuild a full-size
-      // refraction map for every intermediate height of the dialog.
-      section.hidden = !open;
-      if (open) {
-        const bounds = body.getBoundingClientRect(),
-          bottom = section.getBoundingClientRect().bottom;
-        if (bottom > bounds.bottom)
-          body.scrollBy({
-            top: bottom - bounds.bottom + 8,
-            behavior: matchMedia("(prefers-reduced-motion: reduce)").matches
-              ? "instant"
-              : "smooth",
-          });
-      }
+      if (!open) return;
+      // Reveal inside the scrollport only. Never scroll the underlying diary.
+      const bottom =
+        section.getBoundingClientRect().top + note.offsetHeight + 12;
+      const overflow = bottom - body.getBoundingClientRect().bottom + 8;
+      if (overflow > 0)
+        body.scrollBy({
+          top: overflow,
+          behavior: matchMedia("(prefers-reduced-motion: reduce)").matches
+            ? "instant"
+            : "smooth",
+        });
     }
     const hint = el("p", undefined, "personal-hint");
     inputs.append(identity, schedule, notes, hint);
@@ -576,9 +580,11 @@ export async function openPersonalEditor({
   retry.hidden = true;
   const cancel = action("Скасувати", requestClose);
   cancel.hidden = !deleting;
-  footer.append(notice, retry, cancel, submit);
+  const status = el("div", undefined, "personal-status");
+  status.append(notice, retry);
+  footer.append(cancel, submit);
   body.append(inputs);
-  form.append(header, body, footer);
+  form.append(header, body, status, footer);
   dialog.append(form);
 
   const { fields, values } = personalFields({
@@ -614,7 +620,7 @@ export async function openPersonalEditor({
   let previousFocus;
   function setDiscard(show, focus = false) {
     if (show === !discard.hidden || busy || closing) return;
-    footer.hidden = show;
+    status.hidden = footer.hidden = show;
     discard.hidden = !show;
     const bar = show ? discard : footer;
     if (!reduced.matches)
@@ -643,26 +649,18 @@ export async function openPersonalEditor({
   function animate(out) {
     if (reduced.matches) return;
     const timing = {
-      duration: out ? 165 : 330,
+      duration: out ? 215 : 350,
       easing: out ? "cubic-bezier(.4,0,.8,.45)" : "cubic-bezier(.2,.8,.2,1)",
       fill: out ? "forwards" : "none",
     };
     const compact = !matchMedia("(min-width: 600px)").matches;
-    const glass = document.documentElement.hasAttribute("data-liquid");
-    // The glass stays registered with the diary. Only the content travels.
-    // Keep the close lens fixed as it samples the same scene independently.
-    const target = glass ? body : dialog;
-    const offset = glass
-      ? compact
-        ? "translateY(24px)"
-        : "translateY(12px)"
-      : compact
-        ? "translateY(64px) scale(.984)"
-        : "translateY(14px) scale(.974)";
-    const from = out ? getComputedStyle(target).transform : offset;
+    // Keep the optical grid at 1:1 throughout. A single compositor
+    // translation carries the frame, controls and material together.
+    const offset = compact ? "translateY(44px)" : "translateY(22px)";
+    const from = out ? getComputedStyle(dialog).transform : offset;
     const opacity = out ? getComputedStyle(dialog).opacity : 0;
     entrance?.forEach((animation) => animation.cancel());
-    const move = target.animate(
+    const move = dialog.animate(
       out
         ? [{ transform: from }, { transform: offset }]
         : [
@@ -749,8 +747,13 @@ export async function openPersonalEditor({
     submit.disabled = true;
     notice.textContent = "";
     const timer = setTimeout(() => {
-      if (active()) notice.textContent = "Синхронізація…";
-    }, 350);
+      if (!active()) return;
+      submit.setAttribute("aria-busy", "true");
+      submit.setAttribute(
+        "aria-description",
+        "Перевіряємо актуальність записів",
+      );
+    }, 1200);
     let snapshot;
     try {
       snapshot = await loadPersonal(api, scope, {
@@ -767,11 +770,14 @@ export async function openPersonalEditor({
       return;
     } finally {
       clearTimeout(timer);
+      submit.removeAttribute("aria-busy");
+      submit.removeAttribute("aria-description");
     }
     if (!active()) return;
     notice.textContent = "";
     if (!snapshot.available || snapshot.requiresLogin) {
-      discard.hidden = body.hidden = footer.hidden = true;
+      discard.hidden = body.hidden = status.hidden = footer.hidden = true;
+      dialog.dataset.mode = "info";
       const info = el("div", undefined, "personal-info");
       info.append(
         el(

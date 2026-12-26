@@ -1,3 +1,4 @@
+import { courseCardSource } from "./other-fixtures.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -111,7 +112,8 @@ function fixture() {
         return html("Denied", 403);
       if (u.pathname === "/Course")
         return html(
-          `<main><table><tr><td><a href="/Course/Item?courseID=2">Synthetic 3D course</a></td><td>${state.nativeMode ?? (state.mode === "edit-all" ? "Редагують всі" : "Лише переглядають")}</td></tr></table></main>`,
+          state.courseHtml ??
+            `<main><table><tr><td><a href="/Course/Item?courseID=2">Synthetic 3D course</a></td><td>${state.nativeMode ?? (state.mode === "edit-all" ? "Редагують всі" : "Лише переглядають")}</td></tr></table></main>`,
         );
       if (u.pathname === "/Course/Item")
         return html(
@@ -681,4 +683,29 @@ test("write previews ignore the navigation metadata cache and recheck current co
     code: "laboratory-course-permission-required",
   });
   assert.equal(f.state.gets[0], "/Course");
+});
+
+test("course card modes belong only to the matching course badge", async () => {
+  const f = fixture();
+  const previous = (await f.ws.catalog(f.s)).courses[0];
+  for (const [label, mode] of [
+    ["Редагують усі", "edit-all"],
+    ["Перегляд для всіх", "view"],
+    ["", "unknown"],
+    ['Редагують усі</span><span class="badge">Перегляд для всіх', "unknown"],
+  ]) {
+    f.state.courseHtml = courseCardSource(label).replace(
+      "Алгебра",
+      "Редагують усі",
+    );
+    const c = (await f.ws.catalog(f.s)).courses[0];
+    assert.equal(c.mode, mode);
+    assert.equal(c.stableKey, previous.stableKey);
+    assert.deepEqual(c.details, ["Розділів 3"]);
+    const outline = await f.ws.outlineView(f.s, c.id);
+    assert.equal(outline.chapters[0].canCreate, mode === "edit-all");
+  }
+  f.state.courseHtml = courseCardSource("Редагують усі", "3");
+  assert.deepEqual((await f.ws.catalog(f.s)).courses, []);
+  assert.equal(f.state.posts.length, 0);
 });

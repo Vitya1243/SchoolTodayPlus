@@ -462,6 +462,27 @@
     var(--liquid-lighting),
     linear-gradient(var(--liquid-base), var(--liquid-base));
 }
+/* The mirror sees the diary before the modal scrim. Match the native
+   centre in both themes, including at the transparent ends of the bevel. */
+:root[data-liquid] #personal-editor[open] {
+  --liquid-lighting: var(--liquid-ambient);
+}
+.editor-optics.liquid-pane::after {
+  content: none;
+}
+.editor-band,
+.editor-band::after {
+  position: absolute;
+  inset: 0;
+}
+:root[data-liquid] #personal-editor > .liquid-pane:not(.editor-optics)::after,
+:root[data-liquid] #personal-editor > .editor-optics > .editor-band::after {
+  content: "";
+  background-image:
+    var(--liquid-lighting),
+    linear-gradient(var(--liquid-base), var(--liquid-base)),
+    linear-gradient(var(--personal-backdrop), var(--personal-backdrop));
+}
 :root[data-liquid] #lesson-sheet > .liquid-pane::after {
   --liquid-scrim: color-mix(
     in srgb,

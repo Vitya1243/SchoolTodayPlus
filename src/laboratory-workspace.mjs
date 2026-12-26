@@ -1,3 +1,4 @@
+import { courseCards, courseMode } from "./course-cards.mjs";
 import { Cache } from "./cache.mjs";
 import { lessonContent } from "./lesson-content.mjs";
 import * as cheerio from "cheerio";
@@ -96,6 +97,15 @@ export class LaboratoryWorkspace {
         const response = await s.client.request("/Course"),
           $ = cheerio.load(response.text),
           courses = new Map();
+        const cards = courseCards($, $.root());
+        if (cards)
+          return cards.map(({ key, url, label, mode, details }) => ({
+            id: s.resources.add(url.href, { title: label }),
+            stableKey: digest(["laboratory-course-v1", key]),
+            label,
+            mode,
+            details,
+          }));
         for (const a of $("a[href]").toArray()) {
           let u;
           try {
@@ -118,11 +128,7 @@ export class LaboratoryWorkspace {
               .children("td")
               .toArray()
               .map((e) => plain($(e)));
-          const mode = /Редагують (?:всі|усі)/i.test(plain(row))
-            ? "edit-all"
-            : /Лише переглядають/i.test(plain(row))
-              ? "view"
-              : "unknown";
+          const mode = courseMode(cells.slice(1));
           const id = s.resources.add(u.href, { title: label });
           courses.set(key, {
             id,
@@ -131,9 +137,7 @@ export class LaboratoryWorkspace {
             mode,
             details: cells
               .slice(1)
-              .filter(
-                (x) => x && !/Редагують (?:всі|усі)|Лише переглядають/i.test(x),
-              )
+              .filter((x) => x && courseMode([x]) === "unknown")
               .slice(0, 3),
           });
         }

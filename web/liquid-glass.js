@@ -3,12 +3,15 @@ import { glassButtons, glassMotion, compactSelector } from "./liquid-motion.js";
 import { displacement, lensPixels } from "./liquid-optics.js";
 import {
   glassMirror,
+  glassLayer,
   glassSources,
   updateDockVectors,
   updateGlassMirror,
   visiblePiece,
 } from "./liquid-mirror.js";
 
+const editorRim = 19;
+const editorDepth = 16;
 const namespace = "http://www.w3.org/2000/svg";
 const modalSelector =
   "dialog[open]:not(#onboarding, .attachment-viewer, .lab-overlay:not(.lab-sheet))";
@@ -365,8 +368,8 @@ function lensImages(lens, radius, profile, native) {
     lens.width,
     lens.height,
     radius,
-    profile === "dock" ? 27 : 23,
-    profile === "dock" ? 49 : 41,
+    profile === "dock" ? 27 : profile === "editor" ? editorRim : 23,
+    profile === "dock" ? 49 : profile === "editor" ? editorDepth : 41,
     profile,
   );
   const rays = canvasImage(image);
@@ -527,6 +530,62 @@ function mount(native, mirror, tuning, motion) {
     panes.delete(node);
   }
 
+  // Only the rounded rim displaces the editor backdrop. Keep the native
+  // centre and limit WebKit's offscreen SVG work to four small viewports.
+  function editorMirror(node, size, asset) {
+    const { width, height } = size;
+    const [map, mask] = asset.urls;
+    const edge = editorRim + 2;
+    // Include the complete source footprint across each cut. At grazing
+    // incidence a ray cannot shift more than the depth of this bevel.
+    const guard = Math.ceil(
+      tuning.blur * 4 + (editorDepth * tuning.refraction) / displacement + 2,
+    );
+    const parts = [
+      [0, 0, width, edge],
+      [0, height - edge, width, edge],
+      [0, edge, edge, height - 2 * edge],
+      [width - edge, edge, edge, height - 2 * edge],
+    ];
+    const layer = glassLayer(node);
+    layer.classList.add("editor-optics");
+    const layers = parts.map(([x, y, w, h]) => {
+      const band = document.createElement("div");
+      band.className = "editor-band";
+      band.style.clipPath =
+        "inset(" + [y, width - x - w, height - y - h, x].join("px ") + "px)";
+      layer.append(band);
+      const part = glassMirror(node, svg, null, band);
+      const left = Math.max(0, x - guard),
+        top = Math.max(0, y - guard);
+      const right = Math.min(width, x + w + guard),
+        bottom = Math.min(height, y + h + guard);
+      const region = { width: right - left, height: bottom - top };
+      const id = "st-liquid-" + ++filterId;
+      const filter = paneFilter(id, region, map, tuning);
+      const rays = filter.firstElementChild;
+      for (const [name, value] of Object.entries({
+        x: -left,
+        y: -top,
+        width,
+        height,
+      }))
+        rays.setAttribute(name, value);
+      part.defs.append(filter);
+      part.sample.setAttribute("filter", 'url("#' + id + '")');
+      Object.assign(part.image.style, {
+        left: left + "px",
+        top: top + "px",
+        width: region.width + "px",
+        height: region.height + "px",
+      });
+      return { part, left, top, right, bottom };
+    });
+    layer.style.setProperty("--liquid-optical-mask", 'url("' + mask + '")');
+    node.dataset.liquidFilter = "pane";
+    return { layer, asset, tuning, layers };
+  }
+
   function refresh() {
     const front = [
       ...document.querySelectorAll("dialog[open]:not([data-docked])"),
@@ -628,6 +687,15 @@ function mount(native, mirror, tuning, motion) {
           .filter(Boolean)
       : [];
     // Read all geometry first. Writes on panes cannot affect the source layout.
+    // A modal transition is a rigid compositor translation. Register the
+    // optical samples in its resting coordinates, including the close lens.
+    // The underlying diary is locked; input and viewport changes still paint.
+    const editor = !native && document.getElementById("personal-editor");
+    const translation = editor && getComputedStyle(editor).transform;
+    const travel =
+      translation && translation !== "none"
+        ? new DOMMatrixReadOnly(translation).m42
+        : 0;
     const lenses = targets
       .map((node) => {
         const capsule = node.matches(capsuleSelector);
@@ -658,7 +726,9 @@ function mount(native, mirror, tuning, motion) {
             (centred ? (bounds.width - node.offsetWidth) / 2 : 0);
         const top =
           bounds &&
-          bounds.top +
+          (travel && editor.contains(node)
+            ? Math.round((bounds.top - travel) * 64) / 64
+            : bounds.top) +
             node.clientTop +
             (centred ? (bounds.height - node.offsetHeight) / 2 : 0);
         return {
@@ -680,21 +750,65 @@ function mount(native, mirror, tuning, motion) {
       .filter(Boolean);
     for (const { node, size, box, radius, backdrop, visible, lift } of lenses) {
       const profile =
-        node.id === "navigation"
-          ? "dock"
-          : node.matches(compactSelector) || node.matches(".chat-input-field")
-            ? "pill"
-            : node.matches(".diary-top")
-              ? "diary"
-              : node.id === "lesson-sheet"
-                ? "sheet"
-                : node.matches(capsuleSelector)
-                  ? "capsule"
-                  : undefined;
+        node.id === "personal-editor"
+          ? "editor"
+          : node.id === "navigation"
+            ? "dock"
+            : node.matches(compactSelector) || node.matches(".chat-input-field")
+              ? "pill"
+              : node.matches(".diary-top")
+                ? "diary"
+                : node.id === "lesson-sheet"
+                  ? "sheet"
+                  : node.matches(capsuleSelector)
+                    ? "capsule"
+                    : undefined;
       const asset = mapFor(size, radius, profile, backdrop);
       liveAssets.add(asset);
-      if (!asset.urls || !visible) continue;
+      if (!visible) continue;
       let pane = panes.get(node);
+      if (!asset.urls) {
+        // A keyboard resize can precede PNG decoding. Do not stretch an
+        // obsolete map over a differently sized editor.
+        if (profile === "editor" && pane) release(node, pane);
+        continue;
+      }
+      if (
+        !backdrop &&
+        profile === "editor" &&
+        size.height > 2 * (editorRim + 2)
+      ) {
+        if (
+          !pane?.layers ||
+          pane.asset !== asset ||
+          pane.tuning.refraction !== tuning.refraction ||
+          pane.tuning.blur !== tuning.blur
+        ) {
+          if (pane) release(node, pane);
+          pane = editorMirror(node, size, asset);
+          panes.set(node, pane);
+        }
+        for (const { part, left, top, right, bottom } of pane.layers) {
+          updateGlassMirror(
+            part,
+            sceneRoot,
+            pieces,
+            {
+              left: box.left + left,
+              top: box.top + top,
+              right: box.left + right,
+              bottom: box.top + bottom,
+            },
+            revisions,
+          );
+        }
+        active.add(node);
+        continue;
+      }
+      if (pane?.layers) {
+        release(node, pane);
+        pane = null;
+      }
       if (!pane) {
         pane = backdrop
           ? {}

@@ -213,7 +213,15 @@ test("laboratory own record is read on demand and a late response cannot replace
     button("Мої дані").click();
     release({ pupil: { startDate: null }, class: {} });
     await new Promise((resolve) => setImmediate(resolve));
-    assert.match(root.textContent, /Не вказано/);
+    assert.match(root.textContent, /Дати недоступні/);
+    assert.equal(root.querySelectorAll(".lab-data-row").length, 0);
+    button("Курси").click();
+    button("Мої дані").click();
+    release({ pupil: {}, class: { dateCreated: "2020-01-01T00:00:00" } });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(root.querySelectorAll(".lab-data-row").length, 1);
+    assert.match(root.textContent, /Картка класу/);
+    assert.doesNotMatch(root.textContent, /Не вказано|Дати недоступні/);
     root.querySelector('[aria-label="Про ці дати"]').click();
     assert.match(
       document.querySelector("dialog[open]").textContent,

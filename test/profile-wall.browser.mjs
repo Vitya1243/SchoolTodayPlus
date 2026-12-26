@@ -3,6 +3,8 @@ import sharp from "sharp";
 import { createApplication } from "../src/server.mjs";
 import { PersonalStore } from "../src/personal-store.mjs";
 import {
+  courseCardSource,
+  courseSource,
   ebookLanding,
   ebookList,
   messengerSource,
@@ -77,7 +79,7 @@ const messageForm = `<form id="main-form" method="post" action="/Messages/SendMe
 <button id="btnSave">Надіслати</button>
 <script>const formData = new FormData(); formData.append("files", file); formData.append("audios", blob); formData.append("images", file); const path = "/Messages/SendMessage";</script>`;
 const sourceFiles = new Map();
-let receiptScenario;
+let receiptScenario, currentCatalogue;
 let localVault;
 test.beforeAll(async () => {
   image = await sharp({
@@ -333,7 +335,23 @@ test.beforeAll(async () => {
         return Response.json([
           { header: "Сповіщення з прикладу", text: "Текст" },
         ]);
-      if (url.pathname === "/Course") return html(otherSources.courses);
+      if (url.pathname === "/Calendar/Calendar")
+        return html(
+          '<select id="class"></select><script>let url="/api/CalendarApi/GetClasses"</script>',
+        );
+      if (url.pathname === "/api/CalendarApi/GetClasses")
+        return Response.json([{ id: 31, name: "Приклад" }]);
+      if (url.pathname === "/api/CalendarApi/GetCalendarByClass") {
+        expect(url.searchParams.get("classId")).toBe("31");
+        return Response.json([]);
+      }
+      if (url.pathname === "/Course/Item") return html(courseSource);
+      if (url.pathname === "/Course")
+        return html(
+          currentCatalogue ? courseCardSource() : otherSources.courses,
+        );
+      if (currentCatalogue && url.pathname === "/api/TimetableApi/GetClasses")
+        return Response.json([{ id: 31, name: "Приклад" }]);
       if (url.pathname === "/api/TimetableApi/GetClasses")
         return Response.json([
           {
@@ -390,7 +408,10 @@ test.beforeAll(async () => {
             )
             .replace(
               '<nav class="sidebar">',
-              '<nav class="sidebar"><a href="/ElectronicLibrary">Е-бібліотека</a><a href="/Messages">Повідомлення</a><a href="/Course">Курси</a>',
+              '<nav class="sidebar"><a href="/ElectronicLibrary">Е-бібліотека</a><a href="/Messages">Повідомлення</a><a href="/Course">Курси</a>' +
+                (currentCatalogue
+                  ? '<a href="/Calendar/Calendar">Календар</a>'
+                  : ""),
             ),
         );
       if (url.pathname === "/ClassWall")
@@ -3817,7 +3838,7 @@ test("My Data renders class dates with the current selector-only roster", async 
   const pupil = page.locator(".lab-data-group").filter({
     has: page.getByRole("heading", { name: "Учнівська картка" }),
   });
-  await expect(pupil.getByText("Не вказано", { exact: true })).toHaveCount(3);
+  await expect(pupil).toHaveCount(0);
   const schoolClass = page.locator(".lab-data-group").filter({
     has: page.getByRole("heading", { name: "Картка класу" }),
   });
@@ -7089,4 +7110,138 @@ test("personal editor keeps the glass registered and restores a scrolled diary o
     ),
   ).toBe(true);
   expect(errors).toEqual([]);
+});
+
+test("personal editor keeps the panel and footer fixed during slow sync, weekly changes and notes", async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date("2026-10-12T12:00:00Z"));
+  const errors = await login(page, false);
+  await page.waitForLoadState("networkidle");
+  await page.evaluate(() => {
+    window.vTodayAppearance.setLiquidGlass(true);
+    const request = window.fetch;
+    const gate = new Promise((resolve) => (window.releaseEditorRead = resolve));
+    window.fetch = async (url, options) => {
+      if (new URL(url, location.href).pathname === "/api/personal") await gate;
+      return request(url, options);
+    };
+  });
+  const add = page.locator("#view .personal-add"),
+    editor = page.locator("#personal-editor");
+  await add.click();
+  const save = editor.locator(".personal-submit");
+  await expect(editor).toHaveAttribute("data-liquid-filter", /pane|backdrop/);
+  await editor.evaluate(async (d) => {
+    await Promise.all(d.getAnimations().map((a) => a.finished.catch(() => {})));
+    const selectors = [
+      ".personal-header",
+      ".personal-body",
+      ".personal-submit",
+      ".personal-preview",
+    ];
+    window.editorFrames = [];
+    function record() {
+      if (!d.open) return;
+      const frame = [d, ...selectors.map((s) => d.querySelector(s))].flatMap(
+        (n) => {
+          const rect = n.getBoundingClientRect();
+          return [rect.left, rect.top, rect.width, rect.height];
+        },
+      );
+      window.editorFrames.push(frame);
+      window.editorRaf = requestAnimationFrame(record);
+    }
+    record();
+  });
+  await expect(save).toHaveAttribute("aria-busy", "true");
+  await expect(save).toBeDisabled();
+  await expect(editor.locator(".personal-notice")).toBeEmpty();
+  const weekly = editor.locator(".pref-toggle");
+  await weekly.click();
+  await expect(editor.locator("[name=weekly]")).toBeChecked();
+  await page.evaluate(() => window.releaseEditorRead());
+  await expect(save).toBeEnabled();
+  await expect(save).not.toHaveAttribute("aria-busy", "true");
+  await weekly.click();
+  await expect(editor.locator("[name=weekly]")).not.toBeChecked();
+  const stable = await page.evaluate(() =>
+    window.editorFrames.map((f) => f[17]),
+  );
+  expect(Math.max(...stable) - Math.min(...stable)).toBeLessThan(1);
+  await editor.locator("[name=homework]").fill("Завдання ".repeat(90));
+  const notes = editor.locator(".personal-notes-toggle");
+  await notes.click();
+  await editor.locator("[name=notes]").fill("Друга частина");
+  await notes.click();
+  await expect(editor.locator("#personal-notes")).toBeHidden();
+  const deltas = await page.evaluate(() => {
+    cancelAnimationFrame(window.editorRaf);
+    return window.editorFrames[0]
+      .slice(0, 16)
+      .map((v, i) =>
+        Math.max(...window.editorFrames.map((f) => Math.abs(f[i] - v))),
+      );
+  });
+  expect(Math.max(...deltas)).toBeLessThan(1);
+  await editor.locator(".personal-close").click();
+  await editor.getByText("Відкинути зміни").click();
+  await expect(editor).toHaveCount(0);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.evaluate(() => window.vTodayAppearance.setLiquidGlass(false));
+  await add.click();
+  expect(await editor.evaluate((d) => d.getAnimations().length)).toBe(0);
+  await notes.click();
+  await expect(editor.locator("[name=notes]")).toBeVisible();
+  expect(
+    await editor
+      .locator("#personal-notes")
+      .evaluate((n) => n.getAnimations().length),
+  ).toBe(0);
+  await editor.locator(".personal-close").click();
+  await expect(editor).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("calendar, courses and laboratory follow current School Today cards and class selector", async ({
+  page,
+}, info) => {
+  currentCatalogue = true;
+  try {
+    const errors = await login(page, false);
+    const tab = (name) =>
+      page
+        .getByRole("navigation", { name: "Основні розділи" })
+        .getByRole("button", { name })
+        .click();
+    const open = (name) =>
+      page.locator("#view button").filter({ hasText: name }).first().click();
+    await tab("Інше");
+    await open("Календар");
+    await expect(page.locator(".other-month-toolbar")).toBeVisible();
+    await page.getByRole("button", { name: "Наступний місяць" }).click();
+    await capture(page, info, "calendar-api");
+    await page.locator("#back").click();
+    await open("Курси");
+    await page.locator(".course-row").filter({ hasText: "Алгебра" }).click();
+    await expect(page.locator(".course-materials")).toContainText("Розділ 1");
+    await tab("Профіль");
+    await open("Лабораторія");
+    await expect(page.locator(".lab-course-open .lab-access")).toHaveText(
+      "Редагують всі",
+    );
+    await capture(page, info, "course-lab");
+    await open("Мої дані");
+    await expect(page.locator(".lab-empty")).toContainText("Дати недоступні");
+    await capture(page, info, "lab-dates");
+    await page
+      .locator(".lab-workspace button")
+      .filter({ hasText: "Курси" })
+      .first()
+      .click();
+    await expect(page.locator(".lab-course-open")).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally {
+    currentCatalogue = false;
+  }
 });

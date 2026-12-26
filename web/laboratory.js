@@ -1501,11 +1501,13 @@ export async function mountLaboratory(
         ],
       ],
     ]) {
+      const available = fields.filter(([key]) => record?.[key]);
+      if (!available.length) continue;
       const card = el("section", undefined, "lab-data-group"),
         heading = el("header");
       heading.append(icon(glyph), el("h3", title));
       card.append(heading);
-      for (const [key, label, glyph] of fields) {
+      for (const [key, label, glyph] of available) {
         const row = el("div", undefined, "lab-data-row"),
           art = el("span", undefined, "lab-data-icon"),
           text = el("div");
@@ -1526,11 +1528,20 @@ export async function mountLaboratory(
                 ),
             ),
           );
-        if (!record?.[key]) text.classList.add("is-empty");
         row.append(art, text);
         card.append(row);
       }
       pane.append(card);
+    }
+    if (!pane.querySelector(".lab-data-group")) {
+      pane.append(
+        empty(
+          "Дати недоступні",
+          "School Today зараз не надає дат учнівської картки та картки класу.",
+        ),
+      );
+      state("ready", "Дати недоступні.");
+      return;
     }
     state("success", "Власну картку завантажено.");
   }

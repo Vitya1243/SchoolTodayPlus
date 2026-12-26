@@ -1,3 +1,4 @@
+import { courseCards } from "./course-cards.mjs";
 import * as cheerio from "cheerio";
 import { createHash } from "node:crypto";
 import { parseDocument } from "./document.mjs";
@@ -453,6 +454,28 @@ export function parseOther(html, options) {
           ? "empty"
           : undefined,
     };
+  }
+  if (section.id === "courses") {
+    const cards = courseCards($, root);
+    if (cards?.length) {
+      base.groups.push({
+        title: "",
+        headers: ["Курс", "Відомості", "Доступ"],
+        rows: cards.map(({ key, url, label, details, badges }) => ({
+          courseKey: createHash("sha256")
+            .update("course:" + key)
+            .digest("hex"),
+          cells: [
+            fragment(
+              $("<div>").append($("<a>").attr("href", url.href).text(label)),
+            ),
+            fragment($("<div>").text(details.join(" · "))),
+            fragment($("<div>").text(badges.join(" · "))),
+          ],
+        })),
+      });
+      return base;
+    }
   }
   let tables = root.find(
     "#datatable,#lessonTable,table.table-responsive,.card-course table",

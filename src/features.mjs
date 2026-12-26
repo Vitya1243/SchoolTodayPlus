@@ -241,6 +241,7 @@ export class Features {
         id +
         (id === "daybook" ? ":homework-v2" : "") +
         (id === "ebooks" ? ":catalogue-v2" : "") +
+        (id === "courses" ? ":cards-v1" : "") +
         (id === "messages" ? ":messenger-v" + MESSENGER_VERSION : "") +
         (id === "wall"
           ? ":profile-wall-v5"
@@ -296,13 +297,21 @@ export class Features {
             id: $(e).attr("value"),
             name: $(e).text(),
           }));
-          if (
-            !options.length &&
-            $("select#class").length &&
-            source.text.includes("/api/TimetableApi/GetClasses")
-          ) {
-            classes = await this.json(s, "/api/TimetableApi/GetClasses");
-            if (!Array.isArray(classes))
+          if (!options.length && $("select#class").length) {
+            const endpoint = [
+              "/api/CalendarApi/GetClasses",
+              "/api/TimetableApi/GetClasses",
+            ].find((path) => source.text.includes(path));
+            if (endpoint) classes = await this.json(s, endpoint);
+            if (
+              !Array.isArray(classes) ||
+              classes.some(
+                (c) =>
+                  !c ||
+                  !/^-?\d+$/.test(String(c.id)) ||
+                  typeof c.name !== "string",
+              )
+            )
               throw new AppError("calendar-class-schema-unexpected", 502);
           }
           const option =

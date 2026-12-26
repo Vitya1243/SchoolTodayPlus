@@ -52,7 +52,7 @@ test("drag follows downward movement, cancels short pull, and commits sufficient
   try {
     s.pointer("pointerdown", 100, 100);
     s.pointer("pointermove", 100, 150);
-    await wait(25);
+    await new Promise((resolve) => s.w.requestAnimationFrame(resolve));
     assert.ok(s.calls.some((c) => Array.isArray(c) && c[1] === 50));
     await wait(110);
     s.pointer("pointerup", 100, 150);
