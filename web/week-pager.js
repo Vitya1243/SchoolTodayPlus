@@ -11,7 +11,8 @@ export function bindWeekPager(viewport, track, { render, commit }) {
     pageWidth = 0,
     initialized = false,
     writtenOffset = null;
-  let touching = false,
+  let alignUntil = 0,
+    touching = false,
     pointer = false,
     moving = false,
     cancelled = false,
@@ -89,6 +90,9 @@ export function bindWeekPager(viewport, track, { render, commit }) {
     clearTimeout(timer);
     moving = false;
     unwatch();
+    // WebKit can apply a queued snap from the old width even after this
+    // write. Treat it as geometry briefly, unless a new gesture or goTo takes over.
+    alignUntil = performance.now() + 350;
     pageWidth = size;
     writtenOffset = index * size;
     viewport.scrollLeft = writtenOffset;
@@ -132,6 +136,7 @@ export function bindWeekPager(viewport, track, { render, commit }) {
     const target = pages.findIndex((w) => w.date === current) * size;
     if (viewport.isConnected && target >= 0 && size) {
       if (!initialized || changed) {
+        alignUntil = 0;
         // At a native snap this is already the correct offset. No scrollTo,
         // style transition or position write may interrupt in-flight momentum.
         if (Math.abs(viewport.scrollLeft - target) > 1) {
@@ -174,7 +179,14 @@ export function bindWeekPager(viewport, track, { render, commit }) {
       unwatch();
       return;
     }
-    if (!initialized || cancelled || touching || pointer) return;
+    if (
+      !initialized ||
+      cancelled ||
+      touching ||
+      pointer ||
+      performance.now() < alignUntil
+    )
+      return;
     const size = width();
     if (!size || realign(size)) return;
     const index = Math.round(viewport.scrollLeft / size),
@@ -193,6 +205,15 @@ export function bindWeekPager(viewport, track, { render, commit }) {
     "scroll",
     () => {
       if (!initialized || cancelled || !viewport.isConnected) return;
+      if (performance.now() < alignUntil && !touching && !pointer) {
+        if (
+          !realign(width()) &&
+          writtenOffset !== null &&
+          Math.abs(viewport.scrollLeft - writtenOffset) > 1
+        )
+          viewport.scrollLeft = writtenOffset;
+        return;
+      }
       if (
         writtenOffset !== null &&
         !touching &&
@@ -216,6 +237,7 @@ export function bindWeekPager(viewport, track, { render, commit }) {
     "wheel",
     (e) => {
       if (!e.deltaX) return;
+      alignUntil = 0;
       cancelled = false;
       watch();
       schedule();
@@ -226,6 +248,7 @@ export function bindWeekPager(viewport, track, { render, commit }) {
     "touchstart",
     () => {
       touching = true;
+      alignUntil = 0;
       cancelled = false;
       watch();
     },
@@ -245,6 +268,7 @@ export function bindWeekPager(viewport, track, { render, commit }) {
     (e) => {
       if (!e.isPrimary || e.pointerType === "mouse") return;
       pointer = true;
+      alignUntil = 0;
       cancelled = false;
       watch();
     },
@@ -264,6 +288,7 @@ export function bindWeekPager(viewport, track, { render, commit }) {
         size = width();
       if (!initialized || index < 0 || !size || !viewport.isConnected)
         return false;
+      alignUntil = 0;
       cancelled = false;
       watch();
       viewport.scrollTo({ left: index * size, behavior });
@@ -278,11 +303,13 @@ export function bindWeekPager(viewport, track, { render, commit }) {
         clearTimeout(timer);
         unwatch();
         touching = pointer = moving = false;
+        alignUntil = 0;
         cancelled = false;
         initialized = false;
         writtenOffset = null;
       }
       if (cancelled) {
+        alignUntil = 0;
         cancelled = false;
         initialized = false;
       }

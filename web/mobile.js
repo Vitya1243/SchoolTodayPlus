@@ -421,7 +421,7 @@ function renderDaybook(
         "muted personal-hint personal-source-hint",
       ),
     );
-  root.append(list, el("aside", undefined, "day-outline"));
+  root.append(list);
   bindSwipe(list, (direction) => actions.shiftDay(direction));
   updateDaybook(root, model, actions, desired);
   const filters = sourceFilters(model, actions, { exclude: ["WeekDay"] });
@@ -549,31 +549,6 @@ export function updateDaybook(root, model, actions, desired) {
     cards
       .find((card) => card.dataset.lessonKey === selected)
       ?.setAttribute("aria-current", "true");
-  root.querySelector(".day-outline").replaceChildren();
-  root.mountWide = () => {
-    const outline = root.querySelector(".day-outline");
-    if (outline.childElementCount) return;
-    if (cards.length) {
-      outline.append(el("h2", "Розклад дня"));
-      for (const [i, card] of cards.entries()) {
-        const lesson = day.lessons[i];
-        const row = button("", () => actions.lesson(lesson.key), "outline-row");
-        row.append(
-          el("span", lesson.start || String(i + 1), "outline-time"),
-          el("span", lesson.subject),
-        );
-        if (card.querySelector(".lesson-homework"))
-          row.append(el("small", "ДЗ"));
-        row.append(icon("next"));
-        outline.append(row);
-      }
-    }
-  };
-  if (
-    root.isConnected &&
-    document.documentElement.classList.contains("wide-workspace")
-  )
-    root.mountWide();
   if (focusedLesson)
     cards
       .find((card) => card.dataset.lessonKey === focusedLesson)
@@ -968,17 +943,53 @@ function renderPerformance(model, actions, { subject: key } = {}) {
     if (!model.subjects.length)
       master.append(el("p", "Предметів за цей період немає.", "empty-state"));
   }
-  if (!subject) mountSubjects();
-  else {
+  if (!subject) {
+    mountSubjects();
+    // Build the overview only on wide screens, from this exact period.
     root.mountWide = () => {
-      mountSubjects();
-      const selected = master.querySelector("[aria-current]");
-      if (
-        selected &&
-        selected.offsetTop + selected.offsetHeight > master.clientHeight
-      )
-        master.scrollTop = selected.offsetTop - master.clientHeight / 2;
+      if (root.querySelector(".marks-overview")) return;
+      const overview = el("section", undefined, "marks-overview");
+      const marked = model.subjects.filter((s) => s.entries.length);
+      const total = marked.reduce((n, s) => n + s.entries.length, 0);
+      const heading = el("header");
+      heading.append(el("h2", "Огляд успішності"));
+      if (model.periodLabel)
+        heading.append(el("p", model.periodLabel, "muted"));
+      overview.append(heading);
+      const metrics = el("div", undefined, "marks-metrics");
+      for (const [label, value] of [
+        ["Оцінок", total],
+        ["Предметів з оцінками", marked.length],
+        ["Усього предметів", model.subjects.length],
+      ]) {
+        const block = el("div");
+        block.append(el("strong", String(value)), el("span", label));
+        metrics.append(block);
+      }
+      overview.append(metrics);
+      if (marked.length) {
+        overview.append(el("h3", "Оцінки за предметами", "group-title"));
+        const groups = el("div", undefined, "marks-groups");
+        for (const s of marked) {
+          const row = button("", () => actions.subject(s.key), "marks-group");
+          const caption = el("span", s.name);
+          const chips = el("span", undefined, "marks-sample");
+          for (const grade of s.entries.slice(0, 5))
+            chips.append(gradeBadge(grade));
+          if (s.entries.length > 5)
+            chips.append(el("small", "+" + (s.entries.length - 5)));
+          row.append(caption, chips, icon("next"));
+          groups.append(row);
+        }
+        overview.append(groups);
+      } else
+        overview.append(
+          el("p", "За цей період оцінок ще немає.", "empty-state"),
+        );
+      root.append(overview);
     };
+  } else {
+    root.mountWide = mountSubjects;
     const detail = el("div", undefined, "subject-detail");
     root.append(detail);
 

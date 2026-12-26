@@ -89,6 +89,7 @@ export function settingsMenu(actions) {
     for (const [key, symbol, tone, read] of entries) {
       const id = "settings-" + key;
       const row = button("", () => actions.settings(id), "menu-row");
+      row.dataset.paneId = id;
       row.setAttribute("aria-label", settingsTitles[id]);
       const value = el("span", "", "pref-value");
       if (read)
@@ -415,7 +416,9 @@ function observeAppearance() {
     });
     window.addEventListener("vtoday-glass-change", () => {
       document
-        .querySelectorAll('[data-settings="settings-appearance"]')
+        .querySelectorAll(
+          '[data-settings="settings-appearance"],[data-settings="settings"]',
+        )
         .forEach((view) => view.refreshGlass?.());
     });
     appearanceWindows.add(window);
@@ -728,6 +731,20 @@ export function glassToggle() {
   });
   return { glassLabel, glassSwitch, glassStatus };
 }
+function navigationChoices(actions) {
+  return settingChoices(
+    "navigationStyle",
+    "Нижня навігація",
+    navigation,
+    navigationStyle,
+    (v) => {
+      const saved = saveNavigationStyle(v);
+      actions.navigationStyle?.();
+      return saved;
+    },
+    navigationPreview,
+  );
+}
 export function renderSettings(id, actions) {
   observeAppearance();
   const root = el("div", undefined, "settings-view");
@@ -736,6 +753,33 @@ export function renderSettings(id, actions) {
     const menu = settingsMenu(actions);
     root.refreshAppearance = menu.refresh;
     root.append(menu);
+    root.mountWide = () => {
+      if (root.querySelector(".settings-overview")) return;
+      const overview = el("section", undefined, "settings-overview");
+      const theme = themeChoices(),
+        nav = navigationChoices(actions),
+        scale = scaleChoices();
+      const { glassLabel, glassSwitch, glassStatus } = glassToggle();
+      root.refreshGlass = () =>
+        (glassSwitch.checked = window.vTodayAppearance.liquidGlass());
+      overview.append(
+        el("h2", "Швидкі налаштування"),
+        theme.field,
+        nav.field,
+        glassLabel,
+        glassStatus,
+        scale.field,
+        lessonPreview(),
+      );
+      root.refreshAppearance = () => {
+        menu.refresh();
+        theme.refresh();
+        nav.refresh();
+        root.refreshGlass();
+        scale.refresh();
+      };
+      root.append(overview);
+    };
   } else if (id === "settings-push")
     root.append(el("section", undefined, "push-settings"));
   else if (id === "settings-confirmations") {
@@ -767,18 +811,7 @@ export function renderSettings(id, actions) {
     );
   } else if (id === "settings-appearance") {
     const theme = themeChoices();
-    const nav = settingChoices(
-      "navigationStyle",
-      "Нижня навігація",
-      navigation,
-      navigationStyle,
-      (v) => {
-        const saved = saveNavigationStyle(v);
-        actions.navigationStyle?.();
-        return saved;
-      },
-      navigationPreview,
-    );
+    const nav = navigationChoices(actions);
     root.refreshChoices = () => {
       theme.refresh();
       nav.refresh();

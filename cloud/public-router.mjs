@@ -28,6 +28,7 @@ const staticPaths = new Set([
   "/reports.js",
   "/other-availability.js",
   "/experience.js",
+  "/workspace.js",
   "/grade-links.js",
   "/ui.js",
   "/export.js",

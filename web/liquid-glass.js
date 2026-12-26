@@ -493,6 +493,39 @@ function mount(native, mirror, tuning, motion) {
       )
     : null;
 
+  // Decode the second date lens while the centred diary is idle. Read the
+  // resolved CSS gap and actual bevel instead of assuming an iPad model.
+  // A different measured size always gets its own map via the normal path.
+  let preparedWidth;
+  function prepareDiary(node, size, radius, backdrop) {
+    if (
+      preparedWidth === window.innerWidth ||
+      !document.documentElement.matches(".wide-workspace:not(.diary-split)")
+    )
+      return;
+    preparedWidth = window.innerWidth;
+    const prepare = () => {
+      if (
+        stopped ||
+        !node.isConnected ||
+        !document.documentElement.matches(".wide-workspace:not(.diary-split)")
+      )
+        return;
+      const day = node.closest(".daybook-view");
+      if (!day) return;
+      const gap = parseFloat(getComputedStyle(day).columnGap);
+      const width = Math.round(
+        (view.getBoundingClientRect().width - gap) / 2 +
+          size.width -
+          day.getBoundingClientRect().width,
+      );
+      if (width > 0 && width !== size.width)
+        mapFor({ ...size, width }, radius, "diary", backdrop);
+    };
+    if (window.requestIdleCallback) window.requestIdleCallback(prepare);
+    else setTimeout(prepare, 400);
+  }
+
   function mapFor(lens, radius, profile, backdrop) {
     const key = [lens.width, lens.height, radius, profile, backdrop].join("/");
     if (assets.has(key)) return assets.get(key);
@@ -763,7 +796,25 @@ function mount(native, mirror, tuning, motion) {
                   : node.matches(capsuleSelector)
                     ? "capsule"
                     : undefined;
+      // In split view both columns travel together. A lens over just the
+      // uniform canvas has no scene to displace. Keep its native material
+      // and resume sampling immediately if any content crosses the gap.
+      if (
+        box &&
+        profile === "sheet" &&
+        node.hasAttribute("data-docked") &&
+        !pieces.some(
+          ({ clip }) =>
+            clip.right > box.left &&
+            clip.left < box.right &&
+            clip.top < box.bottom &&
+            clip.bottom > box.top,
+        )
+      )
+        continue;
       const asset = mapFor(size, radius, profile, backdrop);
+      if (profile === "diary" && asset.urls)
+        prepareDiary(node, size, radius, backdrop);
       liveAssets.add(asset);
       if (!visible) continue;
       let pane = panes.get(node);

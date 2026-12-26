@@ -181,7 +181,12 @@ export function renderMessenger(
   }
   const switchView = (paint, direction = 1) => {
     paint();
-    if (root.isConnected) motion(root, { direction, kind: "detail" });
+    if (root.isConnected) {
+      const content =
+        document.documentElement.classList.contains("wide-workspace") &&
+        root.querySelector(".chat-picker,.chat-placeholder");
+      motion(content || root, { direction, kind: "detail" });
+    }
   };
   root.localBack = () => {
     if (mode === "contacts") {
@@ -195,19 +200,24 @@ export function renderMessenger(
   };
   const contacts = () => {
     mode = "contacts";
+    const lessonPicker = options.context === "lesson-picker";
+    const side = !lessonPicker && listNodes?.[0];
+    root.classList.toggle("chat-inbox", !!side);
     root.classList.remove("chat-active");
+    const picker = el("section", undefined, "chat-picker");
     const bar = el("div", undefined, "chat-list-heading");
     bar.append(el("h2", "Нове повідомлення"));
-    root.replaceChildren(bar);
+    picker.append(bar);
+    root.replaceChildren(picker);
+    if (side) root.prepend(side);
     const search = el("input");
     search.type = "search";
     search.placeholder = "Ім’я одержувача";
     search.setAttribute("aria-label", "Пошук одержувача");
     const list = el("div", undefined, "other-conversations");
     const entries = recipients(model);
-    const lessonPicker = options.context === "lesson-picker";
     if (lessonPicker)
-      root.append(
+      picker.append(
         el(
           "p",
           "Не вдалося однозначно визначити вчителя. Вибери одержувача зі списку.",
@@ -298,14 +308,15 @@ export function renderMessenger(
         );
     }
     updateTabs();
-    root.append(filterBox(search));
-    if (choices.length > 1) root.append(tabs);
-    root.append(list);
+    picker.append(filterBox(search));
+    if (choices.length > 1) picker.append(tabs);
+    picker.append(list);
     draw();
     root.mount();
   };
   function paintList() {
     mode = "list";
+    root.classList.add("chat-inbox");
     root.classList.remove("chat-active");
     if (listNodes) {
       root.replaceChildren(...listNodes);
@@ -326,7 +337,15 @@ export function renderMessenger(
       ),
     );
     const { filter, list } = conversationList(() => model);
-    root.replaceChildren(bar, filter, list);
+    const side = el("aside", undefined, "chat-rail");
+    side.append(bar, filter, list);
+    const placeholder = el("section", undefined, "chat-placeholder");
+    placeholder.append(
+      icon("message"),
+      el("h2", "Вибери розмову"),
+      el("p", "Відкрий чат зі списку або почни нову розмову."),
+    );
+    root.replaceChildren(side, placeholder);
     listNodes = [...root.childNodes];
     root.mount();
   }
@@ -360,6 +379,7 @@ export function renderMessenger(
           b.setAttribute("aria-current", "true");
           b.disabled = true;
         }
+        b.dataset.thread = item.id;
         const copy = el("span", undefined, "chat-conversation-copy");
         copy.append(el("strong", item.name || item.title));
         copy.append(el("small", item.snippet || "Відкрити розмову", "muted"));
@@ -807,13 +827,22 @@ export function renderMessenger(
     function mountRail() {
       if (
         rail ||
-        !document.documentElement.classList.contains("wide-workspace") ||
-        !live.conversations?.length
+        !document.documentElement.classList.contains("wide-workspace")
       )
         return;
       rail = conversationList(() => live, true);
       const side = el("aside", undefined, "chat-rail");
-      side.append(el("h2", "Розмови"), rail.filter, rail.list);
+      const heading = el("div", undefined, "chat-list-heading");
+      heading.append(
+        el("h2", "Розмови"),
+        chatIcon(
+          "compose",
+          "Нове повідомлення",
+          () => actions.newConversation(),
+          "chat-new-message glass-control",
+        ),
+      );
+      side.append(heading, rail.filter, rail.list);
       root.prepend(side);
       mountAvatars();
     }
@@ -2137,7 +2166,18 @@ export function renderMessenger(
         sendMessage();
       }
     });
-    root.updateComposer = updateSend;
+    root.updateComposer = () => {
+      // Detached threads release blob URLs but keep the local File objects.
+      // Rehydrate previews on return without re-uploading anything.
+      let redraw = false;
+      for (const item of files)
+        if (item.thumbnail && !draftUrls.has(item.thumbnail)) {
+          item.thumbnail = draftUrl(item.file);
+          redraw = true;
+        }
+      if (redraw) drawFiles();
+      updateSend();
+    };
     draw();
     updateSend();
     attach.disabled = !live.composeResourceId;
@@ -2258,6 +2298,16 @@ export function renderMessenger(
     }
     root.mountRefresh = mountRefresh;
   }
+  root.restoreRail = ({ query, offset }) => {
+    const side = root.querySelector(".chat-rail");
+    if (!side) return;
+    const input = side.querySelector("input");
+    if (input.value !== query) {
+      input.value = query;
+      input.dispatchEvent(new Event("input"));
+    }
+    side.querySelector(".other-conversations").scrollTop = offset;
+  };
   root.mount = () => {
     if (!root.isConnected) return;
     root.viewMode = mode;

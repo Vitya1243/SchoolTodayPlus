@@ -100,7 +100,7 @@ export function createLessonSheet(
     get closing() {
       return !!pending;
     },
-    open({ docked = false, resizing = false } = {}) {
+    open({ docked = false, resizing = false, travel = 0 } = {}) {
       const from = dialog.open
         ? win.getComputedStyle(dialog).transform
         : "translateY(100%)";
@@ -121,11 +121,24 @@ export function createLessonSheet(
       animation = dialog.animate(
         docked
           ? [
-              { transform: "translateY(12px)", opacity: 0 },
-              { transform: "translateY(0)", opacity: 1 },
+              {
+                transform: `translateX(${Math.max(travel, 32)}px)`,
+                opacity: 0,
+              },
+              { transform: "translateX(0)", opacity: 1 },
             ]
           : [{ transform: from }, { transform: "translateY(0)" }],
-        { duration: 280, easing: "cubic-bezier(.22,.8,.3,1)", fill: "both" },
+        docked
+          ? {
+              duration: 340,
+              easing: "cubic-bezier(.2,.78,.24,1)",
+              fill: "both",
+            }
+          : {
+              duration: 280,
+              easing: "cubic-bezier(.22,.8,.3,1)",
+              fill: "both",
+            },
       );
       animation.finished
         .then(() => {
@@ -171,10 +184,14 @@ export function createLessonSheet(
           dialog.hasAttribute("data-docked")
             ? [
                 { transform: from, opacity: 1 },
-                { transform: "translateY(12px)", opacity: 0 },
+                { transform: "translateX(36px)", opacity: 0 },
               ]
             : [{ transform: from }, { transform: "translateY(100%)" }],
-          { duration: 280, easing: "cubic-bezier(.4,0,.7,.2)", fill: "both" },
+          {
+            duration: dialog.hasAttribute("data-docked") ? 190 : 280,
+            easing: "cubic-bezier(.4,0,.7,.2)",
+            fill: "both",
+          },
         );
       animation.finished.then(() => finish(token)).catch(() => {});
       return pending;

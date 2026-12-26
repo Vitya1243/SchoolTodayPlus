@@ -329,6 +329,7 @@ export function renderOther(sections, actions) {
       const list = el("div", undefined, "menu-list");
       for (const id of items) {
         const b = button("", () => actions.section(id), "menu-row");
+        b.dataset.paneId = id;
         const symbols = {
           timetable: "clock",
           tasks: "check",

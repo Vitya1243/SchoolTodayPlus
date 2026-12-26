@@ -836,7 +836,9 @@ test.describe("Liquid Glass at high pixel density", () => {
     const scroll = (y) =>
       page.evaluate(
         ({ mobile, y }) => {
-          const port = mobile ? document.body : document.scrollingElement;
+          const port =
+            document.querySelector(".wide-workspace #view .marks-overview") ||
+            (mobile ? document.body : document.scrollingElement);
           if (y !== null) port.scrollTop = y;
           return port.scrollTop;
         },
@@ -861,6 +863,15 @@ test.describe("Liquid Glass at high pixel density", () => {
       );
       await expect(header).toHaveCSS("position", "fixed");
       await expect(header).toHaveCSS("backdrop-filter", "none");
+      const bounded = await page
+        .locator(".wide-workspace #view .marks-overview")
+        .count();
+      await page.locator("#main-content").evaluate((n, bounded) => {
+        n.style.minHeight = bounded ? "" : "230vh";
+        if (bounded)
+          n.querySelector(".marks-overview").lastElementChild.style.minHeight =
+            "230vh";
+      }, bounded);
       const original = await boxes();
       expect(original[1][3]).toBe(44);
       await scroll(0);
@@ -876,14 +887,20 @@ test.describe("Liquid Glass at high pixel density", () => {
       expect((await title.boundingBox()).width).toBeLessThan(panel.width / 2);
       expect(await boxes()).toEqual(original);
       expect(await scroll(null)).toBe(128);
-      expect((await view.boundingBox()).y).toBeCloseTo(start.y - 128, 1);
+      expect((await view.boundingBox()).y).toBeCloseTo(
+        start.y - (bounded ? 0 : 128),
+        1,
+      );
       await page.screenshot({
         path: info.outputPath("section-header-" + i + ".png"),
         scale: "css",
       });
       if (name === "Успішність") {
         await scroll(0);
-        await page.getByRole("button", { name: /Біологія/ }).click();
+        await page
+          .locator(".subject-master")
+          .getByRole("button", { name: /Біологія/ })
+          .click();
         await expect(header.locator("h1")).toHaveText("Біологія");
         await expect(page.locator(".grade-list")).toBeVisible();
         await checkLenses(3);
@@ -2769,7 +2786,22 @@ test.describe("Liquid Glass at high pixel density", () => {
       wide ? "20px" : "0px",
     );
     await expect(sheet).not.toHaveAttribute("data-motion", /.+/);
+    // The dock can sit over a uniform background. Put a real patterned
+    // surface behind it to verify the same live displacement as a modal.
+    if (wide)
+      await page.evaluate(() => {
+        const probe = document.createElement("div");
+        probe.id = "dock-probe";
+        Object.assign(probe.style, {
+          position: "fixed",
+          inset: "10% 10% 60% 60%",
+          background:
+            "repeating-linear-gradient(45deg,#ada 0 6px,#224 6px 12px)",
+        });
+        document.querySelector("#view").append(probe);
+      });
     await assertDisplacement(sheet);
+    if (wide) await page.locator("#dock-probe").evaluate((n) => n.remove());
     await expect(sheet.locator(".lesson-card")).toHaveCSS(
       "background-color",
       "rgba(0, 0, 0, 0)",
@@ -2856,6 +2888,12 @@ test.describe("Liquid Glass at high pixel density", () => {
       probe.id = "header-probe";
       probe.style.cssText =
         "height:160vh;background:repeating-linear-gradient(120deg,#073250 0 7px,#fbb45c 7px 14px)";
+      if (document.documentElement.classList.contains("wide-workspace"))
+        Object.assign(probe.style, {
+          position: "fixed",
+          inset: "0",
+          pointerEvents: "none",
+        });
       document.querySelector("#view").prepend(probe);
       window.scrollTo(0, 120);
     });
@@ -2936,7 +2974,10 @@ test.describe("Liquid Glass at high pixel density", () => {
       window.scrollTo(0, 0);
       document.getElementById("header-probe").remove();
     });
-    await page.getByRole("button", { name: /Алгебра/ }).click();
+    await page
+      .locator(".subject-master")
+      .getByRole("button", { name: /Алгебра/ })
+      .click();
     const grades = page.locator(".grade-list");
     const firstGrade = grades.locator(".grade-entry").first();
     const lastGrade = grades.locator(".grade-entry").last();
@@ -4558,12 +4599,15 @@ test("tab selection retargets immediately and performance keeps marks and histor
   });
   await expect(performance).toHaveAttribute("aria-current", "page");
   await expect(page.locator(".performance-view")).toBeVisible();
-  await expect(page.getByRole("button", { name: /Алгебра/ })).toContainText(
-    "8,25",
-  );
+  await expect(
+    page.locator(".subject-master").getByRole("button", { name: /Алгебра/ }),
+  ).toContainText("8,25");
   await expect(page.getByText(/Повний журнал|Експорт/)).toHaveCount(0);
   await capture(page, info, "performance-subjects");
-  await page.getByRole("button", { name: /Алгебра/ }).click();
+  await page
+    .locator(".subject-master")
+    .getByRole("button", { name: /Алгебра/ })
+    .click();
   await expect(page.locator(".grade-entry")).toHaveCount(6);
   const motion = await page.evaluate(() => window.performanceMotion);
   const tabMotion = motion.find((entry) => entry.cls === "performance-view");
@@ -4867,7 +4911,9 @@ test("recipient picker uses the existing navigation motion and slides its active
     window.recipientMoves = [];
     Element.prototype.animate = function (frames, options) {
       if (
-        (this === messenger && options.duration === 420) ||
+        ((this === messenger ||
+          this.matches(".chat-placeholder,.chat-picker")) &&
+          options.duration === 420) ||
         (this.matches(".other-conversations") && options.duration === 425)
       )
         window.recipientMoves.push(frames[0].transform);
@@ -4903,14 +4949,16 @@ test("recipient picker uses the existing navigation motion and slides its active
   await teachers.click();
   await expect(teachers).toHaveAttribute("aria-pressed", "true");
   await expect(
-    page.getByRole("button", { name: "Марта Приклад" }),
+    page.locator(".chat-picker").getByRole("button", { name: "Марта Приклад" }),
   ).toBeVisible();
   await expect.poll(() => pillAligned(1)).toBe(true);
   await capture(page, info, "recipient-picker-teachers");
   await classmates.click();
   await expect.poll(() => pillAligned(2)).toBe(true);
   await expect(
-    page.getByRole("button", { name: "Богдан Приклад" }),
+    page
+      .locator(".chat-picker")
+      .getByRole("button", { name: "Богдан Приклад" }),
   ).toBeVisible();
   await page.locator("#back").click();
   await expect(create).toBeVisible();
@@ -5114,13 +5162,17 @@ test("modern messenger reconciles server writes without remounting the conversat
     await page.getByRole("button", { name: "Нове повідомлення" }).click();
     await page.getByRole("button", { name: "Вчителі", exact: true }).click();
     await expect(
-      page.getByRole("button", { name: "Марта Приклад" }),
+      page
+        .locator(".chat-picker")
+        .getByRole("button", { name: "Марта Приклад" }),
     ).toBeVisible();
     await page
       .getByRole("button", { name: "Однокласники", exact: true })
       .click();
     await expect(
-      page.getByRole("button", { name: "Богдан Приклад" }),
+      page
+        .locator(".chat-picker")
+        .getByRole("button", { name: "Богдан Приклад" }),
     ).toBeVisible();
     await expect(page.locator(".chat-person .chat-avatar img")).toBeVisible();
     await page.getByRole("button", { name: "Загальні", exact: true }).click();
@@ -5140,7 +5192,9 @@ test("modern messenger reconciles server writes without remounting the conversat
         () => {
           window.inboxReadyOnPop =
             !!document.querySelector(".other-conversation") &&
-            !document.documentElement.classList.contains("chat-screen");
+            !!document.querySelector(
+              ".messenger.chat-inbox:not(:has(.chat-picker))",
+            );
         },
         { once: true },
       );
@@ -6714,8 +6768,16 @@ test("wide workspace follows window size without losing the lesson, grades or ch
       })
       .toBe(true);
   };
-  await sideBySide(lesson.first(), page.locator(".day-outline"));
-  await page.locator(".outline-row").first().press("Enter");
+  await expect(page.locator(".day-outline")).toHaveCount(0);
+  const centered = async () =>
+    expect
+      .poll(async () => {
+        const box = await page.locator("#view > .daybook-view").boundingBox();
+        return Math.abs(box.x * 2 + box.width - page.viewportSize().width);
+      })
+      .toBeLessThan(2);
+  await centered();
+  await lesson.first().press("Enter");
   await expect(detail).toHaveAttribute("data-docked", "");
   await sideBySide(page.locator(".diary-top"), detail);
   await lesson.nth(1).press("Enter");
@@ -6749,7 +6811,7 @@ test("wide workspace follows window size without losing the lesson, grades or ch
   expect(await content.evaluate((node) => node.isConnected)).toBeTruthy();
   await page.keyboard.press("Escape");
   await expect(detail).toBeHidden();
-  await expect(page.locator(".day-outline")).toBeVisible();
+  await centered();
   await lesson.first().press("Enter");
   await expect(detail).toBeVisible();
   await page.locator('.date-button[data-day="2026-10-13"]').click();
@@ -7328,4 +7390,161 @@ test("diary opens the requested school week across terms and returns through a h
   } finally {
     termChange = false;
   }
+});
+
+test("tablet panes retain diary and subject offsets and keep the chat column stable", async ({
+  page,
+}, info) => {
+  test.setTimeout(75000);
+  await page.clock.setFixedTime(new Date("2026-10-12T12:00:00Z"));
+  await page.setViewportSize({ width: 1194, height: 834 });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "platform", { value: "MacIntel" });
+    Object.defineProperty(navigator, "maxTouchPoints", { value: 5 });
+  });
+  await page.route("**/style.*.css", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      body:
+        (await response.text()) +
+        "\n.subject-list,.marks-groups {min-height:1800px}",
+    });
+  });
+  const errors = await login(page, false);
+  const view = page.locator("#view");
+  // Extend just the content, so each scrollport has a measurable range.
+  await view
+    .locator(".lesson-list")
+    .evaluate((n) => (n.style.minHeight = "1800px"));
+  const lessons = view.locator(".lesson-tap");
+  await expect(lessons.first()).toBeVisible();
+  const port = () => page.evaluate(() => document.body.scrollTop);
+  await page.evaluate(() => (document.body.scrollTop = 170));
+  const button = lessons.nth(1);
+  await button.evaluate((b) => b.click());
+  await expect(page.locator("#lesson-sheet[data-docked]")).toBeVisible();
+  await expect.poll(port).toBe(170);
+  await page.locator("#close-lesson").click();
+  await expect(page.locator("html")).not.toHaveClass(/diary-split/);
+  await expect.poll(port).toBe(170);
+  await page.locator("[data-primary=diary]").click();
+  const left = view.locator(".subject-master"),
+    right = view.locator(".marks-overview");
+  await expect(right).toBeVisible();
+  await left.evaluate((n) => (n.scrollTop = 100));
+  await right.evaluate((n) => (n.scrollTop = 192));
+  await expect.poll(port).toBe(0);
+  expect(await right.evaluate((n) => n.scrollTop)).toBe(192);
+  for (const i of [2, 3]) {
+    await left
+      .locator(".subject-row")
+      .nth(i)
+      .evaluate((b) => b.click());
+    await expect(left.locator(".subject-row").nth(i)).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    expect(await left.evaluate((n) => n.scrollTop)).toBe(100);
+    await expect(view.locator(".subject-detail")).toBeVisible();
+  }
+  await page.locator("[data-primary=other]").click();
+  await expect(page.locator(".workspace-week")).toBeVisible();
+  await page.locator(".workspace-week button").nth(1).click();
+  await expect(view.locator(".daybook-view")).toHaveAttribute(
+    "data-day",
+    "2026-10-13",
+  );
+  await page.locator("[data-primary=other]").click();
+  await view.locator("[data-pane-id=messages]").click();
+  await expect(view.locator(".chat-placeholder")).toBeVisible();
+  const rail = view.locator(".chat-rail");
+  await view.evaluate((n) =>
+    Promise.allSettled(
+      n.firstElementChild.getAnimations().map((a) => a.finished),
+    ),
+  );
+  const x = () =>
+    rail.evaluate((n) => [
+      Math.round(n.getBoundingClientRect().left),
+      n.offsetWidth,
+    ]);
+  const pos = await x();
+  await capture(page, info, "inbox");
+  const rows = rail.locator(".other-conversation");
+  await rows.first().click();
+  const input = view.locator(".chat-composer textarea");
+  await input.fill("Тестова чернетка");
+  expect(await x()).toEqual(pos);
+  const file = view.locator("input[type=file]");
+  await file.setInputFiles({
+    name: "photo.jpg",
+    mimeType: "image/jpeg",
+    buffer: chatImage,
+  });
+  const attachment = view.locator(".chat-file-chip");
+  await expect(attachment).toBeVisible();
+  await rows.last().click();
+  await expect(input).toHaveValue("");
+  await expect(attachment).toHaveCount(0);
+  await rows.first().click();
+  await expect(input).toHaveValue("Тестова чернетка");
+  await expect(attachment).toBeVisible();
+  expect(await x()).toEqual(pos);
+  await expect
+    .poll(() => attachment.locator("img").evaluate((n) => n.naturalWidth))
+    .toBeGreaterThan(0);
+  await input.focus();
+  await page.evaluate(() => {
+    Object.defineProperties(visualViewport, {
+      height: { value: innerHeight - 340, configurable: true },
+      offsetTop: { value: 135, configurable: true },
+    });
+    visualViewport.dispatchEvent(new Event("resize"));
+  });
+  await expect(page.locator("html")).toHaveClass(/keyboard-open/);
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const top = visualViewport.offsetTop;
+        const end = top + visualViewport.height;
+        return [
+          ".workspace-sidebar .other-view",
+          "#view .chat-rail",
+          "#view .chat-composer",
+        ].every((selector) => {
+          const b = document.querySelector(selector).getBoundingClientRect();
+          return b.top >= top - 1 && b.bottom <= end + 1 && b.height > 0;
+        });
+      }),
+    )
+    .toBe(true);
+  await page.evaluate(() => {
+    delete visualViewport.height;
+    delete visualViewport.offsetTop;
+    visualViewport.dispatchEvent(new Event("resize"));
+  });
+  await input.blur();
+  await expect(page.locator("html")).not.toHaveClass(/keyboard-open/);
+  await capture(page, info, "thread");
+  await page.setViewportSize({ width: 834, height: 1194 });
+  await expect(page.locator(".workspace-sidebar")).toBeHidden();
+  await expect(rail).toBeVisible();
+  await expect(input).toHaveValue("Тестова чернетка");
+  await page.locator("[data-primary=profile]").click();
+  await view.getByRole("button", { name: "Налаштування SchoolToday+" }).click();
+  await expect(view.locator(".settings-overview")).toBeVisible();
+  await view.locator("[data-pane-id=settings-appearance]").click();
+  const index = page.locator(".workspace-sidebar");
+  await expect(index.locator("[aria-current=page]")).toHaveAttribute(
+    "data-pane-id",
+    "settings-appearance",
+  );
+  await index.locator("[data-pane-id=settings-calendar]").click();
+  await expect(view.locator("[data-settings=settings-calendar]")).toBeVisible();
+  await capture(page, info, "settings-detail");
+  await page.setViewportSize({ width: 520, height: 820 });
+  await expect(index).toHaveCount(0);
+  await expect(view.locator("[data-settings=settings-calendar]")).toBeVisible();
+  expect(errors).toEqual([]);
 });

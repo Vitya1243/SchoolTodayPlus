@@ -8557,14 +8557,14 @@ html.native-page:is(.sheet-open, .personal-open):has(#workspace:not([hidden]))
   --pref-fill: color-mix(in srgb, var(--ink) 6%, var(--surface));
   --pref-accent: color-mix(in srgb, var(--blue) 11%, var(--surface));
 }
-.settings-view
+:is(.settings-view, .settings-index)
   :is(.pref-group, .pref-choices, .accent-picker, .appearance-reset-section) {
   min-width: 0;
   margin: 0 0 18px;
   padding: 0;
   border: 0;
 }
-.settings-view :is(.pref-title, .accent-picker legend) {
+:is(.settings-view, .settings-index) :is(.pref-title, .accent-picker legend) {
   font-size: 13px;
   line-height: 1.3;
   color: var(--muted);
@@ -8572,7 +8572,7 @@ html.native-page:is(.sheet-open, .personal-open):has(#workspace:not([hidden]))
   margin: 0 0 7px;
   padding: 0 10px;
 }
-.settings-view
+:is(.settings-view, .settings-index)
   :is(
     .pref-card,
     .managed-sessions,
@@ -8585,19 +8585,19 @@ html.native-page:is(.sheet-open, .personal-open):has(#workspace:not([hidden]))
   border-radius: 18px;
   box-shadow: 0 1px 4px color-mix(in srgb, var(--ink) 4%, transparent);
 }
-.settings-view .pref-card {
+:is(.settings-view, .settings-index) .pref-card {
   overflow: hidden;
 }
-:root[data-liquid] .settings-view .pref-menu.menu-list,
-:root .settings-view .pref-menu.menu-list {
+:root[data-liquid] :is(.settings-view, .settings-index) .pref-menu.menu-list,
+:root :is(.settings-view, .settings-index) .pref-menu.menu-list {
   background: transparent;
   border: 0;
   box-shadow: none;
   overflow: visible;
   margin: 0;
 }
-.settings-view .menu-row,
-.settings-view .pref-toggle {
+:is(.settings-view, .settings-index) .menu-row,
+:is(.settings-view, .settings-index) .pref-toggle {
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -8610,12 +8610,12 @@ html.native-page:is(.sheet-open, .personal-open):has(#workspace:not([hidden]))
   font-weight: 500;
   cursor: pointer;
 }
-.settings-view .menu-row {
+:is(.settings-view, .settings-index) .menu-row {
   border: 0;
 }
-.settings-view .menu-row + .menu-row,
+:is(.settings-view, .settings-index) .menu-row + .menu-row,
 .pref-card .pref-toggle + .pref-toggle,
-.settings-view .managed-session + .managed-session,
+:is(.settings-view, .settings-index) .managed-session + .managed-session,
 .push-categories .pref-toggle + .pref-toggle {
   border-top: 1px solid var(--divider-row);
 }
@@ -9187,10 +9187,10 @@ html.native-page:is(.sheet-open, .personal-open):has(#workspace:not([hidden]))
   outline-offset: 2px;
 }
 
-.settings-view .pref-menu .pref-group {
+:is(.settings-view, .settings-index) .pref-menu .pref-group {
   margin-bottom: 21px;
 }
-.settings-view .pref-menu .pref-value {
+:is(.settings-view, .settings-index) .pref-menu .pref-value {
   max-width: 40%;
   overflow-wrap: anywhere;
 }
@@ -10118,21 +10118,50 @@ html[data-glass="on"] .intro-star .icon {
   pointer-events: none;
 }
 
-/* One workspace. The media query in app.js also controls dialog modality. */
-.day-outline,
+/* One workspace. The media query in workspace.js also controls dialog modality. */
 .chat-rail,
 .subject-master.wide-only,
+.marks-overview,
+.settings-overview,
+.chat-placeholder,
 .gallery-step {
   display: none;
 }
+.chat-picker,
+.chat-inbox:not(:has(.chat-picker)) .chat-rail {
+  display: contents;
+}
+.chat-inbox:has(.chat-picker) .chat-new-message {
+  display: none;
+}
+.wide-workspace.chat-screen .chat-inbox .chat-picker {
+  display: flex;
+  flex-direction: column;
+  grid-column: 2;
+  gap: 12px;
+  min-height: 0;
+}
+.wide-workspace .chat-picker .other-conversations {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
 .wide-workspace {
-  --workspace-width: 1180px;
+  --workspace-width: 1380px;
   --workspace-gap: clamp(14px, 2vw, 28px);
   --pane-top: calc(env(safe-area-inset-top) + 14px);
   --pane-bottom: calc(env(safe-area-inset-bottom) + 94px);
+  --rail-width: clamp(262px, 30vw, 354px);
+  --side-width: clamp(268px, 31vw, 362px);
+  --index-top: calc(
+    env(safe-area-inset-top) + var(--section-height, 52px) + 6px
+  );
+  --side-space: 0px;
 }
 .wide-workspace .app-shell:has(#workspace:not([hidden])) {
   --shell-width: var(--workspace-width);
+  --shell-border: 0px;
+  border: 0;
+  border-radius: 0;
   margin-top: 0;
 }
 .wide-workspace #navigation[data-style="floating"] {
@@ -10140,6 +10169,7 @@ html[data-glass="on"] .intro-star .icon {
 }
 .wide-workspace #navigation[data-style="regular"] {
   max-width: var(--workspace-width);
+  border-inline: 0;
 }
 .wide-workspace #navigation .bottom-nav button[data-primary] {
   flex-direction: row;
@@ -10148,25 +10178,19 @@ html[data-glass="on"] .intro-star .icon {
 }
 .wide-workspace:not(.chat-screen)
   #view
-  > :is(
-    .other-entry,
-    .settings-view:not([data-settings="settings"]),
-    .answer-screen,
-    .answer-preview
-  ) {
+  > :is(.answer-screen, .answer-preview, .lesson-reader) {
   max-width: 820px;
   margin-inline: auto;
 }
-.wide-workspace #view > .settings-view[data-settings="settings"] {
-  max-width: 900px;
+.wide-workspace #view > .daybook-view {
+  column-gap: var(--workspace-gap);
+  width: min(100%, 754px);
+  margin-inline: auto;
 }
-.wide-workspace #view > .settings-view:not([data-settings="settings"]) {
-  max-width: 700px;
+.wide-workspace.diary-split #view > .daybook-view {
+  width: calc((100% - var(--workspace-gap)) / 2);
+  margin-inline: 0 auto;
 }
-.wide-workspace .daybook-view {
-  width: calc(50% - var(--workspace-gap) / 2);
-}
-.wide-workspace .day-outline:not(:empty),
 #lesson-sheet[data-docked] {
   position: fixed;
   inset: var(--pane-top) auto auto calc(50% + var(--workspace-gap) / 2);
@@ -10178,78 +10202,169 @@ html[data-glass="on"] .intro-star .icon {
   max-height: calc(100dvh - var(--pane-top) - var(--pane-bottom));
   border: 1px solid var(--line);
   border-radius: 20px;
-}
-.wide-workspace .day-outline:not(:empty) {
-  display: block;
-  overflow: auto;
-  background: var(--surface);
-  padding: 6px 16px;
-}
-.wide-workspace:has(#lesson-sheet[open][data-docked]) .day-outline:not(:empty) {
-  display: none;
-}
-#lesson-sheet[data-docked] {
   z-index: 3;
 }
 #lesson-sheet[data-docked] .lesson-panel {
   padding-inline: 0;
 }
-.wide-workspace :is(.day-outline, .chat-rail) h2 {
-  font-size: 19px;
-  letter-spacing: -0.4px;
-  margin: 10px 0 12px;
-}
-.outline-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 50px;
-  width: 100%;
-  border: 0;
-  border-top: 1px solid var(--divider-row);
-  border-radius: 0;
-  background: transparent;
-  text-align: left;
-  color: var(--ink);
-  font-size: 15px;
-  padding: 6px 0;
-}
-.outline-time {
-  font-variant-numeric: tabular-nums;
-  color: var(--muted);
-  font-size: 13px;
-  min-width: 41px;
-}
-.outline-row span:nth-child(2) {
-  flex: 1;
-  overflow-wrap: anywhere;
-}
-.outline-row small {
-  padding: 3px 7px;
-  border-radius: 9px;
-  color: var(--homework-label);
-  background: var(--homework-bg);
-  font-weight: 600;
-}
-.outline-row .icon {
-  width: 16px;
-  color: var(--muted);
-}
 .wide-workspace .lesson-tap[aria-current] {
   border-color: var(--selected-border);
   box-shadow: inset 3px 0 var(--blue);
 }
-.wide-workspace .chat-active:has(> .chat-rail) {
-  grid-template-columns: var(--rail-width) minmax(0, 1fr);
-  column-gap: var(--workspace-gap);
-}
-.wide-workspace .chat-rail {
+
+/* Each column has a single scroll owner. The main pane keeps the standard
+   native page port, except in the bounded marks and message workspaces. */
+.wide-workspace:has(#view > .performance-view)
+  :is(.app-shell, #workspace, #main-content, #view) {
   display: flex;
   flex-direction: column;
-  grid-row: 1 / 3;
-  grid-column: 1;
+  min-height: 0;
+  flex: 1;
+}
+.wide-workspace:has(#view > .performance-view) .app-shell {
+  height: 100dvh;
+  overflow: clip;
+}
+.wide-workspace .performance-view {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: var(--rail-width) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  column-gap: var(--workspace-gap);
+}
+.wide-workspace .performance-view > .read-filters {
+  grid-column: 1/-1;
+  grid-row: 1;
+}
+.wide-workspace
+  .performance-view
+  > :is(.subject-master, .subject-detail, .marks-overview) {
+  display: block;
   min-height: 0;
   min-width: 0;
+  grid-row: 2;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding-block: 4px 18px;
+}
+.wide-workspace .subject-master {
+  grid-column: 1;
+  border-right: 1px solid var(--line);
+  padding-right: calc(var(--workspace-gap) * 0.72);
+}
+.wide-workspace .subject-master .list-caption {
+  margin-top: 4px;
+}
+.wide-workspace .subject-detail,
+.wide-workspace .marks-overview {
+  grid-column: 2;
+}
+.wide-workspace
+  :is(.marks-overview, .settings-overview, .workspace-week, .chat-placeholder)
+  h2 {
+  font-size: clamp(22px, 2.4vw, 31px);
+  letter-spacing: -0.035em;
+  line-height: 1.14;
+  margin: 0 0 8px;
+  color: var(--ink);
+}
+.marks-overview header p,
+.workspace-week p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+.marks-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin-block: 18px 24px;
+}
+.marks-metrics > div {
+  border-radius: 18px;
+  background: var(--surface);
+  padding: 16px 13px;
+  display: grid;
+  gap: 5px;
+  align-content: start;
+  color: var(--muted);
+  font-size: 13px;
+}
+.marks-metrics strong {
+  color: var(--blue);
+  font-size: 29px;
+  font-weight: 650;
+  letter-spacing: -0.04em;
+}
+.marks-metrics > div:first-child {
+  background: var(--mint-soft);
+}
+.marks-metrics > div:first-child strong {
+  color: var(--mint);
+}
+.marks-groups {
+  border-radius: 18px;
+  overflow: hidden;
+  background: var(--surface);
+}
+.marks-group {
+  display: flex;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  border-radius: 0;
+  align-items: center;
+  text-align: left;
+  padding: 14px;
+  gap: 12px;
+  font-weight: 550;
+  font-size: 15px;
+  color: var(--ink);
+}
+.marks-group + .marks-group {
+  border-top: 1px solid var(--divider-row);
+}
+.marks-sample {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.marks-group > .icon,
+.workspace-shortcuts button > .icon:last-child {
+  width: 16px;
+  flex: none;
+  color: var(--muted);
+}
+.marks-group .grade-chip {
+  min-width: 26px;
+  height: 26px;
+  padding: 3px;
+  font-size: 13px;
+}
+.marks-sample small {
+  color: var(--muted);
+}
+
+/* A conversation never changes the track sizing of the conversation list. */
+.wide-workspace.chat-screen .messenger:is(.chat-inbox, .chat-active) {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: var(--rail-width) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 0 var(--workspace-gap);
+}
+.wide-workspace .messenger .chat-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  grid-row: 1/3;
+  grid-column: 1;
+  min-width: 0;
+  min-height: 0;
   padding-right: calc(var(--workspace-gap) * 0.7);
   border-right: 1px solid var(--line);
 }
@@ -10257,51 +10372,256 @@ html[data-glass="on"] .intro-star .icon {
   flex-shrink: 0;
 }
 .wide-workspace .chat-rail .other-conversations {
-  padding-bottom: 4px;
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.wide-workspace .chat-rail .other-conversation {
+  gap: 8px;
+  padding-inline: 9px;
+}
+.wide-workspace .chat-rail .chat-conversation-copy small {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.wide-workspace .chat-rail .other-conversation[aria-busy="true"] {
+  background: var(--mint-soft);
+}
+.wide-workspace.chat-screen
+  #view
+  .messenger
+  > :is(.chat-history, .chat-composer, .chat-placeholder) {
+  grid-column: 2;
+}
+html.wide-workspace[data-liquid].chat-screen .messenger.chat-active {
+  grid-template-rows: minmax(0, 1fr) auto var(--chat-controls-inset);
+}
+html.wide-workspace[data-liquid].chat-screen .chat-inbox {
+  padding-bottom: var(--chat-controls-inset);
+}
+.wide-workspace.chat-screen .chat-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 18px;
+  color: var(--muted);
+}
+.chat-placeholder > .icon {
+  width: 64px;
+  height: 64px;
+  padding: 14px;
+  color: var(--blue);
+  background: var(--selected-bg);
+  border-radius: 22px;
+  margin-bottom: 16px;
+}
+.chat-placeholder p {
+  margin: 0;
+  max-width: 240px;
+}
+.wide-workspace.chat-screen .app-shell:has(.chat-rail) #app-header {
+  padding-left: calc(
+    14px + var(--side-space) + var(--rail-width) + var(--workspace-gap)
+  );
+}
+.wide-workspace.chat-screen .app-shell:has(> #notice:empty) .chat-rail {
+  margin-top: calc(-1 * var(--section-height, 52px));
+}
+.wide-workspace .chat-rail .chat-list-heading {
+  min-height: var(--section-height, 52px);
+  padding-inline: 4px;
 }
 .wide-workspace
-  :is(.chat-rail .other-conversation, .subject-row)[aria-current] {
+  :is(.chat-rail .other-conversation, .subject-row, .menu-row)[aria-current] {
   opacity: 1;
   background: var(--selected-bg);
   color: var(--ink);
   box-shadow: inset 3px 0 var(--blue);
 }
-.wide-workspace .performance-view:has(.subject-detail) {
-  display: grid;
-  grid-template-columns: minmax(270px, 36%) minmax(0, 1fr);
-  column-gap: var(--workspace-gap);
-  align-items: start;
+
+/* Section indices stay outside the detail's scrolling and motion layers. */
+.wide-workspace[data-panes]:not([data-panes="messages"]) {
+  --side-space: calc(var(--side-width) + var(--workspace-gap));
 }
-.wide-workspace .performance-view > :not(.subject-master, .subject-detail) {
-  grid-column: 1/-1;
-}
-.wide-workspace .subject-master.wide-only {
-  display: block;
-  position: sticky;
-  top: calc(var(--pane-top) + 52px);
-  max-height: calc(100dvh - var(--pane-top) - 52px - var(--pane-bottom));
-  overflow: auto;
-}
-.wide-workspace .performance-view:not(:has(.subject-detail)) .subject-list {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+.wide-workspace[data-panes] #main-content {
+  padding-left: calc(14px + var(--side-space));
 }
 .wide-workspace
-  .performance-view:not(:has(.subject-detail))
-  .subject-row:nth-child(odd) {
+  :is(
+    .workspace-sidebar > div,
+    #view > .other-view,
+    #view > [data-settings="settings"] > .pref-menu
+  ) {
+  position: fixed;
+  left: calc(
+    max(0px, (100% - var(--workspace-width))/2) + env(safe-area-inset-left) +
+      14px
+  );
+  top: var(--index-top);
+  width: var(--side-width);
+  bottom: var(--pane-bottom);
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  padding: 0 calc(var(--workspace-gap) * 0.7) 14px 0;
   border-right: 1px solid var(--line);
+  border-radius: 0;
 }
-.wide-workspace .other-view {
-  columns: 2;
-  column-gap: var(--workspace-gap);
+.wide-workspace .workspace-sidebar {
+  display: contents;
 }
-.wide-workspace .other-view > details {
-  break-inside: avoid;
+.wide-workspace[data-panes="messages"] .workspace-sidebar {
+  display: none;
 }
-.wide-workspace .settings-view .pref-menu,
+@media (min-width: 1180px) {
+  .wide-workspace[data-panes="messages"] {
+    --side-width: 256px;
+    --rail-width: 306px;
+    --side-space: calc(var(--side-width) + var(--workspace-gap));
+  }
+  .wide-workspace[data-panes="messages"] .workspace-sidebar {
+    display: contents;
+  }
+  .wide-workspace.chat-screen[data-panes="messages"]
+    #workspace
+    .workspace-sidebar
+    > div {
+    /* The fixed chat shell already follows visualViewport. A second fixed
+       layer can be clipped by Safari when the keyboard pans the document. */
+    position: absolute;
+    top: calc(env(safe-area-inset-top) + 6px);
+    left: calc(14px + env(safe-area-inset-left));
+    bottom: calc(10px + var(--chat-controls-inset));
+  }
+}
+.wide-workspace .other-group .group-title {
+  margin: 14px 6px 8px;
+}
+.wide-workspace .other-group:first-child .group-title {
+  margin-top: 3px;
+}
+.wide-workspace .other-view .menu-row {
+  min-height: 48px;
+  gap: 10px;
+  padding: 9px 12px;
+}
+.wide-workspace #view > .settings-view {
+  max-width: 820px;
+  margin-inline: auto;
+}
+.wide-workspace .workspace-sidebar.settings-index > .pref-menu.menu-list,
+.wide-workspace #view > .settings-view[data-settings="settings"] > .pref-menu {
+  overflow: auto;
+  border-right: 1px solid var(--line);
+  padding-right: calc(var(--workspace-gap) * 0.7);
+}
+.wide-workspace .settings-overview {
+  display: block;
+}
+.wide-workspace .settings-overview h2 {
+  margin-bottom: 22px;
+}
+.wide-workspace .pref-menu .menu-row {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: 2px 11px;
+  padding: 10px;
+  font-size: 14px;
+}
+.wide-workspace .pref-menu .pref-icon {
+  grid-row: 1 / span 2;
+}
+.wide-workspace .pref-menu .menu-row .pref-value {
+  grid-column: 2;
+  max-width: none;
+  text-align: left;
+  margin: 0;
+  font-size: 12px;
+}
+.wide-workspace .pref-menu .menu-row > .icon:last-child {
+  display: none;
+}
+.wide-workspace .pref-menu .pref-name {
+  overflow-wrap: anywhere;
+}
+.workspace-week {
+  padding: clamp(16px, 2vw, 26px);
+  border-radius: 22px;
+  background: var(--surface);
+}
+.workspace-week > div {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 5px;
+  margin-top: 18px;
+}
+.workspace-week button {
+  display: grid;
+  gap: 5px;
+  place-items: center;
+  background: var(--bg);
+  color: var(--ink);
+  border: 0;
+  border-radius: 15px;
+  min-width: 0;
+  padding: 10px 0;
+}
+.workspace-week button[aria-current] {
+  background: var(--primary-bg);
+  color: var(--on-accent);
+}
+.workspace-week strong {
+  font-size: 18px;
+}
+.workspace-shortcuts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.workspace-shortcuts button {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: 10px;
+  border: 0;
+  color: var(--ink);
+  background: var(--surface);
+  min-height: 74px;
+  padding: 12px 15px;
+  border-radius: 18px;
+  font-size: 15px;
+}
+.workspace-shortcuts button > .icon:first-child {
+  color: var(--blue);
+  flex: none;
+}
+.workspace-shortcuts button > .icon:last-child {
+  margin-left: auto;
+}
+@media (max-width: 920px) {
+  .workspace-shortcuts {
+    grid-template-columns: 1fr;
+  }
+  .wide-workspace .marks-group {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 7px;
+  }
+  .wide-workspace .marks-sample {
+    margin-left: 0;
+    grid-row: 2;
+  }
+  .wide-workspace .marks-group > .icon {
+    grid-column: 2;
+    grid-row: 1/3;
+  }
+}
 .wide-workspace .profile-view {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -10347,36 +10667,6 @@ html[data-glass="on"] .intro-star .icon {
 .wide-workspace .gallery-step:first-of-type .icon {
   transform: rotate(180deg);
 }
-.wide-workspace.chat-screen
-  .chat-active:has(> .chat-rail)
-  > :is(.chat-history, .chat-composer) {
-  grid-column: 2;
-}
-
-.wide-workspace .other-group {
-  break-inside: avoid;
-  padding-top: 1px;
-}
-.wide-workspace .other-group .group-title {
-  margin-top: 10px;
-}
-.wide-workspace .other-group + .other-group {
-  padding-top: 10px;
-}
-
-.wide-workspace.chat-screen {
-  --rail-width: clamp(254px, 30vw, 360px);
-}
-.wide-workspace.chat-screen .app-shell:has(.chat-rail) #app-header {
-  padding-left: calc(14px + var(--rail-width) + var(--workspace-gap));
-}
-.wide-workspace.chat-screen .app-shell:has(> #notice:empty) .chat-rail {
-  margin-top: calc(-1 * var(--section-height, 52px));
-}
-.wide-workspace .chat-rail h2 {
-  margin-block: 12px 16px;
-}
-
 /* In landscape keep the interactive orbit alongside its changing caption. */
 @media (min-width: 960px) and (min-height: 540px) and (orientation: landscape) {
   .wide-workspace #onboarding[data-step="0"] .intro-page {

@@ -1,3 +1,4 @@
+import { wide, workspacePanels, splitDiary } from "./workspace.js";
 import { openOnboarding } from "./onboarding.js";
 import { recipientValues, teacherRecipient } from "./recipients.js";
 import {
@@ -216,6 +217,7 @@ const availabilityIds = [
 function refreshOtherMenus() {
   for (const view of memory.views.values()) view.node.refreshAvailability?.();
   $("view")?.firstElementChild?.refreshAvailability?.();
+  panes.refresh();
 }
 function availabilityScope() {
   if (availability.scope !== session?.cacheScope)
@@ -364,6 +366,17 @@ function readTarget(target, refresh = false, { background = false } = {}) {
   return task;
 }
 function pendingView(target) {
+  // Keep the visible pane interactive until the requested destination is ready.
+  // Navigation versions still reject late replies.
+  if (
+    wide.matches &&
+    lastResult &&
+    current &&
+    primaryFor(target) === "other" &&
+    primaryFor(current) === "other"
+  )
+    return;
+  panes.clear();
   saveHistoryPosition();
   stashView();
   closeLessonPanel();
@@ -627,16 +640,27 @@ headerTools.append(bellButton);
 refreshButton.dataset.read = "true";
 const lessonSheet = $("lesson-sheet");
 // Use viewport space, including Split View, rather than a tablet user agent.
-const wide = matchMedia("(min-width: 760px) and (min-height: 540px)");
+const panes = workspacePanels();
 const dockedLesson = () =>
   lessonSheet.open && lessonSheet.hasAttribute("data-docked");
 function syncWorkspaceWidth() {
   document.documentElement.classList.toggle("wide-workspace", wide.matches);
-  if (wide.matches) {
-    const screen = $("view").firstElementChild;
-    screen?.mountWide?.();
-    screen?.querySelector(".messenger")?.mountWide?.();
-  }
+  const screen = $("view").firstElementChild;
+  if (current && screen && lastResult) {
+    const chat = screen.matches(".messenger")
+      ? screen
+      : screen.querySelector(".messenger");
+    if (wide.matches) {
+      screen.mountWide?.();
+      if (chat && chat !== screen) chat.mountWide?.();
+    }
+    panes.mount(current, lastResult.value, screen, actions, session.sections);
+    if (chat) actions.messengerView(chat);
+    if (screen.matches(".daybook-view")) {
+      pinDiaryDates(screen);
+      layoutDaybook(screen);
+    }
+  } else panes.clear();
   if (
     !lessonSheet.open ||
     wide.matches === dockedLesson() ||
@@ -666,13 +690,14 @@ document.addEventListener(
 );
 document.documentElement.classList.toggle("wide-workspace", wide.matches);
 function presentLesson(resizing = false) {
+  const travel = splitDiary(wide.matches, resizing);
   lessonSheet.toggleAttribute("data-docked", wide.matches);
   document.documentElement.classList.toggle("sheet-open", !wide.matches);
   document.documentElement.style.setProperty(
     "--locked-top",
     -panelScroll + "px",
   );
-  lessonMotion.open({ docked: wide.matches, resizing });
+  lessonMotion.open({ docked: wide.matches, resizing, travel });
 }
 const readingPosition = () =>
   lessonSheet.open && !dockedLesson() ? panelScroll : pageOffset();
@@ -716,6 +741,7 @@ const lessonMotion = createLessonSheet(
     attachmentFiles.closeDetail();
     document.documentElement.classList.remove("sheet-open");
     if (!lessonSheet.hasAttribute("data-docked")) restorePage(panelScroll);
+    if (lessonSheet.hasAttribute("data-docked")) splitDiary(false);
     lessonSheet.removeAttribute("data-docked");
     $("view")
       .querySelector(".lesson-tap[aria-current]")
@@ -993,6 +1019,8 @@ function restorePrivacyTransition() {
   } catch {}
 }
 async function showSession({ manualLogin = false } = {}) {
+  if (!session.authenticated || authenticatedScope !== session.cacheScope)
+    panes.clear();
   if (!session.authenticated || authenticatedScope !== session.cacheScope)
     document.getElementById("onboarding")?.close();
   if (!session.authenticated) clearLaboratoryReads(session);
@@ -2181,7 +2209,24 @@ function display(
     if (calendar !== result.value) result = { ...result, value: calendar };
   }
   const previousResult = lastResult;
-  document.documentElement.classList.remove("chat-screen");
+  const oldScreen = $("view").firstElementChild;
+  panes.save();
+  const performancePair =
+    wide.matches &&
+    result.value.kind === "performance" &&
+    previousResult?.value.kind === "performance";
+  const master = performancePair && oldScreen?.querySelector(".subject-master");
+  const subjectOffset = master ? master.scrollTop : null;
+  const messagesPair =
+    wide.matches &&
+    result.value.kind === "messages" &&
+    previousResult?.value.kind === "messages";
+  const rail = messagesPair && oldScreen?.querySelector(".chat-rail");
+  const railState = rail && {
+    query: rail.querySelector("input").value,
+    offset: rail.querySelector(".other-conversations").scrollTop,
+  };
+  if (!messagesPair) document.documentElement.classList.remove("chat-screen");
   $("back").setAttribute("aria-label", "Назад");
   if (
     current?.id === "laboratory" &&
@@ -2321,6 +2366,14 @@ function display(
   if (reuse && !preserveFilters) resetReadFilters(node);
   if (changed) $("view").replaceChildren(node);
   if (wide.matches && changed) node.mountWide?.();
+  panes.mount(current, result.value, node, actions, session.sections);
+  if (subjectOffset !== null && changed) {
+    const next = node.querySelector(".subject-master");
+    if (next) next.scrollTop = subjectOffset;
+  } else if (wide.matches && changed && subject) {
+    const selected = node.querySelector(".subject-master [aria-current]");
+    selected?.scrollIntoView({ block: "nearest", behavior: "instant" });
+  }
   if (reuse)
     maintain(() => {
       for (const image of node.querySelectorAll("img")) image.refreshImage?.();
@@ -2338,6 +2391,7 @@ function display(
     ".messenger,.report-browser,.course-browser",
   );
   localView?.restoreLocalView?.(current.localView);
+  if (railState && changed) localView?.restoreRail?.(railState);
   refreshHomeworkUI(node, actions);
   if (current.id === "laboratory") {
     const scope = session.cacheScope;
@@ -2429,6 +2483,27 @@ function display(
             ? "subjects"
             : "detail");
     if (diary) motion(node.querySelector(".lesson-list"), { direction, kind });
+    else if (performancePair)
+      motion(node.querySelector(".subject-summary,.marks-overview"), {
+        direction,
+        kind: "settle",
+      });
+    else if (messagesPair)
+      motion(
+        node.querySelector(".chat-stream,.chat-placeholder,.chat-picker") ||
+          node,
+        {
+          direction,
+          kind: "settle",
+        },
+      );
+    else if (wide.matches && current.id === "settings")
+      motion(node.querySelector(".settings-overview"), { direction, kind });
+    else if (wide.matches && current.id === "other")
+      motion($("main-content").querySelector(".other-overview"), {
+        direction,
+        kind,
+      });
     else motion(node, { direction, kind });
     if (performanceDetail)
       motion(node.querySelector(".grade-list"), { kind: "marks" });
@@ -2516,6 +2591,8 @@ async function applyFilter(id, values, { edgeDay } = {}) {
       type: "resource",
       id: result.navigationResourceId,
       primary: oldPrimary,
+      parentSection:
+        current.type === "section" ? current.id : current.parentSection,
     };
     if (result.value.kind === "daybook" && oldDay) {
       const oldWeekday = new Date(oldDay + "T12:00:00Z").getUTCDay();
@@ -2730,8 +2807,9 @@ const actions = {
     if (!$("view").contains(node) || lastResult?.value.kind !== "messages")
       return;
     const thread = node.viewMode === "thread";
-    document.documentElement.classList.toggle("chat-screen", thread);
-    syncStatus.hidden = thread;
+    const split = wide.matches && node.classList.contains("chat-inbox");
+    document.documentElement.classList.toggle("chat-screen", thread || split);
+    syncStatus.hidden = thread || split;
     const heading = $("view-title");
     if (thread && node.titleAvatar) {
       heading.replaceChildren(node.titleAvatar, el("span", node.pageTitle));
@@ -2787,6 +2865,13 @@ const actions = {
   canSend: () => !!session?.authenticated && !offline && navigator.onLine,
   otherAvailability: () => availabilityScope().records,
   warmOther: () => warmOther().catch(() => {}),
+  newConversation: () =>
+    navigate({
+      type: "section",
+      id: "messages",
+      primary: "other",
+      localView: "contacts",
+    }).catch(showError),
   conversation: (item, model, sidebar = false) => {
     const target = { type: "resource", id: item.id, primary: "other" };
     if (item.active && lastResult?.value === model)
@@ -2794,7 +2879,15 @@ const actions = {
     // A detail switch replaces the current entry even when pendingView
     // clears lastResult during a network read. Back still returns to the list.
     if (sidebar && current.fromLesson) target.fromLesson = true;
-    navigate(target, { direction: 1, back: sidebar }).catch(showError);
+    const row = [
+      ...$("view").querySelectorAll(".chat-rail [data-thread]"),
+    ].find((n) => n.dataset.thread === item.id);
+    const previous = $("view").querySelector(".chat-rail [aria-busy]");
+    previous?.removeAttribute("aria-busy");
+    row?.setAttribute("aria-busy", "true");
+    navigate(target, { direction: 1, back: sidebar })
+      .catch(showError)
+      .finally(() => row?.removeAttribute("aria-busy"));
   },
   readWallReaction: async (postKey, actionId) => {
     const route = current;
@@ -2892,11 +2985,21 @@ const actions = {
     const index = model.weeks.findIndex((w) => w.value === model.selectedWeek);
     changeDiaryWeek(model.weeks[index + direction], { edgeDay });
   },
+  weekends: () => preferences.showWeekends,
+  openDate: (date) =>
+    openTab(rootTarget("daybook"), { launchDay: date, direction: -1 }),
   onboarding: openOnboarding,
   settings: (id) =>
     navigate(
       { type: "local", id, primary: "profile" },
-      { direction: 1, initialScroll: 0 },
+      {
+        direction: 1,
+        initialScroll: 0,
+        back:
+          wide.matches &&
+          !!settingsTitles[current?.id] &&
+          current.id !== "settings",
+      },
     ).catch(showError),
   personalWeek: (date) => showPersonalWeek(date).catch(showError),
   addPersonal: (date) => editPersonal(null, "create", date),
@@ -2958,13 +3061,23 @@ const actions = {
     );
   },
   section: (id) =>
-    navigate({
-      type: ["other", "laboratory"].includes(id) ? "local" : "section",
-      id,
-      primary: ["daybook", "diary", "profile", "other"].includes(id)
-        ? id
-        : primaryFor(current || { id: "other" }),
-    }).catch(showError),
+    navigate(
+      {
+        type: ["other", "laboratory"].includes(id) ? "local" : "section",
+        id,
+        primary: ["daybook", "diary", "profile", "other"].includes(id)
+          ? id
+          : primaryFor(current || { id: "other" }),
+      },
+      {
+        back:
+          wide.matches &&
+          current &&
+          primaryFor(current) === "other" &&
+          current.id !== "other" &&
+          current.type === "section",
+      },
+    ).catch(showError),
   day: (date) => {
     if (!current || !lastResult) return;
     if (dockedLesson() && current.day !== date) {
@@ -3143,6 +3256,8 @@ const actions = {
   resource: (id) =>
     navigate({
       type: "resource",
+      parentSection:
+        current?.type === "section" ? current.id : current?.parentSection,
       id,
       primary: primaryFor(current || { id: "other" }),
     }).catch(showError),

@@ -1,7 +1,7 @@
-const ENTRY = "/start.1ad94a1700fb141e.js";
+const ENTRY = "/start.fe20c8601339d8ef.js";
 const STYLES = [
   "/themes.221d1ebbe5f32f4a.css",
-  "/style.32fa2666def54608.css",
+  "/style.b66b5bd4192df94a.css",
   "/glass.5502258c0b0fa22e.css",
   "/admin.45560c405a5ca38b.css",
 ];
@@ -29,6 +29,7 @@ const ASSETS = [
   "/reports.js",
   "/other-availability.js",
   "/experience.js",
+  "/workspace.js",
   "/grade-links.js",
   "/ui.js",
   "/export.js",
