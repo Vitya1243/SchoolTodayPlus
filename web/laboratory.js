@@ -1480,6 +1480,7 @@ export async function mountLaboratory(
     help.setAttribute("aria-label", "Про ці дати");
     head.append(el("h2", "Мої дані"), help);
     pane.replaceChildren(head);
+    let missingDates = false;
     for (const [title, glyph, record, fields] of [
       [
         "Учнівська картка",
@@ -1501,13 +1502,11 @@ export async function mountLaboratory(
         ],
       ],
     ]) {
-      const available = fields.filter(([key]) => record?.[key]);
-      if (!available.length) continue;
       const card = el("section", undefined, "lab-data-group"),
         heading = el("header");
       heading.append(icon(glyph), el("h3", title));
       card.append(heading);
-      for (const [key, label, glyph] of available) {
+      for (const [key, label, glyph] of fields) {
         const row = el("div", undefined, "lab-data-row"),
           art = el("span", undefined, "lab-data-icon"),
           text = el("div");
@@ -1528,21 +1527,23 @@ export async function mountLaboratory(
                 ),
             ),
           );
+        if (!record?.[key]) {
+          missingDates = true;
+          text.classList.add("is-empty");
+        }
         row.append(art, text);
         card.append(row);
       }
       pane.append(card);
     }
-    if (!pane.querySelector(".lab-data-group")) {
+    if (missingDates)
       pane.append(
-        empty(
-          "Дати недоступні",
-          "School Today зараз не надає дат учнівської картки та картки класу.",
+        el(
+          "p",
+          "«Не вказано» означає, що School Today не передав дату.",
+          "lab-hint",
         ),
       );
-      state("ready", "Дати недоступні.");
-      return;
-    }
     state("success", "Власну картку завантажено.");
   }
   async function show() {

@@ -79,7 +79,7 @@ const messageForm = `<form id="main-form" method="post" action="/Messages/SendMe
 <button id="btnSave">Надіслати</button>
 <script>const formData = new FormData(); formData.append("files", file); formData.append("audios", blob); formData.append("images", file); const path = "/Messages/SendMessage";</script>`;
 const sourceFiles = new Map();
-let receiptScenario, currentCatalogue;
+let receiptScenario, currentCatalogue, termChange;
 let localVault;
 test.beforeAll(async () => {
   image = await sharp({
@@ -366,6 +366,24 @@ test.beforeAll(async () => {
       }
       if (url.pathname === "/PupilDaybook") {
         const week = url.searchParams.get("WeekDay") || undefined;
+        if (termChange) {
+          const period = url.searchParams.get("SchoolPeriodID") || "2";
+          if (period === "1") return html(daybookFixture(week));
+          return html(
+            daybookFixture()
+              .replace('value="1" selected>І семестр', 'value="1">І семестр')
+              .replace('value="2">ІІ семестр', 'value="2" selected>ІІ семестр')
+              .replace(
+                /<select name="WeekDay">.*?<\/select>/,
+                '<select name="WeekDay"><option value="11.02.2026" selected>2–6 листопада</option></select>',
+              )
+              .replace(
+                /(1[2-6])\.10\.2026/g,
+                (_, d) => String(Number(d) - 10).padStart(2, "0") + ".11.2026",
+              )
+              .replaceAll("Алгебра", "Геометрія"),
+          );
+        }
         if (week === "10.19.2026") await pausedWeek;
         const book = daybookFixture(week, splitHomework);
         return html(
@@ -3838,7 +3856,9 @@ test("My Data renders class dates with the current selector-only roster", async 
   const pupil = page.locator(".lab-data-group").filter({
     has: page.getByRole("heading", { name: "Учнівська картка" }),
   });
-  await expect(pupil).toHaveCount(0);
+  await expect(pupil.locator(".is-empty strong")).toHaveText(
+    Array(3).fill("Не вказано"),
+  );
   const schoolClass = page.locator(".lab-data-group").filter({
     has: page.getByRole("heading", { name: "Картка класу" }),
   });
@@ -6850,6 +6870,14 @@ test("personal editor opens before sync and manages a weekly lesson and dated ho
   await expect(field("title")).toHaveValue("Гра на гітарі");
   await field("start").fill("16:00");
   await expect(field("end")).toHaveValue("16:45");
+  await expect(
+    editor.locator(".personal-times .personal-picker-value"),
+  ).toHaveText(["16:00", "16:45"]);
+  expect(
+    await editor
+      .locator(".personal-picker")
+      .evaluateAll((fields) => fields.map((n) => n.offsetHeight)),
+  ).toEqual([40, 40, 40]);
   await editor.locator(".pref-toggle").click();
   const notes = editor.locator(".personal-notes-toggle");
   await expect(field("notes")).toBeHidden();
@@ -7055,8 +7083,11 @@ test("personal editor keeps the glass registered and restores a scrolled diary o
   await page.evaluate(() => {
     window.originalLens = document.querySelector(".diary-top > .liquid-pane");
     window.personalScale = [];
+    window.personalTravel = [];
     const frame = () => {
       const panel = document.querySelector("#personal-editor");
+      if (panel && !panel.classList.contains("is-closing"))
+        window.personalTravel.push(panel.getBoundingClientRect().top);
       if (panel)
         window.personalScale.push(
           Math.abs(panel.offsetWidth - panel.getBoundingClientRect().width),
@@ -7079,6 +7110,12 @@ test("personal editor keeps the glass registered and restores a scrolled diary o
     editor.locator(".personal-field[data-liquid-light]"),
   ).toHaveCount(0);
   await expect(editor).not.toHaveAttribute("data-liquid-light", "");
+  expect(
+    await page.evaluate(
+      () =>
+        Math.max(...window.personalTravel) - Math.min(...window.personalTravel),
+    ),
+  ).toBeGreaterThan(35);
   const entry = editor.locator("[name=title]");
   await entry.fill("Чернетка");
   await editor.locator(".personal-close").click();
@@ -7230,9 +7267,21 @@ test("calendar, courses and laboratory follow current School Today cards and cla
     await expect(page.locator(".lab-course-open .lab-access")).toHaveText(
       "Редагують всі",
     );
+    await page.evaluate(() => window.vTodayAppearance.setLiquidGlass(true));
+    await expect(page.locator(".lab-course-group")).toHaveCSS(
+      "background-color",
+      "rgba(0, 0, 0, 0)",
+    );
+    await expect(page.locator(".lab-course-group")).toHaveCSS(
+      "box-shadow",
+      "none",
+    );
     await capture(page, info, "course-lab");
     await open("Мої дані");
-    await expect(page.locator(".lab-empty")).toContainText("Дати недоступні");
+    await expect(page.locator(".lab-data-group")).toHaveCount(2);
+    await expect(page.locator(".lab-data-row .is-empty strong")).toHaveText(
+      Array(5).fill("Не вказано"),
+    );
     await capture(page, info, "lab-dates");
     await page
       .locator(".lab-workspace button")
@@ -7243,5 +7292,40 @@ test("calendar, courses and laboratory follow current School Today cards and cla
     expect(errors).toEqual([]);
   } finally {
     currentCatalogue = false;
+  }
+});
+
+test("diary opens the requested school week across terms and returns through a holiday", async ({
+  page,
+}, info) => {
+  termChange = true;
+  try {
+    await page.clock.setFixedTime(new Date("2026-10-20T12:00:00Z"));
+    const errors = await login(page, false);
+    const diary = page.locator("#view .daybook-view");
+    const picker = diary.locator(".week-picker select");
+    const lesson = diary.locator(".lesson-tap h3").first();
+    await expect(lesson).toHaveText("Алгебра");
+    await expect(diary).toHaveAttribute("data-day", "2026-10-20");
+    await expect(picker).toHaveValue("10.19.2026");
+    await diary.locator(".week-control button").first().click();
+    await expect(diary).toHaveAttribute("data-day", "2026-10-13");
+    await expect(lesson).toHaveText("Алгебра");
+    await capture(page, info, "previous-term");
+    await picker.selectOption("11.02.2026");
+    await expect(lesson).toHaveText("Геометрія");
+    await expect(diary).toHaveAttribute("data-day", "2026-11-03");
+    await expect(picker.locator('option[value="2026-10-26"]')).toHaveCount(1);
+    await diary.locator(".week-control button").first().click();
+    await expect(diary.locator(".personal-source-hint")).toBeVisible();
+    await expect(diary.locator(".lesson-tap")).toHaveCount(0);
+    await diary.locator(".week-control button").first().click();
+    await expect(lesson).toHaveText("Алгебра");
+    await expect(picker).toHaveValue("10.19.2026");
+    await page.locator("#refresh").click();
+    await expect(lesson).toHaveText("Алгебра");
+    expect(errors).toEqual([]);
+  } finally {
+    termChange = false;
   }
 });

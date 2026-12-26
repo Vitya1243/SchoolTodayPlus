@@ -332,3 +332,64 @@ test("a shared offline diary read cannot authorize personal changes from cache",
   assert.equal((await reader).revision, 3);
   assert.equal(calls, 1);
 });
+
+test("period discovery keeps week handles local to the verified class, period and account", async () => {
+  const dates = new DiaryWeeks(),
+    first = source(),
+    second = source();
+  const field = second.filters[0].fields.find(
+    (f) => f.name === "SchoolPeriodID",
+  );
+  field.options.forEach((o) => (o.selected = o.value === "2"));
+  second.weeks = [{ value: "01.11.2027", date: "2027-01-11" }];
+  second.selectedWeek = "01.11.2027";
+  dates.indexPeriod(second);
+  const target = await dates.resolvePeriod(
+    second,
+    "2026-10-14",
+    async (data) => {
+      assert.equal(data.values.SchoolPeriodID, "1");
+      return { value: first };
+    },
+  );
+  assert.equal(target.context, weekContext(first));
+  assert.equal(target.contextFilter.values.SchoolPeriodID, "1");
+  assert.equal(target.sourceWeek, "10.12.2026");
+  const combined = dates.calendar(first);
+  assert.equal(combined.weeks.length, 3);
+  assert.equal(combined.weeks.at(-1).otherPeriod, true);
+  assert.equal(
+    dates.knownPeriod(combined, "2027-01-12").sourceWeek,
+    "01.11.2027",
+  );
+  assert.equal(diaryWeekTarget(combined, "2027-01-11").sourceWeek, undefined);
+  assert.equal(
+    (await dates.resolvePeriod(combined, "2027-01-11", assert.fail)).context,
+    weekContext(second),
+  );
+  assert.equal(
+    await dates.resolvePeriod(first, "2026-12-28", assert.fail),
+    undefined,
+  );
+  dates.clear();
+  const boundary = dates.calendar(second);
+  assert.equal(boundary.weeks.filter((w) => !w.personalOnly).length, 1);
+  assert.equal(boundary.weeks[0].date, "2027-01-04");
+  assert.equal(dates.knownPeriod(second, "2026-10-14"), undefined);
+  const wrong = structuredClone(first);
+  wrong.filters[0].fields.find((f) => f.name === "ClassID").options[0].value =
+    "3";
+  await assert.rejects(
+    () =>
+      dates.resolvePeriod(second, "2026-10-14", async () => ({ value: wrong })),
+    { code: "source-week-unexpected" },
+  );
+  assert.equal(
+    await dates.resolvePeriod(second, "2026-10-14", async () => {
+      dates.clear();
+      return { value: first };
+    }),
+    undefined,
+  );
+  assert.equal(dates.periods.size, 0);
+});

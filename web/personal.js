@@ -340,21 +340,12 @@ function personalFields({ form, body, inputs, mode, original, action }) {
     const start = field(times, "start", "Початок", "time"),
       end = field(times, "end", "Кінець", "time");
     start.required = true;
-    // WebKit paints a sample time even when the optional end is empty.
-    const emptyEnd = el("span", "Не задано", "personal-end-empty");
-    emptyEnd.setAttribute("aria-hidden", "true");
-    end.after(emptyEnd);
-    const showEnd = () => {
-      emptyEnd.hidden = !!end.value;
-    };
-    showEnd();
     // Moving the start preserves duration until the end is explicitly edited.
     let previous = start.value,
       follow = mode === "create";
     const minutes = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
     end.addEventListener("input", () => {
       follow = false;
-      showEnd();
     });
     start.addEventListener("input", () => {
       if (!start.value) return;
@@ -369,8 +360,34 @@ function personalFields({ form, body, inputs, mode, original, action }) {
             : "";
       }
       previous = start.value;
-      showEnd();
     });
+    // Keep native pickers, but centre their displayed values independently
+    // of the internal iOS controls and their locale-specific baseline.
+    const dateFormat = new Intl.DateTimeFormat("uk-UA", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      timeZone: "UTC",
+    });
+    for (const input of [day, start, end]) {
+      const holder = el("span", undefined, "personal-picker");
+      const value = el("span", undefined, "personal-picker-value");
+      value.setAttribute("aria-hidden", "true");
+      input.replaceWith(holder);
+      holder.append(input, value);
+      const update = () => {
+        const text =
+          input === day && input.valueAsDate
+            ? dateFormat.format(input.valueAsDate)
+            : input.value;
+        value.textContent = text || (input === end ? "Не задано" : "—");
+        holder.classList.toggle("is-empty", !text);
+      };
+      update();
+      input.addEventListener("input", update);
+      input.addEventListener("change", update);
+      if (input === end) start.addEventListener("input", update);
+    }
     const weekly = settingSwitch("weekly", "Щотижня", original.weekly);
     fields.weekly = weekly.control;
     weekly.row.prepend(settingIcon("refresh", "green"));
@@ -648,31 +665,41 @@ export async function openPersonalEditor({
   let entrance;
   function animate(out) {
     if (reduced.matches) return;
-    const timing = {
-      duration: out ? 215 : 350,
-      easing: out ? "cubic-bezier(.4,0,.8,.45)" : "cubic-bezier(.2,.8,.2,1)",
-      fill: out ? "forwards" : "none",
-    };
     const compact = !matchMedia("(min-width: 600px)").matches;
-    // Keep the optical grid at 1:1 throughout. A single compositor
-    // translation carries the frame, controls and material together.
-    const offset = compact ? "translateY(44px)" : "translateY(22px)";
+    // Apply easing to each segment. Global easing used to run through
+    // almost all travel before WebKit had painted the first glass frames.
+    const offset = compact ? "translateY(34%)" : "translateY(16%)";
     const from = out ? getComputedStyle(dialog).transform : offset;
-    const opacity = out ? getComputedStyle(dialog).opacity : 0;
+    const opacity = out ? getComputedStyle(dialog).opacity : 0.12;
     entrance?.forEach((animation) => animation.cancel());
     const move = dialog.animate(
       out
-        ? [{ transform: from }, { transform: offset }]
+        ? [
+            { transform: from },
+            { transform: compact ? "translateY(44px)" : "translateY(22px)" },
+          ]
         : [
-            { transform: offset },
-            { transform: "translateY(-2px)", offset: 0.76 },
-            { transform: "none" },
+            { transform: offset, easing: "cubic-bezier(.22,.42,.28,1)" },
+            { transform: "translateY(-3px)", offset: 0.76, easing: "ease-out" },
+            { transform: "translateY(0px)" },
           ],
-      timing,
+      out
+        ? {
+            duration: 215,
+            easing: "cubic-bezier(.4,0,.8,.45)",
+            fill: "forwards",
+          }
+        : { duration: 410 },
     );
     const fade = dialog.animate(
       [{ opacity }, { opacity: out ? 0 : 1 }],
-      timing,
+      out
+        ? {
+            duration: 215,
+            easing: "cubic-bezier(.4,0,.8,.45)",
+            fill: "forwards",
+          }
+        : { duration: 205, easing: "ease-out" },
     );
     entrance = [move, fade];
     return fade;

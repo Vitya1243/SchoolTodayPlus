@@ -441,7 +441,12 @@ function warmNeighborSnapshots(result) {
     neighborSnapshots.delete(neighborSnapshots.values().next().value);
   const at = model.weeks.findIndex((w) => w.date === week);
   for (const neighbor of [model.weeks[at - 1], model.weeks[at + 1]]) {
-    if (!neighbor?.date || diaryWeeks.get(context, neighbor.date)) continue;
+    if (
+      !neighbor?.date ||
+      neighbor.otherPeriod ||
+      diaryWeeks.get(context, neighbor.date)
+    )
+      continue;
     getView(scope, diaryWeekKey(context, neighbor.date))
       .then((saved) => {
         if (
@@ -1273,6 +1278,7 @@ async function navigate(
   if (target.week) key += ":week:" + target.week;
   let result;
   let revalidate = false;
+  let fromSnapshot = false;
   let scope = session.cacheScope;
   try {
     if (
@@ -1396,6 +1402,7 @@ async function navigate(
       }
     }
     if (remembered) {
+      fromSnapshot = true;
       result = remembered.result;
       offline = !navigator.onLine || !session.authenticated;
     } else if (target.type === "personal-week") {
@@ -1438,9 +1445,11 @@ async function navigate(
     // not offered by the older template. Never relabel old School Today lessons.
     const week = weekStart(launchDate);
     if (
+      (fromSnapshot || result.stale) &&
       modelWeek(result.value) !== week &&
       !result.value.weeks?.some(
-        (w) => w.date === week && !w.disabled && !w.personalOnly,
+        (w) =>
+          w.date === week && !w.disabled && !w.personalOnly && !w.otherPeriod,
       ) &&
       session.authenticated &&
       !offline &&
@@ -1455,6 +1464,7 @@ async function navigate(
       if (version !== navigationVersion || session.cacheScope !== scope) return;
     }
     diaryTemplate = result.value;
+    diaryWeeks.indexPeriod(result.value);
     if (modelWeek(result.value) === week)
       diaryWeeks.remember(weekContext(result.value), week, result);
     return openDiaryWeek(diaryWeekTarget(result.value, launchDate), {
@@ -1661,15 +1671,25 @@ async function openDiaryWeek(
   if (historyJump) await historyJump.promise;
   if (version !== navigationVersion) return;
   diaryWeeks.cancelQueued();
+  const base = diaryTemplate || lastResult?.value;
+  if (
+    (!target.sourceWeek || target.personalOnly) &&
+    !refresh &&
+    base &&
+    weekContext(base) === target.context
+  )
+    target = diaryWeeks.knownPeriod(base, target.day) || target;
   let result = diaryWeeks.get(target.context, target.week);
-  const template = result?.value || diaryTemplate || lastResult?.value;
+  const template = result?.value || base;
+  const missing = !target.sourceWeek || target.personalOnly;
+  const lookupPeriod = missing && navigator.onLine;
   if (!template?.weeks) throw { code: "source-handle-not-found" };
   const preview = weekPreview(
     template,
     {
       date: target.week,
       value: target.sourceWeek || target.week,
-      personalOnly: target.personalOnly,
+      personalOnly: !lookupPeriod && target.personalOnly,
     },
     peekPersonal(scope),
   );
@@ -1685,7 +1705,7 @@ async function openDiaryWeek(
   stashView();
   closeLessonPanel();
   current = { ...target };
-  const route = current;
+  let route = current;
   if (!result) result = preview;
   display(result, {
     direction,
@@ -1737,6 +1757,52 @@ async function openDiaryWeek(
         showError(e);
         return;
       }
+    }
+  }
+  if (lookupPeriod && !offline && session.authenticated && active()) {
+    // A week absent from the selected semester may be a normal school week.
+    // Only use a WeekDay returned by the matching class and term.
+    try {
+      const found = await diaryWeeks.resolvePeriod(
+        template,
+        target.day,
+        (data) =>
+          diaryWeeks.load("period:" + JSON.stringify(data), async () => {
+            if (session.cacheScope !== scope || !session.authenticated)
+              return null;
+            return api("/api/filters", { method: "POST", data });
+          }),
+        refresh,
+      );
+      if (!active()) return;
+      if (!found) {
+        const personal = weekPreview(
+          template,
+          { date: target.week, value: target.week, personalOnly: true },
+          peekPersonal(scope),
+        );
+        display(personal, { scroll: pageOffset() });
+        updatePersonalInBackground();
+        return;
+      }
+      target = { ...found, day: current.day };
+      current = route = { ...current, ...target };
+      writeHistory();
+      result = diaryWeeks.get(target.context, target.week) || preview;
+      if (result !== preview) {
+        display(withPersonal(result), { scroll: pageOffset() });
+      }
+    } catch (error) {
+      if (!active()) return;
+      display(
+        {
+          ...preview,
+          value: { ...preview.value, weekLoading: false, weekError: true },
+        },
+        { scroll: pageOffset() },
+      );
+      showError(error);
+      return;
     }
   }
   if (
@@ -1869,43 +1935,25 @@ async function showPersonalWeek(date) {
   const start = weekStart(date),
     model =
       lastResult?.value?.kind === "daybook" ? lastResult.value : diaryTemplate;
-  const offered = model?.weeks?.find(
-    (w) => w.date === start && !w.personalOnly,
-  );
+  if (model?.weekFilter && !offline) {
+    return openDiaryWeek(diaryWeekTarget(model, date), {
+      direction: Math.sign(start.localeCompare(modelWeek(model))),
+    });
+  }
   const previousDate = model?.days?.find((d) => d.date)?.date;
   const direction = previousDate
     ? Math.sign(start.localeCompare(weekStart(previousDate)))
     : 0;
-  if (offered && model.weekFilter && !offline) {
-    await applyFilter(model.weekFilter.id, {
-      ...defaultValues(model.weekFilter),
-      WeekDay: offered.value,
-    });
-    if (lastResult?.value.days?.some((d) => d.date === date)) {
-      actions.day(date);
-      return;
-    }
-    await navigate(
-      {
-        type: "personal-week",
-        id: "daybook",
-        primary: "daybook",
-        week: start,
-        day: date,
-      },
-      { direction },
-    );
-  } else
-    await navigate(
-      {
-        type: "personal-week",
-        id: "daybook",
-        primary: "daybook",
-        week: start,
-        day: date,
-      },
-      { direction },
-    );
+  await navigate(
+    {
+      type: "personal-week",
+      id: "daybook",
+      primary: "daybook",
+      week: start,
+      day: date,
+    },
+    { direction },
+  );
 }
 async function editPersonal(lesson, mode = "create", date) {
   if (offline) {
@@ -2128,6 +2176,10 @@ function display(
   const maintenance = [];
   const maintain = (work) =>
     deferMaintenance ? maintenance.push(work) : work();
+  if (result.value.kind === "daybook") {
+    const calendar = diaryWeeks.calendar(result.value);
+    if (calendar !== result.value) result = { ...result, value: calendar };
+  }
   const previousResult = lastResult;
   document.documentElement.classList.remove("chat-screen");
   $("back").setAttribute("aria-label", "Назад");
@@ -3809,13 +3861,14 @@ async function openPush(id) {
         target.week &&
         model?.kind === "daybook" &&
         model.selectedWeek !== target.week &&
-        model.weeks.some((w) => w.value === target.week) &&
         model.weekFilter
-      )
-        await applyFilter(model.weekFilter.id, {
-          ...defaultValues(model.weekFilter),
-          WeekDay: target.week,
-        });
+      ) {
+        const offered = model.weeks.find(
+          (w) => w.value === target.week && !w.disabled,
+        );
+        const day = validDate(target.day) ? target.day : offered?.date;
+        if (day) await openDiaryWeek(diaryWeekTarget(model, day));
+      }
       if (
         target.day &&
         lastResult?.value?.days?.some((d) => d.date === target.day)

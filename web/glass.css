@@ -345,7 +345,7 @@
     .other-record,
     .other-empty,
     .managed-session,
-    .lab-course-group,
+    .lab-course-group > .lab-rows,
     .lab-material-body
   ) {
   background-color: var(--liquid-paper);
