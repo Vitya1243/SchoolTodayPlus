@@ -174,6 +174,13 @@ export function renderMessenger(
       if (observer) observer.observe(badge);
       else badge.loadPhoto?.();
   };
+  // The viewport owns the dock clearance. Keep the list's rounded material
+  // around actual rows only, even when the conversation list is short.
+  function rosterPort(list) {
+    const port = el("div", undefined, "chat-roster-port");
+    port.append(list);
+    return port;
+  }
   function filterBox(search) {
     const box = el("label", undefined, "chat-search");
     box.append(icon("search"), search);
@@ -310,7 +317,7 @@ export function renderMessenger(
     updateTabs();
     picker.append(filterBox(search));
     if (choices.length > 1) picker.append(tabs);
-    picker.append(list);
+    picker.append(rosterPort(list));
     draw();
     root.mount();
   };
@@ -416,7 +423,7 @@ export function renderMessenger(
       mountAvatars();
     });
     draw();
-    return { filter, list, draw };
+    return { filter, list: rosterPort(list), draw };
   }
   function paintThread() {
     mode = "thread";
@@ -2306,7 +2313,7 @@ export function renderMessenger(
       input.value = query;
       input.dispatchEvent(new Event("input"));
     }
-    side.querySelector(".other-conversations").scrollTop = offset;
+    side.querySelector(".chat-roster-port").scrollTop = offset;
   };
   root.mount = () => {
     if (!root.isConnected) return;

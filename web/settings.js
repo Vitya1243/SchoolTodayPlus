@@ -753,33 +753,6 @@ export function renderSettings(id, actions) {
     const menu = settingsMenu(actions);
     root.refreshAppearance = menu.refresh;
     root.append(menu);
-    root.mountWide = () => {
-      if (root.querySelector(".settings-overview")) return;
-      const overview = el("section", undefined, "settings-overview");
-      const theme = themeChoices(),
-        nav = navigationChoices(actions),
-        scale = scaleChoices();
-      const { glassLabel, glassSwitch, glassStatus } = glassToggle();
-      root.refreshGlass = () =>
-        (glassSwitch.checked = window.vTodayAppearance.liquidGlass());
-      overview.append(
-        el("h2", "Швидкі налаштування"),
-        theme.field,
-        nav.field,
-        glassLabel,
-        glassStatus,
-        scale.field,
-        lessonPreview(),
-      );
-      root.refreshAppearance = () => {
-        menu.refresh();
-        theme.refresh();
-        nav.refresh();
-        root.refreshGlass();
-        scale.refresh();
-      };
-      root.append(overview);
-    };
   } else if (id === "settings-push")
     root.append(el("section", undefined, "push-settings"));
   else if (id === "settings-confirmations") {

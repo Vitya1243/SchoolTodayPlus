@@ -1,4 +1,10 @@
-import { wide, workspacePanels, splitDiary } from "./workspace.js";
+import {
+  wide,
+  workspacePanels,
+  splitDiary,
+  tabletStart,
+  standaloneSection,
+} from "./workspace.js";
 import { openOnboarding } from "./onboarding.js";
 import { recipientValues, teacherRecipient } from "./recipients.js";
 import {
@@ -166,7 +172,27 @@ function writeHistory({ push = false, scroll } = {}) {
 }
 function adoptHistoryEntry(entry) {
   visibleEntry = entry;
-  $("back").hidden = !entry.depth || !!current.lesson;
+  updateBack();
+}
+function updateBack() {
+  // A wide selection replaces the right panel. If the window narrows,
+  // expose an exit even when the selection did not push a phone history entry.
+  const grades = lastResult?.value.kind === "performance";
+  const compactDetail =
+    !wide.matches &&
+    ((current.id === "profile" && current.localView) ||
+      (grades && current.subject) ||
+      (current.primary === "other" && current.id !== "other"));
+  const gradesWorkspace =
+    wide.matches && grades && !current.gradeTarget && !current.fromLesson;
+  $("back").hidden =
+    !!current.lesson ||
+    gradesWorkspace ||
+    !(
+      visibleEntry?.depth ||
+      compactDetail ||
+      (current.primary === "other" && standaloneSection(current))
+    );
 }
 function saveHistoryPosition() {
   const entry = appEntry();
@@ -249,9 +275,15 @@ function noteOther(scope, target, result, error = false) {
   }).catch(() => {});
   refreshOtherMenus();
 }
+function otherIndexOpen() {
+  return (
+    current?.id === "other" ||
+    document.documentElement.dataset.panes === "other"
+  );
+}
 async function warmOther() {
   const scope = session?.cacheScope;
-  if (!scope || current?.id !== "other" || availabilityBusy) return;
+  if (!scope || !otherIndexOpen() || availabilityBusy) return;
   availabilityBusy = true;
   try {
     const state = availabilityScope();
@@ -293,7 +325,7 @@ async function warmOther() {
     ) {
       if (
         scope !== session?.cacheScope ||
-        current?.id !== "other" ||
+        !otherIndexOpen() ||
         !navigator.onLine ||
         !session.authenticated
       )
@@ -647,6 +679,24 @@ function syncWorkspaceWidth() {
   document.documentElement.classList.toggle("wide-workspace", wide.matches);
   const screen = $("view").firstElementChild;
   if (current && screen && lastResult) {
+    updateBack();
+    if (
+      wide.matches &&
+      ["settings", "other"].includes(current.id) &&
+      tabletStart(current, session.sections, actions) !== current
+    ) {
+      navigate(current, { back: true }).catch(showError);
+      return;
+    }
+    if (screen.matches(".performance-view"))
+      $("view-title").textContent = wide.matches
+        ? labels.diary
+        : lastResult.value.subjects.find((s) => s.key === current.subject)
+            ?.name || labels.diary;
+    const course = screen.matches(".course-browser")
+      ? screen
+      : screen.querySelector(".course-browser");
+    course?.restoreLocalView?.(current.localView);
     const chat = screen.matches(".messenger")
       ? screen
       : screen.querySelector(".messenger");
@@ -1267,6 +1317,9 @@ async function navigate(
     launchDay: launchDate,
   } = {},
 ) {
+  const requested = target;
+  if (!returnEntry && !target.menuOnly)
+    target = tabletStart(target, session.sections, actions);
   const laboratoryRoot = $("view").querySelector(".lab-workspace");
   if (
     laboratoryRoot?.beforeLeave &&
@@ -1452,6 +1505,13 @@ async function navigate(
     }
   } catch (e) {
     if (version !== navigationVersion) return;
+    if (requested.id === "other" && requested !== target) {
+      // The catalog must still be usable if the default page is unavailable.
+      return navigate(
+        { ...requested, menuOnly: true },
+        { back, reset, direction },
+      );
+    }
     if (!e.network) throw e;
     result = await getView(
       session.cacheScope,
@@ -2224,7 +2284,7 @@ function display(
   const rail = messagesPair && oldScreen?.querySelector(".chat-rail");
   const railState = rail && {
     query: rail.querySelector("input").value,
-    offset: rail.querySelector(".other-conversations").scrollTop,
+    offset: rail.querySelector(".chat-roster-port").scrollTop,
   };
   if (!messagesPair) document.documentElement.classList.remove("chat-screen");
   $("back").setAttribute("aria-label", "Назад");
@@ -2250,6 +2310,7 @@ function display(
     delete route.gradeTarget;
     delete route.lesson;
     delete route.subject;
+    if (route.id === "profile") delete route.localView;
     maintain(() => saveRoute(session.cacheScope, route).catch(() => {}));
   }
   if (
@@ -2291,7 +2352,8 @@ function display(
     (current.context === "answer" || result.value.homeworkAnswer
       ? "Відповідь"
       : null) ||
-    subject?.name ||
+    (!wide.matches && subject?.name) ||
+    (result.value.kind === "performance" && labels.diary) ||
     (current.id === "admin" ? "Адмінпанель" : null) ||
     settingsTitles[current.id] ||
     labels[current.id] ||
@@ -2339,20 +2401,24 @@ function display(
     $("view").firstElementChild?.dataset.showWeekends ===
       String(preferences.showWeekends) &&
     $("view").firstElementChild?.matches(".daybook-view");
-  const node = hydrate
-    ? $("view").firstElementChild
-    : reuse || hydrateSaved
-      ? cached.node
-      : renderMobile(result.value, actions, {
-          ...current,
-          assignmentFiles:
-            current.context === "answer"
-              ? assignmentFiles(current.id)
-              : undefined,
-          session,
-          accountClass,
-          showWeekends: preferences.showWeekends,
-        });
+  const samePeriod =
+    performancePair && result === previousResult && oldScreen?.showSubject;
+  const node = samePeriod
+    ? oldScreen
+    : hydrate
+      ? $("view").firstElementChild
+      : reuse || hydrateSaved
+        ? cached.node
+        : renderMobile(result.value, actions, {
+            ...current,
+            assignmentFiles:
+              current.context === "answer"
+                ? assignmentFiles(current.id)
+                : undefined,
+            session,
+            accountClass,
+            showWeekends: preferences.showWeekends,
+          });
   if (
     hydrate ||
     hydrateSaved ||
@@ -2365,7 +2431,8 @@ function display(
   const changed = $("view").firstElementChild !== node;
   if (reuse && !preserveFilters) resetReadFilters(node);
   if (changed) $("view").replaceChildren(node);
-  if (wide.matches && changed) node.mountWide?.();
+  if (node.showSubject) node.showSubject(current.subject);
+  if (wide.matches && (changed || samePeriod)) node.mountWide?.();
   panes.mount(current, result.value, node, actions, session.sections);
   if (subjectOffset !== null && changed) {
     const next = node.querySelector(".subject-master");
@@ -2388,7 +2455,7 @@ function display(
   node.querySelector(".messenger")?.mount?.();
   if (node.matches(".messenger")) node.mount?.();
   const localView = $("view").querySelector(
-    ".messenger,.report-browser,.course-browser",
+    ".messenger,.report-browser,.course-browser,.profile-view",
   );
   localView?.restoreLocalView?.(current.localView);
   if (railState && changed) localView?.restoreRail?.(railState);
@@ -2465,7 +2532,7 @@ function display(
     : (scroll ?? (reuse || hydrateSaved ? cached.scroll : 0));
   if (!lessonSheet.open && Math.abs(pageOffset() - y) > 0.5) restorePage(y);
   memory.remember(current, node, result, y);
-  if (animate && (changed || (diary && motionKind))) {
+  if (animate && (changed || samePeriod || (diary && motionKind))) {
     const performanceDetail = result.value.kind === "performance" && subject;
     const returningToSubjects =
       result.value.kind === "performance" &&
@@ -2497,13 +2564,6 @@ function display(
           kind: "settle",
         },
       );
-    else if (wide.matches && current.id === "settings")
-      motion(node.querySelector(".settings-overview"), { direction, kind });
-    else if (wide.matches && current.id === "other")
-      motion($("main-content").querySelector(".other-overview"), {
-        direction,
-        kind,
-      });
     else motion(node, { direction, kind });
     if (performanceDetail)
       motion(node.querySelector(".grade-list"), { kind: "marks" });
@@ -2796,11 +2856,25 @@ const actions = {
   },
   localView: (node, view) => {
     if (!current || !$("view").contains(node) || historyJump) return;
+    if (current.localView === view && !node.matches(".course-browser")) return;
+    const split =
+      wide.matches &&
+      (node.matches(".profile-view") ||
+        (node.matches(".course-browser") &&
+          typeof view === "number" &&
+          !current.localView?.resource));
+    if (
+      split &&
+      !current.localView &&
+      node.matches(".profile-view") &&
+      view === "info"
+    )
+      return;
     saveHistoryPosition();
     current = { ...current, localView: view };
     node.restoreLocalView(view, true);
     restorePage(0);
-    writeHistory({ push: true });
+    writeHistory({ push: !split });
   },
   goBack: () => goBack(),
   messengerView: (node) => {
@@ -3040,7 +3114,8 @@ const actions = {
       return;
     }
     if (id === "profile") {
-      if (current?.id !== "profile") openTab(rootTarget(id), { direction });
+      if (current?.id !== "profile" || current?.localView)
+        openTab(rootTarget(id), { direction });
       return;
     }
     if (current && primaryFor(current) === id) {
@@ -3075,7 +3150,9 @@ const actions = {
           current &&
           primaryFor(current) === "other" &&
           current.id !== "other" &&
-          current.type === "section",
+          current.type === "section" &&
+          !standaloneSection({ id }) &&
+          !standaloneSection(current),
       },
     ).catch(showError),
   day: (date) => {
@@ -3179,8 +3256,12 @@ const actions = {
   },
   subject: (subject) =>
     navigate(
-      { ...current, subject, gradeTarget: undefined },
-      { direction: 1, back: wide.matches && !!current.subject },
+      {
+        ...current,
+        subject,
+        gradeTarget: undefined,
+      },
+      { direction: 1, back: wide.matches },
     ).catch(showError),
   grade: (gradeLink) =>
     navigate(rootTarget("diary"), { gradeLink, direction: 1 }).catch(showError),
@@ -3442,6 +3523,14 @@ $("refresh").addEventListener("click", async () => {
     navigate(current, { refresh: true, back: true }).catch(showError);
 });
 function goBack() {
+  if (!historyJump && !buttonBack && !visibleEntry?.depth) {
+    if (lastResult?.value.kind === "performance" && current?.subject)
+      return actions.tab("diary");
+    if (current?.primary === "other" && current.id !== "other")
+      return openTab(rootTarget("other"), { direction: -1 });
+    if (current?.id === "profile" && current.localView)
+      return openTab(rootTarget("profile"), { direction: -1 });
+  }
   if (!historyJump && !buttonBack && visibleEntry?.depth > 0) {
     deferShellReload();
     buttonBack = true;
@@ -3787,7 +3876,7 @@ function restoreHistoryTraversal(event) {
     previous.localView !== entry.target.localView
   ) {
     const node = $("view").querySelector(
-      ".messenger,.report-browser,.course-browser",
+      ".messenger,.report-browser,.course-browser,.profile-view",
     );
     if (node?.restoreLocalView) {
       current = { ...entry.target };

@@ -11,7 +11,7 @@ import {
   numberCourseNames,
   renderOtherSection,
 } from "../web/other.js";
-import { renderMobile } from "../web/mobile.js";
+import { renderMobile, performanceStats } from "../web/mobile.js";
 import { profileFields } from "../web/profile.js";
 import { profileFixture } from "./student-fixtures.mjs";
 
@@ -134,6 +134,18 @@ test("profile contacts preserve offered real entries and message handles, while 
   assert.equal(model.people[0].name, "Вчитель із прикладу");
   assert.equal(model.people[0].description, "Алгебра · Геометрія");
   assert.ok(model.people[0].message.id);
+  const alternate = parseProfileContacts(
+    contactsFixture
+      .replace("media-body", "flex-fill")
+      .replace(
+        "<p>Вчитель із прикладу</p>",
+        "<p><strong>Вчитель із прикладу</strong> · клас</p>",
+      ),
+    options("/ProfileModule/PupilTeachersPartial/123?type=5"),
+  );
+  assert.equal(alternate.people[0].name, model.people[0].name);
+  assert.equal(alternate.people[0].description, model.people[0].description);
+  assert.ok(alternate.people[0].message.id);
   assert.equal(
     parseProfileContacts(
       '<div class="list-group"></div>',
@@ -225,30 +237,23 @@ test("profile keeps identity/settings/admin/logout, replaces the source fallback
     document.body.append(root);
     assert.equal(root.querySelector(".source-fallback"), null);
     assert.equal(root.querySelectorAll(".profile-identity").length, 1);
-    assert.equal(
-      root.querySelector(".profile-details summary").textContent,
-      "Додаткова інформація",
-    );
-    assert.equal(root.querySelectorAll(".source-document").length, 0);
+    const choices = root.querySelectorAll(".account-directory button");
+    assert.equal(choices.length, 3);
+    assert.equal(choices[0].textContent, "Особиста інформація");
     assert.equal(calls.length, 0);
-    const outer = root.querySelector(".profile-details");
-    outer.open = true;
-    outer.dispatchEvent(new window.Event("toggle"));
-    await settle();
+    choices[0].click();
     assert.equal(calls.length, 0);
     assert.doesNotMatch(
       root.textContent,
       /0 \/ 100|Зайва навігація|Інші дані профілю/,
     );
-    const group = root.querySelector(".profile-contact-group");
-    group.open = true;
-    group.dispatchEvent(new window.Event("toggle"));
+    const group = [...choices].find((c) => c.textContent === "Вчителі");
+    group.click();
     await settle();
     assert.equal(calls.filter((c) => c[0] === "read").length, 1);
     assert.equal(root.querySelectorAll(".profile-contact").length, 1);
-    group.open = false;
-    group.open = true;
-    group.dispatchEvent(new window.Event("toggle"));
+    choices[0].click();
+    group.click();
     await settle();
     assert.equal(calls.filter((c) => c[0] === "read").length, 1);
     root.querySelector(".profile-contact-message").click();
@@ -337,3 +342,37 @@ test("photo-free profile keeps identity, fields, own edit action, and initials",
     assert.equal(unrelated.photo, undefined);
     assert.equal(unrelated.avatar, undefined);
   }));
+
+test("statistics use individual 12-point marks, date columns and an unrounded denominator", () => {
+  const stats = performanceStats([
+    {
+      average: "12",
+      entries: [
+        { date: "09.01 пт", column: 3, value: "9,5" },
+        { date: "12.12", column: 2, value: "4" },
+        { value: "н/а" },
+      ],
+    },
+    { entries: [{ value: "11", date: "12.12", column: 2 }] },
+    {
+      entries: [
+        { value: "зарах." },
+        { value: "12 балів" },
+        { value: "0" },
+        { value: "13" },
+      ],
+    },
+  ]);
+  assert.equal(stats.count, 3);
+  assert.equal(stats.marked, 2);
+  assert.equal(stats.average, 24.5 / 3);
+  assert.deepEqual(
+    stats.timeline.map((x) => [x.date, x.average]),
+    [
+      ["12.12", 7.5],
+      ["09.01", 9.5],
+    ],
+  );
+  assert.equal(stats.buckets.get(9.5), 1);
+  assert.equal(performanceStats([]).average, null);
+});

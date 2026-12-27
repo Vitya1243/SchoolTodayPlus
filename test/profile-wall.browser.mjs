@@ -847,13 +847,16 @@ test.describe("Liquid Glass at high pixel density", () => {
     await page
       .locator("#main-content")
       .evaluate((node) => (node.style.minHeight = "230vh"));
+    const wide = await page.locator("html.wide-workspace").count();
     for (const [i, name] of ["Успішність", "Інше", "Профіль"].entries()) {
       await glass(false);
       await tabs.getByRole("button", { name }).click();
-      await expect(header.locator("h1")).toHaveText(name);
+      await expect(header.locator("h1")).toHaveText(
+        wide && i === 1 ? "Стіна класу" : name,
+      );
       await expect(
         header.getByRole("button", {
-          name: i === 1 ? "Сповіщення School Today" : "Оновити дані",
+          name: i === 1 && !wide ? "Сповіщення School Today" : "Оновити дані",
         }),
       ).toBeVisible();
       await header.evaluate((node) =>
@@ -901,22 +904,27 @@ test.describe("Liquid Glass at high pixel density", () => {
           .locator(".subject-master")
           .getByRole("button", { name: /Біологія/ })
           .click();
-        await expect(header.locator("h1")).toHaveText("Біологія");
+        await expect(header.locator("h1")).toHaveText(
+          wide ? "Успішність" : "Біологія",
+        );
         await expect(page.locator(".grade-list")).toBeVisible();
-        await checkLenses(3);
+        await checkLenses(wide ? 2 : 3);
         await page.screenshot({
           path: info.outputPath("biology.png"),
           scale: "css",
         });
         await pull(header.locator("#refresh"));
         await pull(title);
-        await pull(header.locator("#back"));
-        await header.locator("#back").click();
+        if (wide) await page.locator(".marks-home").click();
+        else {
+          await pull(header.locator("#back"));
+          await header.locator("#back").click();
+        }
         await expect(header.locator("h1")).toHaveText(name);
         await checkLenses(2);
         await expect.poll(boxes).toEqual(original);
       }
-      if (name === "Інше") {
+      if (name === "Інше" && !wide) {
         await pull(header.locator(".header-actions button:visible"));
         await header
           .getByRole("button", { name: "Сповіщення School Today" })
@@ -942,7 +950,9 @@ test.describe("Liquid Glass at high pixel density", () => {
     await page
       .getByRole("button", { name: "Налаштування SchoolToday+" })
       .click();
-    await expect(title).toHaveText(/Налаштування SchoolToday/);
+    await expect(title).toHaveText(
+      wide ? /Оформлення/ : /Налаштування SchoolToday/,
+    );
     await expect(header.locator("#refresh")).toBeHidden();
     await checkLenses(2);
     await page.screenshot({
@@ -2079,14 +2089,8 @@ test.describe("Liquid Glass at high pixel density", () => {
     await tabs.getByRole("button", { name: "Профіль" }).click();
     await settingsButton.click();
     const settings = page.locator(".settings-view");
-    await checkLight(
-      settings.locator(".menu-list"),
-      ".menu-row",
-      "settings-menu",
-    );
-    await settings
-      .getByRole("button", { name: "Оформлення", exact: true })
-      .click();
+    await checkLight(page.locator(".pref-menu"), ".menu-row", "settings-menu");
+    await page.getByRole("button", { name: "Оформлення", exact: true }).click();
     await checkLight(
       settings.locator(".liquid-controls-content"),
       ".liquid-control",
@@ -3434,48 +3438,56 @@ test("native Back and the app button share a branch without stacking tabs or wee
   expect(await stack()).toEqual([initialLength, 0]);
   const beforeBack = profileReads;
   await settings.click();
-  await expect(title).toHaveText("Налаштування SchoolToday+");
+
   const appearance = page.getByRole("button", {
     name: "Оформлення",
     exact: true,
   });
-  await page.locator("#view > :first-child").evaluate((node) => {
-    node.style.minHeight = "160vh";
-    window.testScrollPort.scrollTo(0, 85);
-  });
-  const scroll = () => page.evaluate(() => window.testScrollPort.scrollTop);
-  await expect.poll(scroll).toBe(85);
-  await appearance.evaluate((node) => node.click());
-  await expect(title).toHaveText("Оформлення");
-  expect(await stack()).toEqual([initialLength + 2, 2]);
-  await page.evaluate(() => {
-    const replaceState = history.replaceState.bind(history);
-    let replacements = 0;
-    history.replaceState = (...args) => {
-      replacements++;
-      return replaceState(...args);
-    };
-    window.addEventListener(
-      "popstate",
-      () => {
-        window.nativeBackCommit = {
-          title: document.querySelector("#view-title").textContent,
-          scroll: window.testScrollPort.scrollTop,
-          replacements,
-        };
-        history.replaceState = replaceState;
-      },
-      { once: true },
-    );
-  });
-  await page.goBack();
-  await expect(appearance).toBeVisible();
-  await expect.poll(scroll).toBe(85);
-  expect(await page.evaluate(() => window.nativeBackCommit)).toEqual({
-    title: "Налаштування SchoolToday+",
-    scroll: 85,
-    replacements: 0,
-  });
+  if (await page.locator("html.wide-workspace").count()) {
+    await expect(title).toHaveText("Оформлення");
+    await page.locator("[data-pane-id=settings-calendar]").click();
+    await expect(title).toHaveText("Календар щоденника");
+    expect(await stack()).toEqual([initialLength + 1, 1]);
+  } else {
+    await expect(title).toHaveText("Налаштування SchoolToday+");
+    await page.locator("#view > :first-child").evaluate((node) => {
+      node.style.minHeight = "160vh";
+      window.testScrollPort.scrollTo(0, 85);
+    });
+    const scroll = () => page.evaluate(() => window.testScrollPort.scrollTop);
+    await expect.poll(scroll).toBe(85);
+    await appearance.evaluate((node) => node.click());
+    await expect(title).toHaveText("Оформлення");
+    expect(await stack()).toEqual([initialLength + 2, 2]);
+    await page.evaluate(() => {
+      const replaceState = history.replaceState.bind(history);
+      let replacements = 0;
+      history.replaceState = (...args) => {
+        replacements++;
+        return replaceState(...args);
+      };
+      window.addEventListener(
+        "popstate",
+        () => {
+          window.nativeBackCommit = {
+            title: document.querySelector("#view-title").textContent,
+            scroll: window.testScrollPort.scrollTop,
+            replacements,
+          };
+          history.replaceState = replaceState;
+        },
+        { once: true },
+      );
+    });
+    await page.goBack();
+    await expect(appearance).toBeVisible();
+    await expect.poll(scroll).toBe(85);
+    expect(await page.evaluate(() => window.nativeBackCommit)).toEqual({
+      title: "Налаштування SchoolToday+",
+      scroll: 85,
+      replacements: 0,
+    });
+  }
   await expect
     .poll(() =>
       page.evaluate(
@@ -4620,7 +4632,9 @@ test("tab selection retargets immediately and performance keeps marks and histor
   ]);
   await expect(page.getByText("Нова навчальна тема")).toBeVisible();
   await capture(page, info, "performance-marks");
-  await page.goBack();
+  if (await page.locator(".marks-home").isVisible())
+    await page.locator(".marks-home").click();
+  else await page.goBack();
   await expect(page.locator(".subject-list")).toBeVisible();
   await tabs.getByRole("button", { name: "Щоденник" }).press("Enter");
   await expect(page.locator(".lesson-list")).toBeVisible();
@@ -5914,11 +5928,14 @@ test("settings choices, scoped cache, device details and local homework light", 
   await page.locator("#close-lesson").click();
   const open = (name) =>
     page.getByRole("button", { name, exact: true }).click();
-  const back = () => page.locator("#back").click();
+  const back = async () => {
+    if (!(await page.locator("html.wide-workspace").count()))
+      await page.locator("#back").click();
+  };
   await open("Профіль");
   await open("Налаштування SchoolToday+");
   const view = page.locator(".settings-view");
-  await expect(view.locator(".pref-icon")).toHaveCount(7);
+  await expect(page.locator(".pref-menu .pref-icon")).toHaveCount(7);
   await capture(page, info, "preferences");
   await open("Оформлення");
   await expect(view.locator("select")).toHaveCount(0);
@@ -6056,7 +6073,9 @@ test("settings choices, scoped cache, device details and local homework light", 
   );
   await capture(page, info, "appearance-new");
   await back();
-  await expect(view.locator(".menu-row").first()).toContainText("Темна");
+  await expect(page.locator(".pref-menu .menu-row").first()).toContainText(
+    "Темна",
+  );
   await open("Календар щоденника");
   const preview = view.locator(".pref-example h3");
   await view.getByRole("radio", { name: "70%" }).check();
@@ -6092,7 +6111,9 @@ test("settings choices, scoped cache, device details and local homework light", 
   await expect(weekends).not.toBeChecked();
   await capture(page, info, "calendar-new");
   await back();
-  await expect(view.locator(".menu-row").nth(1)).toContainText("110%");
+  await expect(page.locator(".pref-menu .menu-row").nth(1)).toContainText(
+    "110%",
+  );
   await open("Активні сеанси");
   const session = view.locator(".managed-session").last();
   await session.locator("summary").click();
@@ -6223,7 +6244,9 @@ test("push categories save immediately, recover on failure and keep a subscripti
     "",
   );
   await page.evaluate(() => (window.delayRefresh = true));
-  await page.locator("#back").click();
+  if (await page.locator("html.wide-workspace").count())
+    await page.locator("[data-pane-id=settings-calendar]").click();
+  else await page.locator("#back").click();
   await page
     .getByRole("button", { name: "Push-сповіщення", exact: true })
     .click();
@@ -6394,10 +6417,13 @@ test("new settings menu visits start at the top, retained pages keep their posit
     window.dispatchEvent(new Event("vtoday-appearance-change")),
   );
   expect(await scrolled()).toBe(start);
-  await page.locator("#back").click();
+  if (await page.locator("html.wide-workspace").count())
+    await open("Календар щоденника");
+  else await page.locator("#back").click();
   await open("Оформлення");
   await expect.poll(scrolled).toBe(0);
-  await page.locator("#back").click();
+  if (!(await page.locator("html.wide-workspace").count()))
+    await page.locator("#back").click();
   await open("Активні сеанси");
   await expect.poll(() => headers.at(-1)).toBe("pwa-ipad");
 });
@@ -6787,14 +6813,17 @@ test("wide workspace follows window size without losing the lesson, grades or ch
   );
   await capture(page, info, "portrait-lesson");
   const content = await detail.locator(".lesson-card").elementHandle();
-  const date = page.locator('.date-button[aria-pressed="true"]');
+  const date = page.locator(
+    '#view .week-viewport .date-button[aria-pressed="true"]',
+  );
   const selected = await date.getAttribute("data-day");
   for (const width of [1194, 820]) {
     await page.setViewportSize({ width, height: 900 });
     await expect
       .poll(() =>
         date.evaluate((btn) => {
-          const box = btn.closest(".week-viewport").getBoundingClientRect();
+          const box = btn.closest(".week-viewport")?.getBoundingClientRect();
+          if (!box) return false;
           const day = btn.getBoundingClientRect();
           return day.left >= box.left - 1 && day.right <= box.right + 1;
         }),
@@ -7316,12 +7345,14 @@ test("calendar, courses and laboratory follow current School Today cards and cla
     const open = (name) =>
       page.locator("#view button").filter({ hasText: name }).first().click();
     await tab("Інше");
-    await open("Календар");
+    const split = await page.locator("html.wide-workspace").count();
+    if (!split) await open("Календар");
     await expect(page.locator(".other-month-toolbar")).toBeVisible();
     await page.getByRole("button", { name: "Наступний місяць" }).click();
     await capture(page, info, "calendar-api");
-    await page.locator("#back").click();
-    await open("Курси");
+    if (!split) await page.locator("#back").click();
+    await page.locator("[data-pane-id=courses]").click();
+    await expect(page.locator(".workspace-sidebar")).toHaveCount(0);
     await page.locator(".course-row").filter({ hasText: "Алгебра" }).click();
     await expect(page.locator(".course-materials")).toContainText("Розділ 1");
     await tab("Профіль");
@@ -7432,6 +7463,40 @@ test("tablet panes retain diary and subject offsets and keep the chat column sta
   const left = view.locator(".subject-master"),
     right = view.locator(".marks-overview");
   await expect(right).toBeVisible();
+  await expect(left.locator(".marks-home")).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
+  const master = await left.elementHandle();
+  for (const pane of [left, right])
+    expect(
+      await pane.evaluate((n) =>
+        Math.abs(n.getBoundingClientRect().bottom - innerHeight),
+      ),
+    ).toBeLessThan(2);
+  await expect(right.locator(".marks-metrics strong")).toHaveText([
+    "10,5",
+    "24",
+    "4",
+  ]);
+  await capture(page, info, "statistics");
+  const scrub = right.locator(".trend-plot input");
+  await scrub.press("Home");
+  await expect(scrub).toHaveValue("0");
+  await expect(right.locator("output")).toHaveText(
+    (await right.locator(".trend-dates span").first().innerText()) + " · 11",
+  );
+  await right.evaluate((n) => (n.scrollTop = n.scrollHeight));
+  expect(
+    await right
+      .locator(".marks-group")
+      .last()
+      .evaluate(
+        (row) =>
+          row.getBoundingClientRect().bottom <=
+          document.getElementById("navigation").getBoundingClientRect().top,
+      ),
+  ).toBe(true);
   await left.evaluate((n) => (n.scrollTop = 100));
   await right.evaluate((n) => (n.scrollTop = 192));
   await expect.poll(port).toBe(0);
@@ -7446,17 +7511,20 @@ test("tablet panes retain diary and subject offsets and keep the chat column sta
       "true",
     );
     expect(await left.evaluate((n) => n.scrollTop)).toBe(100);
+    expect(await master.evaluate((n) => n.isConnected)).toBe(true);
+    await expect(page.locator("#view-title")).toHaveText("Успішність");
+    await expect(page.locator("#back")).toBeHidden();
     await expect(view.locator(".subject-detail")).toBeVisible();
   }
+  await left.locator(".marks-home").click();
+  await expect(right).toBeVisible();
   await page.locator("[data-primary=other]").click();
-  await expect(page.locator(".workspace-week")).toBeVisible();
-  await page.locator(".workspace-week button").nth(1).click();
-  await expect(view.locator(".daybook-view")).toHaveAttribute(
-    "data-day",
-    "2026-10-13",
-  );
-  await page.locator("[data-primary=other]").click();
-  await view.locator("[data-pane-id=messages]").click();
+  await expect(
+    page.locator(".workspace-sidebar [aria-current=page]"),
+  ).toBeVisible();
+  await expect(page.locator(".workspace-week")).toHaveCount(0);
+  await page.locator("[data-pane-id=messages]").click();
+  await expect(page.locator(".workspace-sidebar")).toHaveCount(0);
   await expect(view.locator(".chat-placeholder")).toBeVisible();
   const rail = view.locator(".chat-rail");
   await view.evaluate((n) =>
@@ -7508,14 +7576,12 @@ test("tablet panes retain diary and subject offsets and keep the chat column sta
       page.evaluate(() => {
         const top = visualViewport.offsetTop;
         const end = top + visualViewport.height;
-        return [
-          ".workspace-sidebar .other-view",
-          "#view .chat-rail",
-          "#view .chat-composer",
-        ].every((selector) => {
-          const b = document.querySelector(selector).getBoundingClientRect();
-          return b.top >= top - 1 && b.bottom <= end + 1 && b.height > 0;
-        });
+        return ["#view .chat-rail", "#view .chat-composer"].every(
+          (selector) => {
+            const b = document.querySelector(selector).getBoundingClientRect();
+            return b.top >= top - 1 && b.bottom <= end + 1 && b.height > 0;
+          },
+        );
       }),
     )
     .toBe(true);
@@ -7533,8 +7599,9 @@ test("tablet panes retain diary and subject offsets and keep the chat column sta
   await expect(input).toHaveValue("Тестова чернетка");
   await page.locator("[data-primary=profile]").click();
   await view.getByRole("button", { name: "Налаштування SchoolToday+" }).click();
-  await expect(view.locator(".settings-overview")).toBeVisible();
-  await view.locator("[data-pane-id=settings-appearance]").click();
+  await expect(
+    view.locator("[data-settings=settings-appearance]"),
+  ).toBeVisible();
   const index = page.locator(".workspace-sidebar");
   await expect(index.locator("[aria-current=page]")).toHaveAttribute(
     "data-pane-id",
@@ -7546,5 +7613,45 @@ test("tablet panes retain diary and subject offsets and keep the chat column sta
   await page.setViewportSize({ width: 520, height: 820 });
   await expect(index).toHaveCount(0);
   await expect(view.locator("[data-settings=settings-calendar]")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("profile directory keeps identity, session and contact pages across breakpoints", async ({
+  page,
+}, info) => {
+  const errors = await login(page, false);
+  await page.locator("[data-primary=profile]").click();
+  const profile = page.locator(".profile-view");
+  const index = profile.locator(".account-index");
+  await expect(index).toBeVisible();
+  await capture(page, info, "identity");
+  await index.getByRole("button", { name: "Вчителі", exact: true }).click();
+  await expect(profile.locator(".profile-contact")).toContainText("Геометрія");
+  await capture(page, info, "directory");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(index).toBeHidden();
+  await page.locator("#back").click();
+  await expect(index).toBeVisible();
+  await index
+    .getByRole("button", { name: "Однокласники", exact: true })
+    .click();
+  await expect(profile.locator(".profile-contact")).toBeVisible();
+  await page.setViewportSize({ width: 834, height: 1108 });
+  await expect(index).toBeVisible();
+  await expect(profile.locator(".profile-contact")).toBeVisible();
+  await index.locator(".account-directory button").first().click();
+  await expect(profile.getByText("Збереження сесії")).toBeVisible();
+  const settings = index.getByRole("button", {
+    name: "Налаштування SchoolToday+",
+  });
+  await settings.click();
+  await expect(page.locator(".accent-choices").first()).toBeVisible();
+  const menu = await page.locator(".workspace-sidebar").elementHandle();
+  await page.locator("[data-pane-id=settings-calendar]").click();
+  await expect(page.locator("[data-settings=settings-calendar]")).toBeVisible();
+  expect(await menu.evaluate((n) => n.isConnected)).toBe(true);
+  await page.locator("#back").click();
+  await settings.click();
+  await expect(page.locator("[data-settings=settings-calendar]")).toBeVisible();
   expect(errors).toEqual([]);
 });

@@ -362,6 +362,7 @@ export function parsePerformance(html, options) {
               value,
               label,
               type,
+              column: index,
               date: headers[index] ? text($(headers[index])) : "",
               topic: String(detail.topic || ""),
               comment: typeof mark.comment === "string" ? mark.comment : "",
@@ -544,13 +545,13 @@ export function parseProfileContacts(html, options) {
     .toArray()
     .flatMap((e) => {
       const item = $(e);
-      const body = item.find(".media-body").first();
-      const name = text(body.children("p").first());
+      const body = item.find(".media-body,.flex-fill").first();
+      const name =
+        text(body.children("p").first().find("strong").first()) ||
+        text(body.children("p").first());
       // The wall's lesson cards omit portraits. The same authenticated teacher
       // list can expose names and portraits in either native contact layout.
-      const personName =
-        name || text(item.find(".flex-fill > p strong").first());
-      if ((isTeacherList || isClassmateList) && personName) {
+      if ((isTeacherList || isClassmateList) && name) {
         const src = item
           .find(".align-self-start img.circle[src],img.thumb64[src]")
           .first()
@@ -568,7 +569,7 @@ export function parseProfileContacts(html, options) {
             };
           } catch {}
         (isTeacherList ? teacherPhotos : classmatePhotos).push({
-          name: personName,
+          name,
           avatar,
         });
       }

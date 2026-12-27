@@ -1,4 +1,4 @@
-import { el, button, icon } from "./ui.js";
+import { el, button, icon, initials } from "./ui.js";
 import { motion } from "./experience.js";
 
 const normalized = (value) =>
@@ -66,7 +66,9 @@ export function renderProfileContacts(model, actions, { title = true } = {}) {
     row.setAttribute("role", "listitem");
     copy.append(el("strong", person.name));
     if (person.description) copy.append(el("p", person.description, "muted"));
-    row.append(copy);
+    const portrait = el("span", initials(person.name), "contact-monogram");
+    portrait.setAttribute("aria-hidden", "true");
+    row.append(portrait, copy);
     if (person.message?.id) {
       const write = button(
         "",
@@ -83,29 +85,133 @@ export function renderProfileContacts(model, actions, { title = true } = {}) {
   return root;
 }
 
-export function profileInformation(model, actions, { accountClass } = {}) {
-  const fields = profileFields(model, accountClass),
-    modules = model.information || [];
-  if (!fields.length && !modules.length) return null;
-  const root = el("div", undefined, "profile-information");
-  if (fields.length) {
-    const list = el("dl", undefined, "profile-info-fields");
-    for (const field of fields) {
-      const row = el("div");
-      row.append(el("dt", field.label), el("dd", field.value));
-      list.append(row);
-    }
-    root.append(list);
+function profileRow(label, glyph, handler, tone = "blue") {
+  const row = button("", handler, "menu-row profile-row");
+  const symbol = el("span", undefined, "account-symbol");
+  symbol.dataset.tone = tone;
+  symbol.append(icon(glyph));
+  row.append(symbol, el("span", label), icon("next"));
+  return row;
+}
+
+export function renderProfile(model, actions, { session, accountClass } = {}) {
+  const root = el("div", undefined, "profile-view");
+  const master = el("div", undefined, "account-index");
+  const detail = el("section", undefined, "account-detail");
+  const card = el("section", undefined, "profile-identity");
+  const photo = profilePhotoControls(root, model, actions);
+  const avatar = el("span", initials(model.name), "avatar avatar-letter");
+  avatar.setAttribute("aria-hidden", "true");
+  card.append(avatar);
+  if (model.avatar && actions.image) {
+    const image = el("img");
+    image.alt = "";
+    image.className = "avatar";
+    image.onload = () => {
+      const view = button(
+        "",
+        () => photo.view(view, image),
+        "profile-avatar-button",
+      );
+      view.setAttribute("aria-label", "Переглянути фото профілю");
+      view.append(image);
+      avatar.replaceWith(view);
+    };
+    actions
+      .image(model.avatar)
+      .then((url) => {
+        if (url) image.src = url;
+      })
+      .catch(() => {});
   }
-  for (const module of modules) {
-    const group = el("details", undefined, "profile-contact-group"),
-      summary = el("summary", module.label),
-      content = el("div", undefined, "profile-contact-content");
-    let loaded = false,
-      pending = false;
+  const copy = el("div");
+  copy.append(el("h2", model.name || "Профіль"));
+  const group = model.className || accountClass;
+  if (group) copy.append(el("span", group, "class-label"));
+  if (model.photo) {
+    const edit = button("Змінити фото", photo.choose, "account-photo-edit");
+    edit.prepend(icon("edit"));
+    copy.append(edit);
+  }
+  card.append(copy);
+  const directory = el("nav", undefined, "menu-list account-directory");
+  directory.setAttribute("aria-label", "Мій профіль");
+  const tools = el("div", undefined, "menu-list account-tools");
+  tools.append(
+    profileRow(
+      "Налаштування SchoolToday+",
+      "sliders",
+      () => actions.settings("settings"),
+      "violet",
+    ),
+  );
+  if (["owner", "admin"].includes(session?.admin?.role))
+    tools.append(profileRow("Адмінпанель", "shield", () => actions.admin()));
+  if (session?.authenticated)
+    tools.append(
+      profileRow(
+        "Лабораторія",
+        "laboratory",
+        () => actions.laboratory(),
+        "mint",
+      ),
+    );
+  const exit = button(
+    "Вийти з SchoolToday+",
+    () => actions.logout(),
+    "account-logout danger-text",
+  );
+  exit.prepend(icon("signOut"));
+  master.append(
+    card,
+    directory,
+    el("h3", "Застосунок", "group-title"),
+    tools,
+    exit,
+  );
+  root.append(master, detail);
+  const fields = profileFields(model, accountClass);
+  if (model.school) fields.unshift({ label: "Школа", value: model.school });
+  const modules = model.information || [];
+  const pages = new Map();
+  function info() {
+    const pane = el("div");
+    if (fields.length) {
+      const list = el("dl", undefined, "profile-info-fields");
+      for (const field of fields) {
+        const row = el("div");
+        row.append(el("dt", field.label), el("dd", field.value));
+        list.append(row);
+      }
+      pane.append(list);
+    }
+    const account = el("div", undefined, "menu-list account-tools");
+    const status = el("div", undefined, "setting-row");
+    status.append(
+      el("span", "Збереження сесії"),
+      el(
+        "span",
+        session?.remember ? "Увімкнено" : "На цей вхід",
+        "setting-value",
+      ),
+    );
+    account.append(status);
+    if (session?.authenticated)
+      account.append(
+        profileRow(
+          "Активні сеанси",
+          "devices",
+          () => actions.settings("settings-sessions"),
+          "mint",
+        ),
+      );
+    pane.append(el("h3", "Вхід та пристрої", "group-title"), account);
+    return pane;
+  }
+  function contacts(module) {
+    const content = el("div", undefined, "profile-contact-content");
     const load = async (fresh = false) => {
-      if (pending) return;
-      pending = true;
+      if (content.hasAttribute("aria-busy")) return;
       content.setAttribute("aria-busy", "true");
       const status = el("p", "Завантаження…", "muted");
       status.setAttribute("role", "status");
@@ -117,35 +223,77 @@ export function profileInformation(model, actions, { accountClass } = {}) {
         content.replaceChildren(
           renderProfileContacts(value, actions, { title: false }),
         );
-        loaded = true;
-        if (group.open && group.isConnected) motion(content);
+        if (content.isConnected) motion(content, { kind: "settle" });
       } catch {
-        const error = el(
-          "p",
-          "Не вдалося отримати інформацію. Спробуй ще раз, коли буде з’єднання.",
-          "muted",
-        );
+        const error = el("p", "Не вдалося отримати інформацію.", "muted");
         error.setAttribute("role", "alert");
         content.replaceChildren(
           error,
           button("Спробувати ще", () => load(true), "text-button"),
         );
       } finally {
-        pending = false;
         content.removeAttribute("aria-busy");
       }
     };
-    group.append(summary, content);
-    group.addEventListener("toggle", () => {
-      if (!group.open) return;
-      if (!loaded) load();
-      else motion(content);
-    });
-    root.append(group);
+    load();
+    return content;
   }
+  for (const [index, module] of [null, ...modules].entries()) {
+    const key = module?.id || "info",
+      label = module?.label || "Особиста інформація";
+    const [art, tone] = !module
+      ? ["profile", "blue"]
+      : /вчител/i.test(label)
+        ? ["course", "violet"]
+        : /батьк/i.test(label)
+          ? ["heart", "rose"]
+          : ["group", "mint"];
+    const row = profileRow(
+      label,
+      art,
+      () => {
+        if (actions.localView) actions.localView(root, key);
+        else root.restoreLocalView(key, true);
+      },
+      tone,
+    );
+    directory.append(row);
+    pages.set(key, {
+      row,
+      label,
+      build: module ? () => contacts(module) : info,
+      index,
+    });
+  }
+  let active;
+  root.restoreLocalView = (view, animate = false) => {
+    const page = pages.get(view) || pages.get("info");
+    const previous = active;
+    const nested = pages.has(view);
+    const changed = root.classList.contains("account-open") !== nested;
+    root.classList.toggle("account-open", nested);
+    if (page !== active) {
+      active?.row.removeAttribute("aria-current");
+      active = page;
+      page.row.setAttribute("aria-current", "page");
+      page.content ??= page.build();
+      detail.replaceChildren(el("h2", page.label), page.content);
+      detail.scrollTop = 0;
+    }
+    const wide = document.documentElement.classList.contains("wide-workspace");
+    if (animate && (page !== previous || changed)) {
+      motion(wide || nested ? detail : master, {
+        direction: wide
+          ? Math.sign(page.index - (previous?.index || 0))
+          : nested
+            ? 1
+            : -1,
+      });
+    }
+  };
+  root.restoreLocalView();
   return root;
 }
-
 function photoForms(nodes) {
   return (nodes || []).flatMap((node) =>
     node.type === "form" && node.method === "POST"

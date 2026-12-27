@@ -1007,26 +1007,47 @@ function courses(model, actions) {
     if (!selected)
       warm(all[0]?.identity.links.find((l) => l.kind === "page")?.id, null);
   };
+  const detail = el("div", undefined, "course-detail");
+  const wide = () =>
+    document.documentElement.classList.contains("wide-workspace");
+  function highlight(row) {
+    prepared.get(selected)?.removeAttribute("aria-current");
+    prepared.get(row)?.setAttribute("aria-current", "page");
+  }
   const showList = (animate = true) => {
+    highlight(null);
     selected = null;
-    root.replaceChildren(panel);
-    if (animate && root.isConnected) motion(panel, { direction: -1 });
-    if (!actions.localView)
-      root.ownerDocument.defaultView.requestAnimationFrame(() => {
-        if (root.isConnected) restorePage(listScroll);
-      });
+    root.classList.remove("course-selected");
+    detail.replaceChildren();
+    if (animate && root.isConnected && !wide())
+      motion(panel, { direction: -1 });
+    if (!actions.localView && root.isConnected) restorePage(listScroll);
   };
+  let activeResource;
   root.restoreLocalView = (view, animate = false) => {
-    const row = typeof view === "number" ? all[view] : null;
-    if (row && row !== selected) showCourse(row, animate);
+    const index =
+      typeof view === "number" ? view : (view?.course ?? (wide() ? 0 : null));
+    const row = all[index];
+    if (row && (row !== selected || activeResource !== view?.resource))
+      showCourse(row, animate, view?.resource);
     else if (!row && selected) showList(animate);
   };
   root.localBack = () => {
-    if (selected) showList();
+    if (selected && !wide()) showList();
     else (actions.backSection || actions.section)("other");
     return true;
   };
-  function showCourse(row, animate = true) {
+  function showCourse(row, animate = true, resource) {
+    activeResource = resource;
+    root.classList.add("course-selected");
+    highlight(row);
+    const navigate = {
+      ...actions,
+      resource: (id) => {
+        if (!wide() || !actions.localView) return actions.resource(id);
+        actions.localView(root, { course: all.indexOf(row), resource: id });
+      },
+    };
     listScroll = pageOffset();
     selected = row;
     const heading = el("header", undefined, "course-summary-heading"),
@@ -1060,21 +1081,32 @@ function courses(model, actions) {
     if (stats.children.length) card.append(stats);
     const materials = row.identity.links.find((link) => link.kind === "page");
     if (materials) {
+      const sourceId = resource || materials.id;
       const content = el("section", undefined, "course-materials");
       content.setAttribute("aria-label", "Розділи курсу");
       const load = async () => {
         if (selected !== row || !root.contains(content)) return;
         const paint = (course) => {
           if (selected !== row || !root.contains(content)) return;
-          if (course.kind !== "course") throw Error("unexpected-course");
+          if (course.kind !== "course") {
+            if (!resource) throw Error("unexpected-course");
+            content.replaceChildren(
+              button(
+                "Відкрити матеріал",
+                () => actions.resource(resource),
+                "other-link",
+              ),
+            );
+            return;
+          }
           content.replaceChildren(
-            course.chapters?.length
-              ? courseLinks(course.chapters, actions, "Розділи курсу")
-              : courseContent(course, actions),
+            !resource && course.chapters?.length
+              ? courseLinks(course.chapters, navigate, "Розділи курсу")
+              : courseContent(course, navigate),
           );
           warm(course.chapters?.[0]?.id, row);
         };
-        const cached = loadedCourses.get(materials.id);
+        const cached = loadedCourses.get(sourceId);
         if (cached?.value) {
           paint(cached.value);
           if (Date.now() - cached.at < 120000) return;
@@ -1088,7 +1120,7 @@ function courses(model, actions) {
           if (pending?.value) pending = null;
           if (!pending) {
             pending = actions
-              .readResource(materials.id, {
+              .readResource(sourceId, {
                 onUpdate: (course) => {
                   pending.value = course;
                   pending.at = Date.now();
@@ -1096,10 +1128,10 @@ function courses(model, actions) {
                 },
               })
               .catch((error) => {
-                loadedCourses.delete(materials.id);
+                loadedCourses.delete(sourceId);
                 throw error;
               });
-            loadedCourses.set(materials.id, pending);
+            loadedCourses.set(sourceId, pending);
           }
           const course = await pending;
           pending.value = course;
@@ -1136,7 +1168,8 @@ function courses(model, actions) {
       details.append(field);
     }
     if (details.children.length) card.append(disclosure("Докладніше", details));
-    root.replaceChildren(heading, card);
+    detail.replaceChildren(heading, card);
+    detail.scrollTop = 0;
     if (root.isConnected && animate) {
       restorePage(0);
       motion(card, { direction: 1 });
@@ -1181,7 +1214,8 @@ function courses(model, actions) {
     draw();
   });
   draw();
-  root.append(panel);
+  root.append(panel, detail);
+  root.restoreLocalView();
   return root;
 }
 function courseLinks(items, actions, title) {

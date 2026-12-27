@@ -13,11 +13,7 @@ import { lessonGradeLink } from "./grade-links.js";
 import { renderSettings } from "./settings.js";
 import { renderLaboratory } from "./laboratory.js";
 import { renderAdmin } from "./admin.js";
-import {
-  profileInformation,
-  renderProfileContacts,
-  profilePhotoControls,
-} from "./profile.js";
+import { renderProfile, renderProfileContacts } from "./profile.js";
 import {
   assessmentTone,
   subjectsWithMarksFirst,
@@ -26,7 +22,6 @@ import {
 } from "./experience.js";
 import {
   el,
-  initials,
   icon,
   button,
   labels,
@@ -916,83 +911,261 @@ export function renderLesson(
   card.append(feedback);
   return card;
 }
+// A mark has one vote, irrespective of subject. The per-subject averages
+// are the school's, and may use different weights. Keep the original column
+// order for periods crossing the new year, even with dd.mm headers.
+export function performanceStats(subjects) {
+  const buckets = new Map(),
+    days = new Map();
+  let count = 0,
+    total = 0,
+    marked = 0;
+  for (const subject of subjects) {
+    let hasMarks = false;
+    for (const grade of subject.entries) {
+      const raw = String(grade.value ?? "").trim();
+      if (!/^\d{1,2}(?:[.,]\d+)?$/.test(raw)) continue;
+      const score = Number(raw.replace(",", "."));
+      if (score < 1 || score > 12) continue;
+      hasMarks = true;
+      count++;
+      total += score;
+      buckets.set(score, (buckets.get(score) || 0) + 1);
+      // The live table appends a weekday to the date. Keep the original
+      // heading in subject details and group the chart by its date only.
+      const date = grade.date
+        ?.trim()
+        .match(/^(\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?)(?:\s|$)/)?.[1];
+      if (!date) continue;
+      const day = days.get(date) || {
+        date,
+        column: grade.column,
+        total: 0,
+        count: 0,
+      };
+      day.count++;
+      day.total += score;
+      days.set(date, day);
+    }
+    if (hasMarks) marked++;
+  }
+  const timeline = [...days.values()]
+    .sort((a, b) => {
+      if (a.column != null && b.column != null) return a.column - b.column;
+      // Older offline snapshots omit column numbers. School years begin in September.
+      const order = (d) => {
+        const [day, month, year] = d.date.split(/[./]/).map(Number);
+        return year
+          ? year * 10000 + month * 100 + day
+          : ((month + 3) % 12) * 100 + day;
+      };
+      return order(a) - order(b);
+    })
+    .map((d) => ({ ...d, average: d.total / d.count }));
+  return {
+    count,
+    marked,
+    average: count ? total / count : null,
+    buckets,
+    timeline,
+  };
+}
+
+function marksOverview(model, actions) {
+  const overview = el("section", undefined, "marks-overview");
+  const { average, count, marked, buckets, timeline } = performanceStats(
+    model.subjects,
+  );
+  const number = (n) => n.toLocaleString("uk-UA", { maximumFractionDigits: 2 });
+  const heading = el("header");
+  heading.append(el("h2", "Загальна статистика"));
+  if (model.periodLabel) heading.append(el("p", model.periodLabel, "muted"));
+  const metrics = el("div", undefined, "marks-metrics");
+  for (const [label, value] of [
+    ["Середній бал", average === null ? "—" : number(average)],
+    ["Оцінок", count],
+    ["Предметів з оцінками", marked],
+  ]) {
+    const block = el("div");
+    block.append(el("strong", value), el("span", label));
+    metrics.append(block);
+  }
+  overview.append(heading, metrics);
+  if (!count) {
+    overview.append(
+      el("p", "За цей період ще немає числових оцінок.", "empty-state"),
+    );
+    return overview;
+  }
+  const trend = el("section", undefined, "mark-chart");
+  const title = el("h3", "Динаміка успішності");
+  trend.append(title);
+  if (timeline.length > 1) {
+    const chart = el("div", undefined, "trend-plot");
+    const svg = (tag, attrs) => {
+      const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+      return n;
+    };
+    const plot = svg("svg", {
+      viewBox: "0 0 480 110",
+      preserveAspectRatio: "none",
+      "aria-hidden": "true",
+    });
+    const points = timeline.map((d, i) => [
+      (i * 480) / (timeline.length - 1),
+      (12 - d.average) * 10,
+    ]);
+    plot.append(
+      svg("polygon", {
+        points: "0,110 " + points.join(" ") + " 480,110",
+        fill: "currentColor",
+        opacity: ".09",
+      }),
+      svg("polyline", {
+        points: points.join(" "),
+        fill: "none",
+        stroke: "currentColor",
+        "stroke-width": 2.6,
+        "vector-effect": "non-scaling-stroke",
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round",
+      }),
+    );
+    chart.append(plot);
+    for (const mark of [12, 8, 4, 1]) {
+      const tick = el("span", mark, "trend-axis");
+      tick.style.top = ((12 - mark) / 11) * 100 + "%";
+      chart.append(tick);
+    }
+    const focus = el("i"),
+      value = el("output");
+    const scrub = el("input");
+    scrub.type = "range";
+    scrub.min = 0;
+    scrub.max = timeline.length - 1;
+    scrub.value = scrub.max;
+    scrub.setAttribute("aria-label", "Середній бал за датою");
+    const update = () => {
+      const day = timeline[scrub.value],
+        [x, y] = points[scrub.value];
+      focus.style.left = (x / 480) * 100 + "%";
+      focus.style.top = (y / 110) * 100 + "%";
+      value.textContent = day.date + " · " + number(day.average);
+      scrub.setAttribute("aria-valuetext", value.textContent);
+    };
+    scrub.addEventListener("input", update);
+    update();
+    title.append(value);
+    chart.append(focus, scrub);
+    const dates = el("div", undefined, "trend-dates");
+    dates.append(
+      el("span", timeline[0].date),
+      el("span", timeline.at(-1).date),
+    );
+    trend.append(
+      chart,
+      dates,
+      el(
+        "p",
+        "Середні бали за дні з оцінками. Проведи по графіку, щоб вибрати дату.",
+        "muted",
+      ),
+    );
+  } else
+    trend.append(
+      el("p", "Для графіка потрібні оцінки щонайменше за два дні.", "muted"),
+    );
+  const distribution = el("section", undefined, "mark-chart");
+  distribution.append(el("h3", "Розподіл оцінок"));
+  const bars = el("div", undefined, "score-bars");
+  const peak = Math.max(...buckets.values());
+  const scores = new Set([
+    ...Array.from({ length: 12 }, (_, i) => i + 1),
+    ...buckets.keys(),
+  ]);
+  for (const score of [...scores].sort((a, b) => a - b)) {
+    const n = buckets.get(score) || 0,
+      slot = el("div"),
+      bar = el("i");
+    bar.style.height = (100 * n) / peak + "%";
+    slot.style.setProperty("--amount", (84 * n) / peak + "px");
+    slot.setAttribute("aria-label", number(score) + " балів, оцінок " + n);
+    slot.append(el("strong", n || ""), bar, el("span", number(score)));
+    bars.append(slot);
+  }
+  distribution.append(
+    bars,
+    el(
+      "p",
+      "Середній бал враховує кожну числову оцінку від 1 до 12 з однаковою вагою.",
+      "muted",
+    ),
+  );
+  overview.append(trend, distribution);
+  const groups = el("div", undefined, "marks-groups");
+  for (const s of model.subjects.filter((s) => s.entries.length)) {
+    const row = button("", () => actions.subject(s.key), "marks-group");
+    const chips = el("span", undefined, "marks-sample");
+    for (const grade of s.entries.slice(0, 5)) chips.append(gradeBadge(grade));
+    if (s.entries.length > 5)
+      chips.append(el("small", "+" + (s.entries.length - 5)));
+    row.append(el("span", s.name), chips, icon("next"));
+    groups.append(row);
+  }
+  overview.append(el("h3", "Оцінки за предметами", "group-title"), groups);
+  return overview;
+}
+
 function renderPerformance(model, actions, { subject: key } = {}) {
   const root = el("div", undefined, "performance-view");
-  root.append(sourceFilters(model, actions));
-  const subject = model.subjects.find((s) => s.key === key);
   const master = el("div", undefined, "subject-master");
-  root.append(master);
-  if (subject) master.classList.add("wide-only");
-  function mountSubjects() {
-    if (master.childElementCount) return;
-    const header = el("div", undefined, "list-caption");
-    header.append(el("span", "Предмет"), el("span", "Середній бал"));
-    master.append(header);
-    const list = el("div", undefined, "subject-list");
-    for (const s of subjectsWithMarksFirst(model.subjects)) {
-      const b = button("", () => actions.subject(s.key), "subject-row");
-      if (s === subject) b.setAttribute("aria-current", "true");
-      b.append(
-        el("span", s.name),
-        el("strong", s.average || "—", "subject-average"),
-        icon("next"),
-      );
-      list.append(b);
-    }
-    master.append(list);
-    if (!model.subjects.length)
-      master.append(el("p", "Предметів за цей період немає.", "empty-state"));
+  root.append(sourceFilters(model, actions), master);
+  const stats = button(
+    "",
+    () => actions.subject(undefined),
+    "marks-home wide-only",
+  );
+  stats.append(icon("chart"), el("span", "Загальна статистика"));
+  const header = el("div", undefined, "list-caption");
+  header.append(el("span", "Предмет"), el("span", "Середній бал"));
+  const list = el("div", undefined, "subject-list");
+  master.append(stats, header, list);
+  const rows = new Map();
+  for (const s of subjectsWithMarksFirst(model.subjects)) {
+    const b = button("", () => actions.subject(s.key), "subject-row");
+    b.append(
+      el("span", s.name),
+      el("strong", s.average || "—", "subject-average"),
+      icon("next"),
+    );
+    list.append(b);
+    rows.set(s.key, b);
   }
-  if (!subject) {
-    mountSubjects();
-    // Build the overview only on wide screens, from this exact period.
-    root.mountWide = () => {
-      if (root.querySelector(".marks-overview")) return;
-      const overview = el("section", undefined, "marks-overview");
-      const marked = model.subjects.filter((s) => s.entries.length);
-      const total = marked.reduce((n, s) => n + s.entries.length, 0);
-      const heading = el("header");
-      heading.append(el("h2", "Огляд успішності"));
-      if (model.periodLabel)
-        heading.append(el("p", model.periodLabel, "muted"));
-      overview.append(heading);
-      const metrics = el("div", undefined, "marks-metrics");
-      for (const [label, value] of [
-        ["Оцінок", total],
-        ["Предметів з оцінками", marked.length],
-        ["Усього предметів", model.subjects.length],
-      ]) {
-        const block = el("div");
-        block.append(el("strong", String(value)), el("span", label));
-        metrics.append(block);
-      }
-      overview.append(metrics);
-      if (marked.length) {
-        overview.append(el("h3", "Оцінки за предметами", "group-title"));
-        const groups = el("div", undefined, "marks-groups");
-        for (const s of marked) {
-          const row = button("", () => actions.subject(s.key), "marks-group");
-          const caption = el("span", s.name);
-          const chips = el("span", undefined, "marks-sample");
-          for (const grade of s.entries.slice(0, 5))
-            chips.append(gradeBadge(grade));
-          if (s.entries.length > 5)
-            chips.append(el("small", "+" + (s.entries.length - 5)));
-          row.append(caption, chips, icon("next"));
-          groups.append(row);
-        }
-        overview.append(groups);
-      } else
-        overview.append(
-          el("p", "За цей період оцінок ще немає.", "empty-state"),
-        );
-      root.append(overview);
-    };
-  } else {
-    root.mountWide = mountSubjects;
-    const detail = el("div", undefined, "subject-detail");
+  if (!model.subjects.length)
+    master.append(el("p", "Предметів за цей період немає.", "empty-state"));
+  let panel, overview;
+  root.mountWide = () => {
+    if (!panel) {
+      overview ??= marksOverview(model, actions);
+      panel = overview;
+      root.append(panel);
+    }
+  };
+  let showing = null;
+  root.showSubject = (selected) => {
+    if (showing === selected) return;
+    showing = selected;
+    const subject = model.subjects.find((s) => s.key === selected);
+    master.classList.toggle("wide-only", !!subject);
+    master.querySelector("[aria-current]")?.removeAttribute("aria-current");
+    (rows.get(subject?.key) || stats).setAttribute("aria-current", "true");
+    panel?.remove();
+    panel = undefined;
+    if (!subject) return;
+    const detail = (panel = el("div", undefined, "subject-detail"));
+    detail.append(el("h2", subject.name, "wide-only"));
     root.append(detail);
-
     const summary = el("div", undefined, "subject-summary");
     const avg = el("div", undefined, "average-line");
     const caption = el("div", undefined, "average-caption");
@@ -1033,96 +1206,8 @@ function renderPerformance(model, actions, { subject: key } = {}) {
       grades.lastElementChild.dataset.gradeEnd = "";
       detail.append(grades);
     }
-  }
-  return root;
-}
-function settingsRow(label, value) {
-  const r = el("div", undefined, "setting-row");
-  r.append(el("span", label), el("span", value, "setting-value"));
-  return r;
-}
-function renderProfile(model, actions, { session, accountClass } = {}) {
-  const root = el("div", undefined, "profile-view"),
-    card = el("div", undefined, "profile-identity");
-  const photo = profilePhotoControls(root, model, actions);
-  const avatar = el("span", initials(model.name), "avatar avatar-letter");
-  avatar.setAttribute("aria-hidden", "true");
-  card.append(avatar);
-  if (model.avatar && actions.image) {
-    const image = el("img");
-    image.alt = "";
-    image.className = "avatar";
-    image.onload = () => {
-      const view = button(
-        "",
-        () => photo.view(view, image),
-        "profile-avatar-button",
-      );
-      view.setAttribute("aria-label", "Переглянути фото профілю");
-      view.append(image);
-      avatar.replaceWith(view);
-    };
-    actions
-      .image(model.avatar)
-      .then((url) => {
-        if (url) image.src = url;
-      })
-      .catch(() => {});
-  }
-  const copy = el("div");
-  copy.append(el("h2", model.name || "Профіль"));
-  const school = [model.className || accountClass, model.school]
-    .filter(Boolean)
-    .join(" · ");
-  if (school) copy.append(el("p", school, "muted"));
-  card.append(copy);
-  root.append(card);
-  if (model.photo)
-    root.append(button("Змінити фото", photo.choose, "text-button"));
-  root.append(el("h2", "SchoolToday+", "group-title"));
-  const settings = el("div", undefined, "menu-list");
-  const appSettings = button(
-    "",
-    () => actions.settings("settings"),
-    "menu-row",
-  );
-  appSettings.append(el("span", "Налаштування SchoolToday+"), icon("next"));
-  settings.append(
-    appSettings,
-    settingsRow(
-      "Збереження сесії",
-      session?.remember ? "Увімкнено" : "На цей вхід",
-    ),
-  );
-  if (["owner", "admin"].includes(session?.admin?.role)) {
-    const admin = button("", () => actions.admin(), "menu-row");
-    admin.append(el("span", "Адмінпанель"), icon("next"));
-    settings.append(admin);
-  }
-  if (session?.authenticated) {
-    const laboratory = button("", () => actions.laboratory(), "menu-row");
-    laboratory.append(
-      icon("laboratory"),
-      el("span", "Лабораторія"),
-      icon("next"),
-    );
-    settings.append(laboratory);
-  }
-  root.append(settings);
-  const local = el("div", undefined, "menu-list profile-local");
-  local.append(
-    button(
-      "Вийти з SchoolToday+",
-      () => actions.logout(),
-      "menu-row danger-text",
-    ),
-  );
-  root.append(local);
-  const information = profileInformation(model, actions, { accountClass });
-  if (information)
-    root.append(
-      disclosure("Додаткова інформація", () => information, "profile-details"),
-    );
+  };
+  root.showSubject(key);
   return root;
 }
 let otherRenderer, otherLoading;

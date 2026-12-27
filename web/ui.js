@@ -45,6 +45,13 @@ export function el(tag, text, className) {
   return n;
 }
 const paths = {
+  signOut: ["M10 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h5M10 12h11m-4-4 4 4-4 4"],
+  group: [
+    "M12 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M1 21a7 7 0 0 1 14 0M16 5a3.5 3.5 0 0 1 0 7M17 15a6 6 0 0 1 6 6",
+  ],
+  sliders: [
+    "M3 6h4m4 0h10M3 12h10m4 0h4M3 18h4m4 0h10M11 6a2 2 0 1 0-4 0 2 2 0 0 0 4 0M17 12a2 2 0 1 0-4 0 2 2 0 0 0 4 0M11 18a2 2 0 1 0-4 0 2 2 0 0 0 4 0",
+  ],
   plus: ["M5 12h14M12 5v14"],
   palette: [
     "M12 3a9 9 0 1 0 0 18c2 0 3-1.5 2-3s0-3 2-3h2a4 4 0 0 0 4-4c0-4-5-8-10-8Z",
