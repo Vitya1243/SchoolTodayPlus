@@ -581,7 +581,7 @@
     scale: var(--pull-sx) var(--pull-sy);
   }
   :root[data-liquid]
-    [data-liquid-pull="surface"]:not(.glass-control):is(
+    [data-liquid-pull="surface"]:not(.glass-control, [data-liquid-row]):is(
       .icon-button:not(.app-header .icon-button),
       .date-button,
       .chat-send,
@@ -696,4 +696,95 @@
   border-radius: inherit;
   pointer-events: none;
   background-image: var(--liquid-glow);
+}
+
+/* Keep selection fills and borders fixed to the row. Let WebKit composite
+   the moving light exactly once, inside the same rounded padding edge. */
+:root[data-liquid]
+  :is(.profile-identity, .subject-summary, .course-info)[data-liquid-row] {
+  background-image: linear-gradient(
+    153deg,
+    var(--liquid-aura),
+    transparent 62px
+  );
+}
+:root[data-liquid]
+  :is(
+    .marks-metrics > div,
+    .marks-preview,
+    .mark-chart,
+    .marks-groups,
+    .profile-contact-list,
+    .profile-info-fields,
+    .course-stat
+  ) {
+  background-image: linear-gradient(
+    153deg,
+    var(--liquid-aura),
+    transparent 62px
+  );
+  background-clip: padding-box;
+  box-shadow: inset 0 1px 0 var(--liquid-paper-light);
+}
+:root[data-liquid]
+  :is(
+    .subject-list,
+    .menu-list,
+    .profile-contact-list,
+    .profile-info-fields,
+    .marks-groups,
+    .course-sections-list,
+    .other-conversations
+  ) {
+  isolation: isolate;
+}
+:root[data-liquid]
+  :is(
+    .subject-list,
+    .menu-list,
+    .profile-contact-list,
+    .profile-info-fields,
+    .marks-groups,
+    .course-sections-list,
+    .other-conversations
+  )
+  > :first-child {
+  border-start-start-radius: inherit;
+  border-start-end-radius: inherit;
+}
+:root[data-liquid]
+  :is(
+    .subject-list,
+    .menu-list,
+    .profile-contact-list,
+    .profile-info-fields,
+    .marks-groups,
+    .course-sections-list,
+    .other-conversations
+  )
+  > :last-child {
+  border-end-start-radius: inherit;
+  border-end-end-radius: inherit;
+}
+:root[data-liquid] .profile-contact-list {
+  border-radius: 18px;
+  overflow: hidden;
+}
+:root[data-liquid] .choice-trigger.glass-control {
+  border-radius: 999px;
+}
+:root[data-liquid]
+  :is(
+    .choice-trigger,
+    .marks-preview,
+    .mark-chart,
+    .marks-group,
+    .marks-home,
+    .profile-row,
+    .course-row,
+    .profile-contact,
+    .subject-row
+  )[data-liquid-row]::before {
+  background-clip: padding-box;
+  background-repeat: no-repeat;
 }

@@ -1,3 +1,4 @@
+import { closeChoice } from "./choice.js";
 import {
   wide,
   workspacePanels,
@@ -6,7 +7,7 @@ import {
   standaloneSection,
 } from "./workspace.js";
 import { openOnboarding } from "./onboarding.js";
-import { recipientValues, teacherRecipient } from "./recipients.js";
+import { recipients, recipientValues, teacherRecipient } from "./recipients.js";
 import {
   importantConfirmationsEnabled,
   setImportantConfirmations,
@@ -408,6 +409,8 @@ function pendingView(target) {
     primaryFor(current) === "other"
   )
     return;
+  closeChoice();
+  positionPeriods(null);
   panes.clear();
   saveHistoryPosition();
   stashView();
@@ -675,11 +678,34 @@ const lessonSheet = $("lesson-sheet");
 const panes = workspacePanels();
 const dockedLesson = () =>
   lessonSheet.open && lessonSheet.hasAttribute("data-docked");
+// Move the same controls, keeping one form and one selection per page.
+let hostedPeriods;
+function positionPeriods(screen) {
+  const host =
+    wide.matches && screen?.periodFilters?.childElementCount ? screen : null;
+  if (host === hostedPeriods) return;
+  closeChoice();
+  if (hostedPeriods) {
+    const controls = hostedPeriods.periodFilters;
+    controls
+      .querySelectorAll(".choice-trigger")
+      .forEach((n) => n.classList.remove("glass-control"));
+    hostedPeriods.prepend(controls);
+  }
+  hostedPeriods = host;
+  if (host) {
+    host.periodFilters
+      .querySelectorAll(".choice-trigger")
+      .forEach((n) => n.classList.add("glass-control"));
+    sectionHeader.insertBefore(host.periodFilters, headerTools);
+  }
+}
 function syncWorkspaceWidth() {
   document.documentElement.classList.toggle("wide-workspace", wide.matches);
   const screen = $("view").firstElementChild;
   if (current && screen && lastResult) {
     updateBack();
+    positionPeriods(screen);
     if (
       wide.matches &&
       ["settings", "other"].includes(current.id) &&
@@ -691,8 +717,10 @@ function syncWorkspaceWidth() {
     if (screen.matches(".performance-view"))
       $("view-title").textContent = wide.matches
         ? labels.diary
-        : lastResult.value.subjects.find((s) => s.key === current.subject)
-            ?.name || labels.diary;
+        : current.subject === "statistics"
+          ? "Загальна статистика"
+          : lastResult.value.subjects.find((s) => s.key === current.subject)
+              ?.name || labels.diary;
     const course = screen.matches(".course-browser")
       ? screen
       : screen.querySelector(".course-browser");
@@ -774,6 +802,8 @@ function stashView() {
   memory.tabs.set(primaryFor(current), target);
 }
 function offlineControls(root, disabled) {
+  if (root === $("view") && hostedPeriods)
+    offlineControls(hostedPeriods.periodFilters, disabled);
   for (const b of root.querySelectorAll("button,input,select,textarea")) {
     if (b.dataset.offlineDisabled === "true" && !disabled) {
       b.disabled = false;
@@ -1069,10 +1099,12 @@ function restorePrivacyTransition() {
   } catch {}
 }
 async function showSession({ manualLogin = false } = {}) {
-  if (!session.authenticated || authenticatedScope !== session.cacheScope)
+  if (!session.authenticated || authenticatedScope !== session.cacheScope) {
+    closeChoice();
+    positionPeriods(null);
     panes.clear();
-  if (!session.authenticated || authenticatedScope !== session.cacheScope)
     document.getElementById("onboarding")?.close();
+  }
   if (!session.authenticated) clearLaboratoryReads(session);
   document.documentElement.classList.remove("chat-screen");
   clearTimeout(backgroundTimer);
@@ -2268,13 +2300,23 @@ function display(
     const calendar = diaryWeeks.calendar(result.value);
     if (calendar !== result.value) result = { ...result, value: calendar };
   }
+  const hadIndex = document.documentElement.dataset.panes === "other";
   const previousResult = lastResult;
   const oldScreen = $("view").firstElementChild;
+  const weekPicker =
+    result.value.kind === "daybook" &&
+    previousResult?.value.kind === "daybook" &&
+    oldScreen?.querySelector(
+      '.week-picker .choice-trigger[aria-expanded="true"]',
+    );
   panes.save();
   const performancePair =
     wide.matches &&
     result.value.kind === "performance" &&
     previousResult?.value.kind === "performance";
+  const hadWorkspace =
+    oldScreen?.matches(".messenger,.course-browser") ||
+    oldScreen?.querySelector(".messenger,.course-browser");
   const master = performancePair && oldScreen?.querySelector(".subject-master");
   const subjectOffset = master ? master.scrollTop : null;
   const messagesPair =
@@ -2305,6 +2347,8 @@ function display(
         ? rootTarget(primaryFor(current))
         : { ...current };
     delete route.fromLesson;
+    delete route.fromProfile;
+    delete route.viaInbox;
     delete route.answerSubject;
     delete route.lessonOffset;
     delete route.gradeTarget;
@@ -2352,6 +2396,9 @@ function display(
     (current.context === "answer" || result.value.homeworkAnswer
       ? "Відповідь"
       : null) ||
+    (!wide.matches &&
+      current.subject === "statistics" &&
+      "Загальна статистика") ||
     (!wide.matches && subject?.name) ||
     (result.value.kind === "performance" && labels.diary) ||
     (current.id === "admin" ? "Адмінпанель" : null) ||
@@ -2364,6 +2411,12 @@ function display(
   const titleChanged = titleNode.textContent !== title;
   titleNode.textContent = title;
   if (current.fromLesson) $("back").setAttribute("aria-label", "До уроку");
+  else if (
+    wide.matches &&
+    current.otherWorkspace &&
+    !current.localView?.resource
+  )
+    $("back").setAttribute("aria-label", "До розділу «Інше»");
   syncStatus.textContent =
     (offline
       ? "Офлайн · "
@@ -2431,6 +2484,10 @@ function display(
   const changed = $("view").firstElementChild !== node;
   if (reuse && !preserveFilters) resetReadFilters(node);
   if (changed) $("view").replaceChildren(node);
+  // A background week read often hydrates the same date bar while
+  // someone is using it. Only dismiss a menu whose trigger has gone.
+  closeChoice({ detachedOnly: true });
+  positionPeriods(node);
   if (node.showSubject) node.showSubject(current.subject);
   if (wide.matches && (changed || samePeriod)) node.mountWide?.();
   panes.mount(current, result.value, node, actions, session.sections);
@@ -2526,6 +2583,14 @@ function display(
   $("refresh").hidden = current.type === "local";
   offlineControls($("view"), offline);
   pinDiaryDates(diary ? node : null);
+  // A term boundary may replace the whole control with new authorized
+  // options for the same week. Reopen from that control, never stale IDs.
+  if (
+    weekPicker &&
+    !weekPicker.isConnected &&
+    modelWeek(result.value) === modelWeek(previousResult.value)
+  )
+    node.querySelector(".week-picker .choice-trigger")?.click();
   if (!diary) reserveHeader(sectionHeader.offsetHeight);
   const y = lessonSheet.open
     ? readingPosition()
@@ -2549,7 +2614,23 @@ function display(
           : returningToSubjects
             ? "subjects"
             : "detail");
-    if (diary) motion(node.querySelector(".lesson-list"), { direction, kind });
+    const entering = wide.matches && hadIndex && standaloneSection(current);
+    const leaving =
+      wide.matches &&
+      hadWorkspace &&
+      document.documentElement.dataset.panes === "other";
+    if (entering || leaving) {
+      const travel = entering ? 1 : -1;
+      const rail = entering
+        ? node.querySelector(".chat-rail,.course-list-panel")
+        : document.querySelector(".workspace-sidebar > div");
+      const detail = entering
+        ? node.querySelector(".chat-placeholder,.course-detail,.chat-history")
+        : node;
+      motion(rail, { direction: travel, kind: "rail" });
+      motion(detail, { direction: travel, kind: "workspace" });
+    } else if (diary)
+      motion(node.querySelector(".lesson-list"), { direction, kind });
     else if (performancePair)
       motion(node.querySelector(".subject-summary,.marks-overview"), {
         direction,
@@ -2630,8 +2711,16 @@ function selectedThread({ stale, navigationResourceId: id, value }) {
     !value.conversations.some((item) => item.active && item.id !== id)
   );
 }
-async function applyFilter(id, values, { edgeDay } = {}) {
-  if (refreshButton.disabled || offline) return;
+async function applyFilter(
+  id,
+  values,
+  { edgeDay, profileContact = false } = {},
+) {
+  const resetSelection = () => {
+    resetReadFilters($("view"));
+    if (hostedPeriods) resetReadFilters(sectionHeader);
+  };
+  if (refreshButton.disabled || offline) return resetSelection();
   const version = ++navigationVersion;
   $("refresh").disabled = true;
   try {
@@ -2641,8 +2730,13 @@ async function applyFilter(id, values, { edgeDay } = {}) {
     });
     result = withPersonal(result);
     if (version !== navigationVersion) return;
-    if (current.context === "lesson-picker" && !selectedThread(result)) {
-      message("Не вдалося підтвердити одержувача. Вибери вчителя ще раз.");
+    if (
+      (profileContact ||
+        current.context === "profile-picker" ||
+        current.context === "lesson-picker") &&
+      !selectedThread(result)
+    ) {
+      message("Не вдалося підтвердити одержувача. Вибери контакт ще раз.");
       return;
     }
     const oldPrimary = primaryFor(current);
@@ -2654,6 +2748,8 @@ async function applyFilter(id, values, { edgeDay } = {}) {
       parentSection:
         current.type === "section" ? current.id : current.parentSection,
     };
+    if (result.value.kind === "performance" && current.subject === "statistics")
+      target.subject = "statistics";
     if (result.value.kind === "daybook" && oldDay) {
       const oldWeekday = new Date(oldDay + "T12:00:00Z").getUTCDay();
       target.day = result.value.days.find(
@@ -2674,11 +2770,30 @@ async function applyFilter(id, values, { edgeDay } = {}) {
     stashView();
     // Replace the picker so Back returns directly to its origin.
     if (current.context === "lesson-picker") target.fromLesson = true;
+    if (profileContact || current.context === "profile-picker")
+      target.fromProfile = true;
     const fromRecipientPicker = current.localView === "contacts";
+    if (fromRecipientPicker && current.otherWorkspace) {
+      target.otherWorkspace = true;
+      // Keep Cancel in the picker, but a selected recipient replaces the
+      // whole split workspace. A browser swipe must also lead to Other.
+      if (wide.matches && appEntry()?.depth >= 2) {
+        await moveHistory(-1);
+        if (version !== navigationVersion) return;
+      } else target.viaInbox = true;
+    }
     const push =
       !fromRecipientPicker &&
       (result.value.kind !== "daybook" || (appEntry()?.depth || 0) > 0);
     current = target;
+    const draft =
+      result.value.kind === "messages" && memory.views.get(routeKey(current));
+    if (
+      draft &&
+      draft.result.value.threadId === target.id &&
+      hasDraft(draft.node)
+    )
+      result = draft.result;
     memory.put(current, result, false);
     display(result, {
       animate: true,
@@ -2694,7 +2809,10 @@ async function applyFilter(id, values, { edgeDay } = {}) {
     if (result.value.kind === "daybook") updatePersonalInBackground();
     writeHistory({ push });
   } catch (e) {
-    if (version === navigationVersion) showError(e);
+    if (version === navigationVersion) {
+      resetSelection();
+      showError(e);
+    }
   } finally {
     if (version === navigationVersion) $("refresh").disabled = false;
   }
@@ -2891,7 +3009,15 @@ const actions = {
     } else heading.textContent = node.pageTitle;
     $("back").setAttribute(
       "aria-label",
-      current.fromLesson ? "До уроку" : thread ? "До списку розмов" : "Назад",
+      current.fromLesson
+        ? "До уроку"
+        : current.fromProfile || current.context === "profile-picker"
+          ? "До профілю"
+          : wide.matches && current.otherWorkspace && !current.localView
+            ? "До розділу «Інше»"
+            : thread
+              ? "До списку розмов"
+              : "Назад",
     );
   },
   readReportYear: async (id, values) => {
@@ -2943,11 +3069,78 @@ const actions = {
     navigate({
       type: "section",
       id: "messages",
-      primary: "other",
+      otherWorkspace: current.otherWorkspace,
+      primary: current.primary || "other",
       localView: "contacts",
     }).catch(showError),
+  contactConversation: async (person, category, button) => {
+    if (button.hasAttribute("aria-busy") || offline || !session?.authenticated)
+      return;
+    const route = current,
+      scope = session.cacheScope,
+      version = navigationVersion;
+    const active = () =>
+      scope === session?.cacheScope &&
+      current === route &&
+      version === navigationVersion &&
+      button.isConnected;
+    button.setAttribute("aria-busy", "true");
+    try {
+      const inbox = { type: "section", id: "messages", primary: "profile" };
+      const result = await readTarget(inbox, true, { background: true });
+      if (!active()) return;
+      if (result.stale || result.value.kind !== "messages") throw Error();
+      const entries = recipients(result.value).filter(
+        (e) => e.category === category,
+      );
+      const link = person.message;
+      const confirmed = entries.find(
+        (e) =>
+          link?.sender &&
+          e.sender === link.sender &&
+          e.option.value === link.recipient,
+      );
+      if (confirmed)
+        return await applyFilter(
+          confirmed.form.id,
+          recipientValues(confirmed),
+          { profileContact: true },
+        );
+      if (!entries.length) {
+        message("School Today не надав доступних одержувачів у цій групі.");
+        return;
+      }
+      // An explicit choice is required if the roster has no verified thread.
+      const picker = {
+        ...inbox,
+        context: "profile-picker",
+        localView: "contacts",
+        contactCategory: category,
+      };
+      // This hint only narrows the list. Keep it out of history, the
+      // persisted response, and the shared inbox cache.
+      memory.put(picker, {
+        ...result,
+        value: { ...result.value, profileHint: person.name },
+      });
+      return await navigate(picker);
+    } catch (e) {
+      if (active()) showError(e);
+    } finally {
+      button.removeAttribute("aria-busy");
+    }
+  },
   conversation: (item, model, sidebar = false) => {
-    const target = { type: "resource", id: item.id, primary: "other" };
+    const inWorkspace = current.otherWorkspace && wide.matches;
+    const target = {
+      type: "resource",
+      id: item.id,
+      primary: current.primary || "other",
+      parentSection: "messages",
+      otherWorkspace: current.otherWorkspace,
+      fromProfile: current.fromProfile,
+      viaInbox: sidebar ? current.viaInbox : !inWorkspace,
+    };
     if (item.active && lastResult?.value === model)
       memory.put(target, { ...lastResult, value: model }, offline);
     // A detail switch replaces the current entry even when pendingView
@@ -2959,7 +3152,7 @@ const actions = {
     const previous = $("view").querySelector(".chat-rail [aria-busy]");
     previous?.removeAttribute("aria-busy");
     row?.setAttribute("aria-busy", "true");
-    navigate(target, { direction: 1, back: sidebar })
+    navigate(target, { direction: 1, back: sidebar || inWorkspace })
       .catch(showError)
       .finally(() => row?.removeAttribute("aria-busy"));
   },
@@ -3140,6 +3333,10 @@ const actions = {
       {
         type: ["other", "laboratory"].includes(id) ? "local" : "section",
         id,
+        otherWorkspace:
+          standaloneSection({ id }) &&
+          (current?.id === "other" ||
+            document.documentElement.dataset.panes === "other"),
         primary: ["daybook", "diary", "profile", "other"].includes(id)
           ? id
           : primaryFor(current || { id: "other" }),
@@ -3523,6 +3720,23 @@ $("refresh").addEventListener("click", async () => {
     navigate(current, { refresh: true, back: true }).catch(showError);
 });
 function goBack() {
+  if (!historyJump && !buttonBack && current?.otherWorkspace) {
+    if (lastResult?.value.kind === "messages" && current.type === "resource") {
+      if (wide.matches && current.viaInbox && visibleEntry?.depth >= 2) {
+        buttonBack = true;
+        deferShellReload();
+        window.history.go(-2);
+        return;
+      }
+      if (!wide.matches && !current.viaInbox) {
+        navigate(
+          { ...rootTarget("messages"), primary: "other", otherWorkspace: true },
+          { back: true, direction: -1 },
+        ).catch(showError);
+        return;
+      }
+    }
+  }
   if (!historyJump && !buttonBack && !visibleEntry?.depth) {
     if (lastResult?.value.kind === "performance" && current?.subject)
       return actions.tab("diary");
@@ -3650,6 +3864,8 @@ async function submitPending() {
 }
 $("confirm-action").addEventListener("click", submitPending);
 async function logout() {
+  closeChoice();
+  positionPeriods(null);
   settingsAccount = null;
   clearLaboratoryReads(session);
   clearTimeout(backgroundTimer);

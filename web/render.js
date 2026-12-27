@@ -1,3 +1,4 @@
+import { choice } from "./choice.js";
 import { answerForm } from "./homework-answer.js";
 import { downloadTable } from "./export.js";
 const safeTags = new Set([
@@ -336,7 +337,15 @@ export function render(
       const form = element("form");
       form.dataset.operation = n.method === "GET" ? "filter" : "write";
       form.addEventListener("submit", (event) => event.preventDefault());
-      for (const f of n.fields || []) form.append(field(f));
+      for (const f of n.fields || []) {
+        const fieldNode = field(f);
+        if (n.method === "GET" && f.type === "select" && !f.multiple) {
+          const select = fieldNode.querySelector("select");
+          if (select)
+            fieldNode.append(choice(select, fieldNode.firstChild.textContent));
+        }
+        form.append(fieldNode);
+      }
       for (const b of n.buttons || []) {
         const button = element(
           "button",
@@ -532,7 +541,7 @@ export function render(
       select.addEventListener("change", () =>
         actions.calendarClass(select.value),
       );
-      root.append(select);
+      root.append(select, choice(select));
     }
     if (model.kind === "timetable") {
       const controls = element("div");

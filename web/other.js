@@ -1,3 +1,4 @@
+import { choice } from "./choice.js";
 import { renderMessenger } from "./messenger.js";
 import { renderReports } from "./reports.js";
 import {
@@ -1306,6 +1307,7 @@ function calendar(model, actions) {
       actions.calendarClass(select.value),
     );
     label.append(select);
+    label.append(choice(select));
     root.append(label);
   }
   const events = (model.events || [])

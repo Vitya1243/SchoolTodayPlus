@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Window } from "happy-dom";
+import { parseMessages } from "../src/messages.mjs";
+import { messengerSource } from "./other-fixtures.mjs";
+import { recipients } from "../web/recipients.js";
 import { parseOther } from "../src/other-view.mjs";
 import { parseProfile, parseProfileContacts } from "../src/student-view.mjs";
 import { readUrl, validateOwnPupil } from "../src/policy.mjs";
@@ -134,6 +137,15 @@ test("profile contacts preserve offered real entries and message handles, while 
   assert.equal(model.people[0].name, "Вчитель із прикладу");
   assert.equal(model.people[0].description, "Алгебра · Геометрія");
   assert.ok(model.people[0].message.id);
+  assert.equal(model.people[0].message.sender, "123");
+  assert.equal(model.people[0].message.recipient, "456");
+  for (const target of ["0", "456&recipientID=789", "456&senderID=789", ""]) {
+    const ambiguous = parseProfileContacts(
+      contactsFixture.replace("recipientID=456", "recipientID=" + target),
+      options("/ProfileModule/PupilTeachersPartial/123?type=5"),
+    );
+    assert.equal(ambiguous.people[0].message, null);
+  }
   const alternate = parseProfileContacts(
     contactsFixture
       .replace("media-body", "flex-fill")
@@ -375,4 +387,38 @@ test("statistics use individual 12-point marks, date columns and an unrounded de
   );
   assert.equal(stats.buckets.get(9.5), 1);
   assert.equal(performanceStats([]).average, null);
+});
+
+test("profile recipients must come from an enabled selector with a consistent sender", () => {
+  const teacher = (html) =>
+    recipients(parseMessages(html, options("/Messages"))).find(
+      (e) => e.category === "teachers",
+    );
+  const html = messengerSource({ extraTeacher: true });
+  assert.equal(teacher(html).sender, "123");
+  assert.equal(teacher(html).option.value, "456");
+  assert.equal(
+    teacher(
+      html.replace(
+        'name="senderID" value="123"',
+        'name="senderID" value="456"',
+      ),
+    ).sender,
+    undefined,
+  );
+  assert.equal(
+    teacher(
+      html.replace('id="senderID" value="123"', 'id="senderID" value="456"'),
+    ).sender,
+    undefined,
+  );
+  assert.notEqual(
+    teacher(
+      html.replace(
+        '<option value="456">Марта',
+        '<option disabled value="456">Марта',
+      ),
+    )?.option.value,
+    "456",
+  );
 });

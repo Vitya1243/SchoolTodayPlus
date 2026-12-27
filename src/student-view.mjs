@@ -529,6 +529,22 @@ function profileFieldValue(node) {
     ? value
     : "";
 }
+function contactMessage($, item, options) {
+  const links = item.find('a[href^="/Messages?"]');
+  if (links.length !== 1) return null;
+  const url = new URL(links.attr("href"), options.url);
+  const sender = url.searchParams.get("senderID"),
+    recipient = url.searchParams.get("recipientID");
+  if (
+    url.pathname !== "/Messages" ||
+    url.searchParams.size !== 2 ||
+    !/^[1-9]\d*$/.test(sender) ||
+    !/^[1-9]\d*$/.test(recipient)
+  )
+    return null;
+  const link = readLink($, links, options.resources, "Написати повідомлення");
+  return link && { ...link, sender, recipient };
+}
 export function parseProfileContacts(html, options) {
   const url = new URL(options.url);
   if (!profileContactRead(url))
@@ -551,12 +567,12 @@ export function parseProfileContacts(html, options) {
         text(body.children("p").first());
       // The wall's lesson cards omit portraits. The same authenticated teacher
       // list can expose names and portraits in either native contact layout.
+      let avatar;
       if ((isTeacherList || isClassmateList) && name) {
         const src = item
           .find(".align-self-start img.circle[src],img.thumb64[src]")
           .first()
           .attr("src");
-        let avatar;
         if (src)
           try {
             const image = new URL(src, url);
@@ -580,12 +596,8 @@ export function parseProfileContacts(html, options) {
         {
           name,
           description: text(description),
-          message: readLink(
-            $,
-            item.find('a[href^="/Messages?"]').first(),
-            options.resources,
-            "Написати повідомлення",
-          ),
+          avatar,
+          message: contactMessage($, item, options),
         },
       ];
     });

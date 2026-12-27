@@ -13,7 +13,13 @@ export function recipients(model) {
         if (option.disabled || !option.value || option.value === "0") continue;
         const key = category + ":" + option.value;
         if (!entries.has(key))
-          entries.set(key, { form, field, option, category });
+          entries.set(key, {
+            form,
+            field,
+            option,
+            category,
+            sender: doc.sender,
+          });
       }
     }
   }

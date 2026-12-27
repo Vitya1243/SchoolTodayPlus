@@ -354,7 +354,7 @@ function paintedWrapper(node, style) {
   );
 }
 
-export function glassSources(root, hosts) {
+export function glassSources(root, hosts, transparentWrappers) {
   const foreground = new Set(hosts);
   const containsGlass = new Set();
   for (const host of foreground)
@@ -380,7 +380,9 @@ export function glassSources(root, hosts) {
     const split =
       containsGlass.has(node) ||
       (node.childElementCount && (!box || height > 260 || scrolling));
-    if (box && (!split || paintedWrapper(node, style))) {
+    if (box && split && !paintedWrapper(node, style)) {
+      transparentWrappers?.add(node);
+    } else if (box) {
       if (!node.matches(media) || node.matches("img"))
         sources.set(node, {
           node,

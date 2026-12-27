@@ -74,7 +74,7 @@ export function routeKey(route) {
     route.date || "",
     route.subject || "",
     route.week || "",
-    route.context || "",
+    [route.context, route.contactCategory].filter(Boolean).join("/"),
   ].join(":");
 }
 export function dataKey(route) {
@@ -109,6 +109,7 @@ export function resetReadFilters(node) {
         [...select.options].find((o) => o.defaultSelected) ||
         [...select.options].find((o) => !o.disabled);
       if (offered) select.value = offered.value;
+      select.syncChoice?.();
     }
 }
 export class ViewMemory {
@@ -180,6 +181,8 @@ const navigationMotion = {
   subject: { duration: 425, x: 13, y: 4, opacity: 0.94 },
   subjects: { duration: 405, x: 14, y: 3, opacity: 0.95 },
   marks: { duration: 380, x: 0, y: 5, opacity: 0.97 },
+  rail: { duration: 365, x: 44, y: 0, opacity: 0.46 },
+  workspace: { duration: 410, x: 76, y: 0, opacity: 0.54 },
   settle: { duration: 295, x: 0, y: 4, opacity: 0.94 },
 };
 

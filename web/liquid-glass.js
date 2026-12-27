@@ -19,7 +19,15 @@ const primarySelector =
   "#navigation, .diary-top, .chat-input-field, " + compactSelector;
 const capsuleSelector = ".nav-lens";
 const opticalSelector = primarySelector + ", " + capsuleSelector;
+// A single local layer also covers opaque cards. Compact optical controls
+// continue to paint the light on their refracting pane.
+const cardSelector =
+  ".marks-home, .marks-preview, .marks-group, .marks-metrics > div, .mark-chart, " +
+  ".account-logout, .profile-info-fields > div, .profile-contact-message, .profile-identity, " +
+  ".course-stat, .course-info, .course-section-row, .subject-summary, .choice-option, .choice-trigger:not(.glass-control)";
 const rowSelector =
+  cardSelector +
+  ", " +
   ".subject-row, .grade-entry, .menu-row, .setting-row, .other-conversation, .chat-person, " +
   ".personal-submit, .personal-add, .personal-pill, " +
   ".liquid-control, " +
@@ -241,8 +249,9 @@ function lightOnContact(motion) {
     if (!width || !height) return;
     const percent = (position, size) =>
       Math.min(100, Math.max(0, (position / size) * 100)) + "%";
+    const row = node.matches(rowSelector);
     node.setAttribute("data-liquid-light", "");
-    node.toggleAttribute("data-liquid-row", node.matches(rowSelector));
+    node.toggleAttribute("data-liquid-row", row);
     node.style.setProperty(
       "--liquid-light-x",
       percent(event.clientX - left, width),
@@ -288,7 +297,8 @@ function lightOnContact(motion) {
         },
         {
           offset: 1,
-          "--liquid-spread": 1.5,
+          // Illuminate the far edge before the halo fades on long rows.
+          "--liquid-spread": row ? 2.2 : 1.5,
           "--liquid-core": "0%",
           "--liquid-halo": "0%",
         },
@@ -466,6 +476,7 @@ function mount(native, mirror, tuning, motion) {
     dock,
     dockButtons = [],
     sources = new Map(),
+    transparentWrappers = new WeakSet(),
     ordered,
     chat = null,
     chatContent = null,
@@ -657,14 +668,16 @@ function mount(native, mirror, tuning, motion) {
     if (!intersect) return;
     chat = view.querySelector(".chat-history");
     chatContent = chat?.querySelector(".chat-stream");
+    transparentWrappers = new WeakSet();
     const fresh = guide
       ? preview && !native
-        ? glassSources(preview, next)
+        ? glassSources(preview, next, transparentWrappers)
         : new Map()
       : !native || capsuleActive
         ? glassSources(
             shell,
             shell.querySelectorAll(opticalSelector + ", .app-header, dialog"),
+            transparentWrappers,
           )
         : new Map();
     for (const node of sources.keys()) {
@@ -1100,7 +1113,19 @@ function mount(native, mirror, tuning, motion) {
       )
         continue;
       if (!native || capsuleActive) changed.add(record.target);
-      if (record.type === "childList" || record.attributeName === "hidden")
+      // A split container with only glass children may initially have
+      // no paint of its own. Invalidate the source index when it gains a
+      // background. Geometry-only spring updates don't need a rescan.
+      if (
+        record.type === "childList" ||
+        record.attributeName === "hidden" ||
+        (!dirty &&
+          transparentWrappers.has(record.target) &&
+          (record.attributeName === "class" ||
+            (record.attributeName === "style" &&
+              (record.target.style.backgroundImage ||
+                record.target.style.backgroundColor))))
+      )
         dirty = true;
       schedule();
     }

@@ -397,6 +397,21 @@ export function parseMessages(
     )
     .map((q) => {
       const label = clean(q.find("label").first().text());
+      const action = q.attr("action") || url;
+      const actionURL = URL.canParse(action, url) ? new URL(action, url) : null;
+      const senders = new Set([
+        ...q
+          .find("input[type=hidden][name=senderID]:not([disabled])")
+          .toArray()
+          .map((n) => $(n).val()),
+        ...(actionURL?.searchParams.getAll("senderID") || []),
+      ]);
+      const offeredSender =
+        actionURL?.origin === SCHOOL_ORIGIN &&
+        actionURL.pathname === "/Messages" &&
+        senders.size === 1
+          ? [...senders][0]
+          : null;
       const category = {
         Персонал: "general",
         Вчителі: "teachers",
@@ -409,6 +424,11 @@ export function parseMessages(
           ownPupil,
         }),
         category,
+        sender:
+          /^[1-9]\d*$/.test(offeredSender) &&
+          (!sender || String(sender) === offeredSender)
+            ? String(offeredSender)
+            : undefined,
       };
     });
   let ignoreActionId;

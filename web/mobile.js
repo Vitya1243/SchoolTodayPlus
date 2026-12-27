@@ -1,3 +1,4 @@
+import { choice } from "./choice.js";
 import {
   homeworkHasText,
   inlineAttachments,
@@ -231,6 +232,7 @@ function sourceFilters(model, actions, { exclude = [] } = {}) {
         actions.filter(form.id, { ...values, [field.name]: select.value }),
       );
       label.append(select);
+      label.append(choice(select));
       row.append(label);
     }
     if (row.children.length) wrap.append(row);
@@ -267,7 +269,15 @@ function weekControl(model, actions) {
     select.setAttribute("aria-label", "Вибрати тиждень");
     select.dataset.read = "true";
     for (const w of model.weeks) {
-      const opt = el("option", w.label);
+      // Synthetic gap weeks use ISO dates. Keep full localized dates in
+      // the menu and the accessible name, and fit the range in the toolbar.
+      const range = w.label.replace(/(\d{4})-(\d{2})-(\d{2})/g, "$3.$2.$1");
+      const opt = el("option", range);
+      const dates = range.match(
+        /^(\d{2}\.\d{2})\.\d{4}\s*[-–—]\s*(\d{2}\.\d{2})\.\d{2}(\d{2})$/,
+      );
+      if (dates)
+        opt.dataset.caption = dates[1] + " – " + dates[2] + "." + dates[3];
       opt.value = w.value;
       opt.defaultSelected = w.value === model.selectedWeek;
       opt.selected = w.value === model.selectedWeek;
@@ -278,6 +288,7 @@ function weekControl(model, actions) {
       change(model.weeks.find((w) => w.value === select.value)),
     );
     label.append(select);
+    label.append(choice(select));
     const next = button(
       "",
       () => change(model.weeks[weekIndex + 1]),
@@ -971,11 +982,9 @@ export function performanceStats(subjects) {
   };
 }
 
-function marksOverview(model, actions) {
+function marksOverview(model, actions, stats) {
   const overview = el("section", undefined, "marks-overview");
-  const { average, count, marked, buckets, timeline } = performanceStats(
-    model.subjects,
-  );
+  const { average, count, marked, buckets, timeline } = stats;
   const number = (n) => n.toLocaleString("uk-UA", { maximumFractionDigits: 2 });
   const heading = el("header");
   heading.append(el("h2", "Загальна статистика"));
@@ -1120,7 +1129,34 @@ function marksOverview(model, actions) {
 function renderPerformance(model, actions, { subject: key } = {}) {
   const root = el("div", undefined, "performance-view");
   const master = el("div", undefined, "subject-master");
-  root.append(sourceFilters(model, actions), master);
+  const filters = sourceFilters(model, actions);
+  root.append(filters, master);
+  root.periodFilters = filters;
+  const summary = performanceStats(model.subjects);
+  const preview = button(
+    "",
+    () => actions.subject("statistics"),
+    "marks-preview",
+  );
+  const copy = el("span");
+  copy.append(
+    el("strong", "Загальна статистика"),
+    el(
+      "small",
+      summary.count
+        ? "Оцінок · " + summary.count + "   /   Предметів · " + summary.marked
+        : "Ще немає оцінок",
+    ),
+  );
+  const score = el(
+    "strong",
+    summary.average?.toLocaleString("uk-UA", { maximumFractionDigits: 2 }) ??
+      "—",
+    "preview-score",
+  );
+  score.setAttribute("aria-label", "Середній бал " + score.textContent);
+  preview.append(icon("chart"), copy, score, icon("next"));
+  master.append(preview);
   const stats = button(
     "",
     () => actions.subject(undefined),
@@ -1147,7 +1183,7 @@ function renderPerformance(model, actions, { subject: key } = {}) {
   let panel, overview;
   root.mountWide = () => {
     if (!panel) {
-      overview ??= marksOverview(model, actions);
+      overview ??= marksOverview(model, actions, summary);
       panel = overview;
       root.append(panel);
     }
@@ -1157,11 +1193,14 @@ function renderPerformance(model, actions, { subject: key } = {}) {
     if (showing === selected) return;
     showing = selected;
     const subject = model.subjects.find((s) => s.key === selected);
-    master.classList.toggle("wide-only", !!subject);
+    const statistics = selected === "statistics";
+    root.classList.toggle("statistics-open", statistics);
+    master.classList.toggle("wide-only", !!subject || statistics);
     master.querySelector("[aria-current]")?.removeAttribute("aria-current");
     (rows.get(subject?.key) || stats).setAttribute("aria-current", "true");
     panel?.remove();
     panel = undefined;
+    if (statistics) root.mountWide();
     if (!subject) return;
     const detail = (panel = el("div", undefined, "subject-detail"));
     detail.append(el("h2", subject.name, "wide-only"));
@@ -1237,6 +1276,8 @@ function renderSecondary(model, actions, options) {
           renderer(model, actions, options) || render(model, actions),
         );
         root.mountOther?.();
+        if (options.localView)
+          root.firstElementChild?.restoreLocalView?.(options.localView);
         root.removeAttribute("aria-busy");
       })
       .catch(() => {

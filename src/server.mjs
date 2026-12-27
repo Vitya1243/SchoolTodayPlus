@@ -78,6 +78,7 @@ export async function createApplication({
     ["/other-availability.js", "other-availability.js"],
     ["/experience.js", "experience.js"],
     ["/workspace.js", "workspace.js"],
+    ["/choice.js", "choice.js"],
     ["/grade-links.js", "grade-links.js"],
     ["/ui.js", "ui.js"],
     ["/export.js", "export.js"],

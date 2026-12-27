@@ -60,6 +60,49 @@ export function renderProfileContacts(model, actions, { title = true } = {}) {
   }
   const list = el("div", undefined, "profile-contact-list");
   list.setAttribute("role", "list");
+  const group = model.teacherPhotos
+    ? "teachers"
+    : model.classmatePhotos
+      ? "classmates"
+      : null;
+  const photos = new Map();
+  const observer =
+    typeof IntersectionObserver === "function"
+      ? new IntersectionObserver(
+          (entries) => {
+            for (const entry of entries)
+              if (entry.isIntersecting) {
+                observer.unobserve(entry.target);
+                photos.get(entry.target)?.();
+                photos.delete(entry.target);
+              }
+          },
+          { rootMargin: "100px" },
+        )
+      : null;
+  if (model.people.length >= 7) {
+    const search = el("input", undefined, "directory-search");
+    search.type = "search";
+    search.placeholder = "Пошук за іменем або описом";
+    search.setAttribute("aria-label", "Пошук контактів");
+    const empty = el("p", "Нікого не знайдено", "muted profile-contact-empty");
+    empty.setAttribute("role", "status");
+    empty.hidden = true;
+    const normal = (text) =>
+      normalized(text).toLocaleLowerCase("uk-UA").replace(/[’ʼ]/g, "'");
+    search.addEventListener("input", () => {
+      const words = normal(search.value).split(" ");
+      let found = 0;
+      for (const row of list.children) {
+        row.hidden = !words.every((word) =>
+          normal(row.querySelector("div").textContent).includes(word),
+        );
+        if (!row.hidden) found++;
+      }
+      empty.hidden = !!found;
+    });
+    root.append(search, empty);
+  }
   for (const person of model.people) {
     const row = el("div", undefined, "profile-contact"),
       copy = el("div");
@@ -69,10 +112,33 @@ export function renderProfileContacts(model, actions, { title = true } = {}) {
     const portrait = el("span", initials(person.name), "contact-monogram");
     portrait.setAttribute("aria-hidden", "true");
     row.append(portrait, copy);
-    if (person.message?.id) {
+    if (person.avatar?.id && actions.image) {
+      const load = async () => {
+        try {
+          const src = await actions.image(person.avatar.id, person.avatar, {
+            thumbnail: true,
+          });
+          if (!src) return;
+          const img = el("img");
+          img.alt = "";
+          img.onload = () => portrait.replaceChildren(img);
+          img.src = src;
+        } catch {
+          /* Initials remain visible for unavailable photos. */
+        }
+      };
+      if (observer) {
+        photos.set(portrait, load);
+        observer.observe(portrait);
+      } else load();
+    }
+    if (person.message?.id || (group && actions.contactConversation)) {
       const write = button(
         "",
-        () => actions.resource(person.message.id),
+        () =>
+          group && actions.contactConversation
+            ? actions.contactConversation(person, group, write)
+            : actions.resource(person.message.id),
         "icon-button profile-contact-message",
       );
       write.setAttribute("aria-label", "Написати: " + person.name);

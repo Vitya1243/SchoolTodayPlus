@@ -208,7 +208,8 @@ export function renderMessenger(
   const contacts = () => {
     mode = "contacts";
     const lessonPicker = options.context === "lesson-picker";
-    const side = !lessonPicker && listNodes?.[0];
+    const profilePicker = options.context === "profile-picker";
+    const side = !lessonPicker && !profilePicker && listNodes?.[0];
     root.classList.toggle("chat-inbox", !!side);
     root.classList.remove("chat-active");
     const picker = el("section", undefined, "chat-picker");
@@ -222,7 +223,27 @@ export function renderMessenger(
     search.placeholder = "Ім’я одержувача";
     search.setAttribute("aria-label", "Пошук одержувача");
     const list = el("div", undefined, "other-conversations");
-    const entries = recipients(model);
+    const entries = recipients(model).filter(
+      (e) => !profilePicker || e.category === options.contactCategory,
+    );
+    if (profilePicker && model.profileHint) {
+      const name = identity(model.profileHint);
+      const labels = new Set(
+        entries
+          .filter((e) => identity(e.option.label) === name)
+          .map((e) => e.option.label),
+      );
+      if (name.includes(" ") && labels.size === 1)
+        search.value = [...labels][0];
+    }
+    if (profilePicker)
+      picker.append(
+        el(
+          "p",
+          "Підтвердь одержувача зі списку School Today.",
+          "muted lesson-picker-note",
+        ),
+      );
     if (lessonPicker)
       picker.append(
         el(

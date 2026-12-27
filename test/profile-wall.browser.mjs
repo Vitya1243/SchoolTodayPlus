@@ -79,7 +79,7 @@ const messageForm = `<form id="main-form" method="post" action="/Messages/SendMe
 <button id="btnSave">Надіслати</button>
 <script>const formData = new FormData(); formData.append("files", file); formData.append("audios", blob); formData.append("images", file); const path = "/Messages/SendMessage";</script>`;
 const sourceFiles = new Map();
-let receiptScenario, currentCatalogue, termChange;
+let receiptScenario, currentCatalogue, termChange, extendedDirectory;
 let localVault;
 test.beforeAll(async () => {
   image = await sharp({
@@ -329,7 +329,44 @@ test.beforeAll(async () => {
         return html(
           '<select name="PupilID"><option value="123" selected>Олена Приклад</option></select>' +
             '<select name="ClassID"><option value="31" selected>Клас із прикладу</option></select>' +
-            performanceFixture(["14.10", "15.10", "16.10", "19.10"]),
+            performanceFixture(["14.10", "15.10", "16.10", "19.10"])
+              .replace(
+                'value="1" selected>І семестр',
+                url.searchParams.get("SchoolPeriodID") === "2"
+                  ? 'value="1">І семестр'
+                  : 'value="1" selected>І семестр',
+              )
+              .replace(
+                'value="2">ІІ семестр',
+                url.searchParams.get("SchoolPeriodID") === "2"
+                  ? 'value="2" selected>ІІ семестр'
+                  : 'value="2">ІІ семестр',
+              )
+              .replace(
+                '<select name="SchoolPeriodID">',
+                (extendedDirectory
+                  ? '<select name="SchoolYearID">' +
+                    Array.from(
+                      { length: 18 },
+                      (_, i) =>
+                        '<option value="' +
+                        (i + 1) +
+                        '" ' +
+                        (i === 1
+                          ? "disabled"
+                          : i + 1 ===
+                              Number(url.searchParams.get("SchoolYearID") || 1)
+                            ? "selected"
+                            : "") +
+                        ">" +
+                        (2026 - i) +
+                        " / " +
+                        (2027 - i) +
+                        "</option>",
+                    ).join("") +
+                    "</select>"
+                  : "") + '<select name="SchoolPeriodID">',
+              ),
         );
       if (url.pathname === "/api/Notifications/Recent")
         return Response.json([
@@ -436,11 +473,21 @@ test.beforeAll(async () => {
         return html(nativeWallFixture({ ownReactions }));
       if (url.pathname === "/ProfileModule/PupilClassPupilsPartial/123")
         return html(
-          '<div class="list-group"><div class="list-group-item"><div class="d-flex"><div class="align-self-start"><img class="circle thumb64" src="https://schoolappweb.blob.core.windows.net/sample/classmate.jpg"></div><div class="flex-fill"><p><strong>Приклад Богдан</strong></p></div></div></div></div>',
+          '<div class="list-group"><div class="list-group-item"><div class="d-flex"><div class="align-self-start"><img class="circle thumb64" src="https://schoolappweb.blob.core.windows.net/sample/classmate.jpg"></div><div class="flex-fill"><p><strong>Приклад Богдан</strong></p></div></div></div>' +
+            (extendedDirectory
+              ? Array.from(
+                  { length: 9 },
+                  (_, i) =>
+                    '<div class="list-group-item"><div class="media-body"><p>Учень ' +
+                    (i + 1) +
+                    "</p></div></div>",
+                ).join("")
+              : "") +
+            "</div>",
         );
       if (url.pathname === "/ProfileModule/PupilTeachersPartial/123")
         return html(
-          '<div class="list-group"><div class="list-group-item"><div class="d-flex"><div class="align-self-start"><img class="thumb64 circle" src="https://schoolappweb.blob.core.windows.net/sample/teacher.jpg"></div><div class="flex-fill"><p><strong><span>Марта Приклад</span></strong></p><small>Геометрія</small></div></div></div></div>',
+          '<div class="list-group"><div class="list-group-item"><div class="d-flex"><div class="align-self-start"><img class="thumb64 circle" src="https://schoolappweb.blob.core.windows.net/sample/teacher.jpg"></div><div class="flex-fill"><p><strong><span>Марта Приклад</span></strong></p><small>Геометрія</small><a href="/Messages?senderID=123&amp;recipientID=456">Чат</a></div></div></div></div>',
         );
       if (url.pathname === "/ClassWall/LoadMore") {
         if (url.searchParams.get("lastTicks") !== "1000")
@@ -761,6 +808,7 @@ test.describe("Liquid Glass at high pixel density", () => {
       await expect(header).toHaveCSS("backdrop-filter", "none");
       await expect(header).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
       const kind = browserName === "webkit" ? "pane" : "backdrop";
+      count += await header.locator(".choice-trigger").count();
       await expect(
         header.locator('[data-liquid-filter="' + kind + '"]'),
       ).toHaveCount(count);
@@ -773,7 +821,7 @@ test.describe("Liquid Glass at high pixel density", () => {
             w: rect.width,
             h: rect.height,
             r: parseFloat(getComputedStyle(el).borderRadius),
-            button: el.matches("button"),
+            button: el.matches("button:not(.choice-trigger)"),
             filter: (
               el.querySelector(":scope > .liquid-pane") || el
             ).style.getPropertyValue("--liquid-optical-filter"),
@@ -1966,7 +2014,10 @@ test.describe("Liquid Glass at high pixel density", () => {
       // without changing the glow, its opacity or the sibling threshold.
       if (
         colorScheme === "light" &&
-        (name.startsWith("settings-") || name === "subjects")
+        (name.startsWith("settings-") ||
+          name === "subjects" ||
+          name === "metrics" ||
+          name === "profile")
       ) {
         for (const row of [selected, sibling])
           await row.evaluate((node) => {
@@ -2067,6 +2118,28 @@ test.describe("Liquid Glass at high pixel density", () => {
           return difference(box);
         })
         .toBeGreaterThan(0.6);
+      if (name === "metrics" || name === "profile") {
+        // Probe the far side separately. A bright spot at the pointer alone
+        // must not pass the whole-surface check.
+        const far = {
+          ...box,
+          x: box.x + box.width * 0.72,
+          width: box.width * 0.22,
+        };
+        await expect
+          .poll(async () => {
+            lit = await frame(195, "spread");
+            return difference(far);
+          })
+          .toBeGreaterThan(0.5);
+        expect(
+          await selected.evaluate(
+            (n) => getComputedStyle(n, "::before").borderRadius,
+          ),
+        ).toEqual(
+          await selected.evaluate((n) => getComputedStyle(n).borderRadius),
+        );
+      }
       if (name === "subjects") await frame(315, "fade");
       expect(await difference(siblingBox)).toBeLessThan(0.5);
       await page.mouse.move(box.x + box.width * 0.3, box.y - 2);
@@ -2086,7 +2159,11 @@ test.describe("Liquid Glass at high pixel density", () => {
       ".subject-row",
       "subjects",
     );
+    if (await page.locator(".marks-preview").isVisible())
+      await page.locator(".marks-preview").click();
+    await checkLight(page.locator(".marks-metrics"), ":scope > div", "metrics");
     await tabs.getByRole("button", { name: "Профіль" }).click();
+    await checkLight(page.locator(".account-index"), ".profile-row", "profile");
     await settingsButton.click();
     const settings = page.locator(".settings-view");
     await checkLight(page.locator(".pref-menu"), ".menu-row", "settings-menu");
@@ -3100,7 +3177,27 @@ test.describe("Liquid Glass at high pixel density", () => {
       })
       .toBe(true);
     await checkBending(chatHeader, 72, "Title bends the chat row");
-    await checkBending(page.locator("#back"), 72, "Back bends the chat row");
+    const backLens = page.locator("#back");
+    const railHeading = page.locator(".chat-rail .chat-list-heading");
+    if (await railHeading.isVisible()) {
+      // On tablets the left lens now sits over the conversations rail.
+      // Measure the same per-pixel displacement under its actual footprint.
+      const bounds = await backLens.boundingBox();
+      const rail = await railHeading.boundingBox();
+      expect(
+        bounds.x >= rail.x - 1 &&
+          bounds.x + bounds.width <= rail.x + rail.width + 1,
+      ).toBe(true);
+      await railHeading.evaluate(
+        (n) =>
+          (n.style.backgroundImage =
+            "repeating-linear-gradient(120deg,#073250 0 7px,#fbb45c 7px 14px)"),
+      );
+      await checkBending(backLens, 72, "Back bends the left rail");
+      await railHeading.evaluate((n) =>
+        n.style.removeProperty("background-image"),
+      );
+    } else await checkBending(backLens, 72, "Back bends the chat row");
     await band.evaluate((row) => {
       row.style.removeProperty("background");
       row.style.removeProperty("min-height");
@@ -4902,7 +4999,9 @@ test("messenger opens the native thread and updates server read receipts in plac
     await expect(input).toHaveValue("Збережена чернетка");
     await capture(page, info, "messenger-read-receipt");
     await page.locator("#back").click();
-    await expect(conversation).toBeVisible();
+    if (await page.locator("html.wide-workspace").count())
+      await expect(page.locator("[data-pane-id=messages]")).toBeVisible();
+    else await expect(conversation).toBeVisible();
     const opens = scenario.opens;
     await page.clock.fastForward(45_000);
     expect(scenario.opens).toBe(opens);
@@ -5199,7 +5298,10 @@ test("modern messenger reconciles server writes without remounting the conversat
     await page.getByRole("button", { name: "Назар Приклад" }).click();
     await expect(page.getByText("Повідомлень поки немає")).toBeVisible();
     await expect(page.locator("#view-title")).toContainText("Назар Приклад");
-    expect(await page.evaluate(() => history.state.depth)).toBe(pickerDepth);
+    const splitInbox = await page.locator(".chat-rail").isVisible();
+    expect(await page.evaluate(() => history.state.depth)).toBe(
+      pickerDepth - Number(splitInbox),
+    );
     await page.evaluate(() => {
       window.addEventListener(
         "popstate",
@@ -5214,7 +5316,11 @@ test("modern messenger reconciles server writes without remounting the conversat
       );
     });
     await page.goBack();
-    expect(await page.evaluate(() => window.inboxReadyOnPop)).toBe(true);
+    if (splitInbox) {
+      await expect(page.locator(".workspace-sidebar")).toBeVisible();
+      await expect(page.locator(".chat-placeholder")).toHaveCount(0);
+      await page.locator("[data-pane-id=messages]").click();
+    } else expect(await page.evaluate(() => window.inboxReadyOnPop)).toBe(true);
     await roster.first().click();
     const input = page.getByRole("textbox", {
       name: "Повідомлення",
@@ -5715,6 +5821,10 @@ test("modern messenger reconciles server writes without remounting the conversat
     await expect(photo).toHaveCount(1);
     await expect(page.locator("[data-message-key='26']")).toHaveCount(0);
     await back.click();
+    if (await page.locator("html.wide-workspace").count()) {
+      await expect(page.locator(".messenger")).toHaveCount(0);
+      await page.locator("[data-pane-id=messages]").click();
+    }
     await expect(roster.first()).toContainText("Фото");
     await roster.first().click();
     await expect
@@ -6909,7 +7019,8 @@ test("wide workspace follows window size without losing the lesson, grades or ch
   await expect(page.locator("#view-title")).toContainText("Марта Приклад");
   await expect(composer).toHaveValue("Ненадіслана чернетка");
   await page.locator("#back").click();
-  await expect(page.locator(".chat-list-heading")).toBeVisible();
+  await expect(page.locator("[data-pane-id=messages]")).toBeVisible();
+  await expect(page.locator(".messenger")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -7405,7 +7516,8 @@ test("diary opens the requested school week across terms and returns through a h
     await expect(diary).toHaveAttribute("data-day", "2026-10-13");
     await expect(lesson).toHaveText("Алгебра");
     await capture(page, info, "previous-term");
-    await picker.selectOption("11.02.2026");
+    await diary.locator(".week-picker .choice-trigger").click();
+    await page.getByRole("option", { name: /2–6 листопада/ }).click();
     await expect(lesson).toHaveText("Геометрія");
     await expect(diary).toHaveAttribute("data-day", "2026-11-03");
     await expect(picker.locator('option[value="2026-10-26"]')).toHaveCount(1);
@@ -7537,7 +7649,12 @@ test("tablet panes retain diary and subject offsets and keep the chat column sta
       Math.round(n.getBoundingClientRect().left),
       n.offsetWidth,
     ]);
+  // Measure resting geometry, after the two independent entrance animations.
+  await rail.evaluate((n) =>
+    Promise.allSettled(n.getAnimations().map((a) => a.finished)),
+  );
   const pos = await x();
+  const historyDepth = await page.evaluate(() => history.length);
   await capture(page, info, "inbox");
   const rows = rail.locator(".other-conversation");
   await rows.first().click();
@@ -7597,6 +7714,12 @@ test("tablet panes retain diary and subject offsets and keep the chat column sta
   await expect(page.locator(".workspace-sidebar")).toBeHidden();
   await expect(rail).toBeVisible();
   await expect(input).toHaveValue("Тестова чернетка");
+  expect(await page.evaluate(() => history.length)).toBe(historyDepth);
+  await page.locator("#back").click();
+  await expect(
+    page.locator(".workspace-sidebar [aria-current=page]"),
+  ).toBeVisible();
+  await expect(rail).toBeHidden();
   await page.locator("[data-primary=profile]").click();
   await view.getByRole("button", { name: "Налаштування SchoolToday+" }).click();
   await expect(
@@ -7654,4 +7777,128 @@ test("profile directory keeps identity, session and contact pages across breakpo
   await settings.click();
   await expect(page.locator("[data-settings=settings-calendar]")).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test("shared period menu and phone statistics preserve the authorized selection", async ({
+  page,
+  colorScheme,
+}, info) => {
+  extendedDirectory = true;
+  try {
+    const errors = await login(page, false);
+    await page.evaluate((theme) => {
+      window.vTodayAppearance.setMode(theme);
+      window.vTodayAppearance.setLiquidGlass(true);
+    }, colorScheme);
+    await page.locator("[data-primary=diary]").click();
+    const wide = !!(await page.locator("html.wide-workspace").count());
+    const filters = page.locator(
+      wide ? "#app-header .read-filters" : ".performance-view .read-filters",
+    );
+    const year = filters.getByRole("button", { name: /Навчальний рік/ });
+    const period = filters.getByRole("button", { name: /Період/ });
+    await expect(year).toBeVisible();
+    if (!wide) {
+      const card = page.locator(".marks-preview");
+      await expect(card).toContainText("10,5");
+      await capture(page, info, "phone-card");
+      await card.click();
+      await expect(page.locator("#view-title")).toHaveText(
+        "Загальна статистика",
+      );
+      await expect(page.locator(".subject-master")).toBeHidden();
+    }
+    await expect(page.locator(".marks-metrics strong")).toHaveText([
+      "10,5",
+      "24",
+      "4",
+    ]);
+    await capture(page, info, "summary");
+    await year.press("ArrowDown");
+    const menu = page.getByRole("listbox");
+    await expect(menu).toBeVisible();
+    await expect(menu.getByRole("option", { selected: true })).toHaveText(
+      "2026 / 2027",
+    );
+    await page.keyboard.press("ArrowDown");
+    await expect(menu.locator(".choice-active")).toHaveText("2024 / 2025");
+    await page.keyboard.press("End");
+    expect(await menu.evaluate((n) => n.scrollTop)).toBeGreaterThan(0);
+    await page.keyboard.press("Escape");
+    await expect(year).toBeFocused();
+    await year.click();
+    await capture(page, info, "year");
+    await page.locator("#view-title").click();
+    await expect(menu).toHaveCount(0);
+    await period.click();
+    await menu.getByRole("option", { name: "ІІ семестр", exact: true }).click();
+    await expect(page.locator(".marks-overview header p")).toHaveText(
+      "ІІ семестр",
+    );
+    await year.press("Enter");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await expect(year).toContainText("2024 / 2025");
+    await expect(period).toContainText("ІІ семестр");
+    await expect(page.locator(".marks-overview")).toBeVisible();
+    await page.locator(".marks-group").first().click();
+    await expect(page.locator(".subject-detail")).toBeVisible();
+    if (!wide) {
+      await page.locator("#back").click();
+      await expect(page.locator(".marks-overview")).toBeVisible();
+    }
+    await page.setViewportSize({ width: 834, height: 1108 });
+    await expect(page.locator("#app-header .choice-trigger")).toHaveCount(2);
+    await page.setViewportSize({ width: 375, height: 740 });
+    await expect(page.locator("#view .choice-trigger")).toHaveCount(2);
+    expect(errors).toEqual([]);
+  } finally {
+    extendedDirectory = false;
+  }
+});
+
+test("profile portraits, verified teacher and explicit classmate choice return to the directory", async ({
+  page,
+}, info) => {
+  extendedDirectory = true;
+  try {
+    const errors = await login(page, false);
+    const before = messageWrites;
+    await page.locator("[data-primary=profile]").click();
+    const index = page.locator(".account-index");
+    await index.getByRole("button", { name: "Вчителі", exact: true }).click();
+    await expect(page.locator(".contact-monogram img")).toBeVisible();
+    await page.locator(".profile-contact-message").click();
+    await expect(page.locator(".chat-composer")).toBeVisible();
+    await expect(page.locator("#view-title")).toContainText("Марта Приклад");
+    await page.locator("#back").click();
+    await expect(page.locator(".profile-contact")).toContainText("Геометрія");
+    if (!(await index.isVisible())) await page.locator("#back").click();
+    await index
+      .getByRole("button", { name: "Однокласники", exact: true })
+      .click();
+    const search = page.getByRole("searchbox", { name: "Пошук контактів" });
+    await expect(page.locator(".contact-monogram img")).toBeVisible();
+    await expect(page.locator(".contact-monogram").nth(1)).toHaveText("У1");
+    await capture(page, info, "classmates");
+    await search.fill("богд");
+    await expect(page.locator(".profile-contact:visible")).toHaveCount(1);
+    await page.locator(".profile-contact-message:visible").click();
+    await expect(page.locator(".chat-picker")).toBeVisible();
+    await expect(page.locator(".chat-composer")).toHaveCount(0);
+    await expect(page.locator(".chat-picker input[type=search]")).toHaveValue(
+      "Богдан Приклад",
+    );
+    await page
+      .locator(".chat-picker .chat-person")
+      .filter({ hasText: "Богдан Приклад" })
+      .click();
+    await expect(page.locator("#view-title")).toContainText("Богдан Приклад");
+    await page.locator("#back").click();
+    await expect(search).toHaveValue("богд");
+    expect(messageWrites).toBe(before);
+    expect(errors).toEqual([]);
+  } finally {
+    extendedDirectory = false;
+  }
 });
