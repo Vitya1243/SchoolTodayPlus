@@ -137,7 +137,7 @@ export function renderProfileContacts(model, actions, { title = true } = {}) {
         "",
         () =>
           group && actions.contactConversation
-            ? actions.contactConversation(person, group, write)
+            ? actions.contactConversation(person, group, write, model.people)
             : actions.resource(person.message.id),
         "icon-button profile-contact-message",
       );

@@ -123,3 +123,18 @@ test("a new category selection supersedes a failed pause as a whole", async () =
   assert.equal(ui.at(-1).error, "");
   assert.deepEqual(ui.at(-1).selected, { a: true, b: false });
 });
+
+test("resuming from onboarding only confirms a matching, active account response", async () => {
+  const { store, writes, signOut } = harness();
+  const resume = () => store.changeMany({ a: true, b: true });
+  const partial = resume();
+  writes[0].resolve(state(true, false));
+  assert.equal(await partial, undefined);
+  const complete = resume();
+  writes[1].resolve(state(true, true));
+  assert.deepEqual(await complete, state(true, true));
+  const stale = resume();
+  signOut();
+  writes[2].resolve(state(true, true));
+  assert.equal(await stale, undefined);
+});

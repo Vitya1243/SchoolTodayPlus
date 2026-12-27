@@ -6,6 +6,7 @@ import {
   scaleChoices,
   themeChoices,
 } from "./settings.js";
+import { introPush } from "./push.js";
 import { renderHomeworkToggle } from "./mobile.js";
 import { revealPanel } from "./settings-controls.js";
 
@@ -28,7 +29,11 @@ const pages = [
   [
     "Місце для своїх планів",
     "Додавай гуртки й тренування до шкільного розкладу. Їх бачитимеш лише ти.",
-    "Готово",
+    "До сповіщень",
+  ],
+  [
+    "Завжди в курсі",
+    "Дізнавайся про нові оцінки, домашні завдання, повідомлення та зміни в розкладі.",
   ],
 ];
 function welcome(description) {
@@ -167,8 +172,91 @@ function timetable(root, demo) {
   root.append(board, status);
 }
 
+function notifications(api, channel, finish) {
+  const preview = el("div", undefined, "intro-notifications");
+  const emblem = el("div", undefined, "intro-bell");
+  emblem.append(icon("bell"));
+  const examples = [
+    ["Зміна в розкладі", "Математику перенесено на 10:15"],
+    ["Нова оцінка", "Англійська мова · 11 балів"],
+    ["Домашнє завдання", "Біологія · Завдання на завтра"],
+    ["Нове повідомлення", "Учитель надіслав повідомлення"],
+  ];
+  const stack = el("div", undefined, "intro-stack");
+  const sample = button(
+    "",
+    () => show((index + 1) % examples.length),
+    "intro-alert",
+  );
+  const mark = el("img");
+  mark.src = "/icon-192.png";
+  mark.alt = "";
+  const text = el("span");
+  text.setAttribute("aria-live", "polite");
+  const dots = el("div", undefined, "intro-progress");
+  dots.setAttribute("aria-hidden", "true");
+  dots.append(...examples.map(() => el("i")));
+  sample.append(mark, text);
+  stack.append(sample);
+  let index;
+  function show(i) {
+    const [title, copy] = examples[i];
+    sample.setAttribute(
+      "aria-label",
+      title + ". " + copy + ". Показати наступний приклад",
+    );
+    text.replaceChildren(
+      el("strong", title),
+      el("small", "Приклад"),
+      el("span", copy),
+    );
+    for (const [n, dot] of [...dots.children].entries())
+      dot.classList.toggle("selected", n === i);
+    if (
+      index !== undefined &&
+      !matchMedia("(prefers-reduced-motion: reduce)").matches
+    )
+      text.animate(
+        [
+          { opacity: 0.25, transform: "translateY(6px)" },
+          { opacity: 1, transform: "none" },
+        ],
+        { duration: 230, easing: "ease-out" },
+      );
+    index = i;
+  }
+  show(0);
+  preview.append(emblem, stack, dots);
+  const note = el("p", "", "intro-hint");
+  note.setAttribute("role", "status");
+  const enable = button("", null, "intro-enable");
+  const done = button("", finish, "intro-next");
+  introPush(
+    api,
+    channel,
+    (
+      message,
+      { action, enabled, pending, label = "Увімкнути сповіщення" } = {},
+    ) => {
+      note.textContent = message;
+      enable.hidden = !action && !pending;
+      enable.disabled = !!pending;
+      enable.onclick = action || null;
+      enable.replaceChildren(icon("bell"), label);
+      done.classList.toggle("intro-later", !enable.hidden);
+      if (enable.hidden) done.replaceChildren("Готово", icon("check"));
+      else done.textContent = "Пізніше";
+      if (enabled) {
+        emblem.classList.add("enabled");
+        emblem.replaceChildren(icon("check"));
+      }
+    },
+  );
+  return { preview, note, enable, done };
+}
+
 // Manual login and settings share this guide. All example state dies with the dialog.
-export function openOnboarding() {
+export function openOnboarding(api, channel) {
   if (document.getElementById("onboarding")) return;
   const dialog = el("dialog");
   dialog.id = "onboarding";
@@ -187,15 +275,12 @@ export function openOnboarding() {
   progress.append(...pages.map(() => el("i")));
   top.append(back, progress, skip);
   const viewport = el("div", undefined, "intro-scroll");
-  const next = button(
-    "",
-    () => (index === pages.length - 1 ? finish() : go(index + 1)),
-    "intro-next",
-  );
+  const next = button("", () => go(index + 1), "intro-next");
   const footer = el("div", undefined, "intro-bottom");
   footer.append(next);
   dialog.append(top, viewport, footer);
   const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let pushPage;
   let index = 0,
     closing = false;
   function finish() {
@@ -238,10 +323,15 @@ export function openOnboarding() {
     if (step === 1) appearance(page);
     if (step === 2) diary(page, demo);
     if (step === 3) timetable(page, demo);
-    next.replaceChildren(
-      cta,
-      icon(step === pages.length - 1 ? "check" : "next"),
-    );
+    if (step === pages.length - 1) {
+      pushPage ??= notifications(api, channel, finish);
+      page.prepend(pushPage.preview);
+      page.append(pushPage.note);
+      footer.replaceChildren(pushPage.enable, pushPage.done);
+    } else {
+      next.replaceChildren(cta, icon("next"));
+      footer.replaceChildren(next);
+    }
     viewport.replaceChildren(page);
     viewport.scrollTop = 0;
     if (dialog.open) heading.focus({ preventScroll: true });

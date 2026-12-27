@@ -2,12 +2,19 @@ import { closeChoice } from "./choice.js";
 import {
   wide,
   workspacePanels,
+  workspaceKind,
+  animateWorkspace,
   splitDiary,
   tabletStart,
   standaloneSection,
 } from "./workspace.js";
 import { openOnboarding } from "./onboarding.js";
-import { recipients, recipientValues, teacherRecipient } from "./recipients.js";
+import {
+  profileRecipient,
+  recipients,
+  recipientValues,
+  teacherRecipient,
+} from "./recipients.js";
 import {
   importantConfirmationsEnabled,
   setImportantConfirmations,
@@ -17,6 +24,7 @@ import { createLessonSheet } from "./lesson-sheet.js";
 import { otherSectionState } from "./other-availability.js";
 import {
   renderMobile,
+  loadOtherRenderer,
   updateDaybook,
   renderLesson,
   layoutDaybook,
@@ -405,8 +413,9 @@ function pendingView(target) {
     wide.matches &&
     lastResult &&
     current &&
-    primaryFor(target) === "other" &&
-    primaryFor(current) === "other"
+    ((primaryFor(target) === "other" && primaryFor(current) === "other") ||
+      (target.id === "profile" &&
+        (settingsTitles[current.id] || current.fromProfile)))
   )
     return;
   closeChoice();
@@ -592,6 +601,9 @@ function accountSettings() {
     persist: (value) => savePushPreferences(scope, value).catch(() => {}),
   });
   return account;
+}
+function showOnboarding() {
+  openOnboarding(api, accountSettings().push);
 }
 function mountAccountSettings(node) {
   if (node.dataset.settings === "settings-push")
@@ -1275,7 +1287,7 @@ async function showSession({ manualLogin = false } = {}) {
       delete session.firstLogin;
       window.vTodayAppearance?.initializeFirstLogin?.();
     }
-    if (manualLogin) openOnboarding();
+    if (manualLogin) showOnboarding();
     if (!current && !pendingTabIntent) await navigateLaunch();
     if (pendingPush) await consumePushLaunch();
     const scope = session.cacheScope;
@@ -2300,7 +2312,6 @@ function display(
     const calendar = diaryWeeks.calendar(result.value);
     if (calendar !== result.value) result = { ...result, value: calendar };
   }
-  const hadIndex = document.documentElement.dataset.panes === "other";
   const previousResult = lastResult;
   const oldScreen = $("view").firstElementChild;
   const weekPicker =
@@ -2314,9 +2325,7 @@ function display(
     wide.matches &&
     result.value.kind === "performance" &&
     previousResult?.value.kind === "performance";
-  const hadWorkspace =
-    oldScreen?.matches(".messenger,.course-browser") ||
-    oldScreen?.querySelector(".messenger,.course-browser");
+  const previousWorkspace = animate && workspaceKind(oldScreen);
   const master = performancePair && oldScreen?.querySelector(".subject-master");
   const subjectOffset = master ? master.scrollTop : null;
   const messagesPair =
@@ -2614,38 +2623,25 @@ function display(
           : returningToSubjects
             ? "subjects"
             : "detail");
-    const entering = wide.matches && hadIndex && standaloneSection(current);
-    const leaving =
-      wide.matches &&
-      hadWorkspace &&
-      document.documentElement.dataset.panes === "other";
-    if (entering || leaving) {
-      const travel = entering ? 1 : -1;
-      const rail = entering
-        ? node.querySelector(".chat-rail,.course-list-panel")
-        : document.querySelector(".workspace-sidebar > div");
-      const detail = entering
-        ? node.querySelector(".chat-placeholder,.course-detail,.chat-history")
-        : node;
-      motion(rail, { direction: travel, kind: "rail" });
-      motion(detail, { direction: travel, kind: "workspace" });
-    } else if (diary)
-      motion(node.querySelector(".lesson-list"), { direction, kind });
-    else if (performancePair)
-      motion(node.querySelector(".subject-summary,.marks-overview"), {
-        direction,
-        kind: "settle",
-      });
-    else if (messagesPair)
-      motion(
-        node.querySelector(".chat-stream,.chat-placeholder,.chat-picker") ||
-          node,
-        {
+    if (!animateWorkspace(previousWorkspace, node)) {
+      if (diary)
+        motion(node.querySelector(".lesson-list"), { direction, kind });
+      else if (performancePair)
+        motion(node.querySelector(".subject-summary,.marks-overview"), {
           direction,
           kind: "settle",
-        },
-      );
-    else motion(node, { direction, kind });
+        });
+      else if (messagesPair)
+        motion(
+          node.querySelector(".chat-stream,.chat-placeholder,.chat-picker") ||
+            node,
+          {
+            direction,
+            kind: "settle",
+          },
+        );
+      else motion(node, { direction, kind });
+    }
     if (performanceDetail)
       motion(node.querySelector(".grade-list"), { kind: "marks" });
     if (!diary && titleChanged) motion(titleNode, { kind: "settle" });
@@ -3073,7 +3069,7 @@ const actions = {
       primary: current.primary || "other",
       localView: "contacts",
     }).catch(showError),
-  contactConversation: async (person, category, button) => {
+  contactConversation: async (person, category, button, roster) => {
     if (button.hasAttribute("aria-busy") || offline || !session?.authenticated)
       return;
     const route = current,
@@ -3087,18 +3083,19 @@ const actions = {
     button.setAttribute("aria-busy", "true");
     try {
       const inbox = { type: "section", id: "messages", primary: "profile" };
-      const result = await readTarget(inbox, true, { background: true });
+      // On the first visit the lazy renderer must be ready before display()
+      // animates the rail and chat. Start it alongside the authorized read.
+      const [result] = await Promise.all([
+        readTarget(inbox, true, { background: true }),
+        loadOtherRenderer(),
+      ]);
       if (!active()) return;
       if (result.stale || result.value.kind !== "messages") throw Error();
-      const entries = recipients(result.value).filter(
-        (e) => e.category === category,
-      );
-      const link = person.message;
-      const confirmed = entries.find(
-        (e) =>
-          link?.sender &&
-          e.sender === link.sender &&
-          e.option.value === link.recipient,
+      const confirmed = profileRecipient(
+        result.value,
+        person,
+        category,
+        roster,
       );
       if (confirmed)
         return await applyFilter(
@@ -3106,7 +3103,7 @@ const actions = {
           recipientValues(confirmed),
           { profileContact: true },
         );
-      if (!entries.length) {
+      if (!recipients(result.value).some((e) => e.category === category)) {
         message("School Today не надав доступних одержувачів у цій групі.");
         return;
       }
@@ -3255,7 +3252,7 @@ const actions = {
   weekends: () => preferences.showWeekends,
   openDate: (date) =>
     openTab(rootTarget("daybook"), { launchDay: date, direction: -1 }),
-  onboarding: openOnboarding,
+  onboarding: showOnboarding,
   settings: (id) =>
     navigate(
       { type: "local", id, primary: "profile" },

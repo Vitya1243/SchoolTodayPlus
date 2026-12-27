@@ -80,6 +80,145 @@ export async function clearPushDevice({ timeoutMs } = {}) {
     clearTimeout(timeout);
   }
 }
+function pushUnavailable() {
+  const supported =
+    "serviceWorker" in navigator &&
+    "PushManager" in window &&
+    "Notification" in window;
+  const ios =
+    /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const installed =
+    matchMedia("(display-mode: standalone)").matches ||
+    navigator.standalone === true;
+  return ios && !installed
+    ? "Додай SchoolToday+ на початковий екран і відкрий зі значка."
+    : !supported
+      ? "Цей браузер не підтримує сповіщення."
+      : "";
+}
+
+// Both entry points must reach subscribe synchronously in the tap handler.
+async function subscribePush(api, channel, state, registration, categories) {
+  channel.lock(true);
+  let subscription;
+  try {
+    subscription = await registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: Uint8Array.from(
+        atob(state.publicKey.replace(/-/g, "+").replace(/_/g, "/")),
+        (c) => c.charCodeAt(0),
+      ),
+    });
+    if (!channel.active()) return;
+    const next = await api("/api/push/subscribe", {
+      method: "POST",
+      data: {
+        subscription: subscription.toJSON(),
+        categories,
+      },
+    });
+    if (!channel.active()) return;
+    if (!next?.available || !next.enabled) throw Error("unconfirmed");
+    channel.replace(next);
+    accountVersion++;
+    void tellWorker(next.binding).catch(() => {});
+
+    return next;
+  } catch (error) {
+    if (channel.active() && !state.enabled)
+      await subscription?.unsubscribe().catch(() => {});
+    throw error;
+  } finally {
+    channel.lock(false);
+  }
+}
+
+// An existing server binding can outlive the browser subscription. Read
+// both without replacing the settings screen's watcher or asking permission.
+async function pushReadiness(channel) {
+  const state = await channel.refresh();
+  if (!state) throw Error("unconfirmed");
+  if (!state.available || !state.publicKey) return;
+  const registration = await navigator.serviceWorker.ready;
+  if (!registration?.pushManager) return;
+  const bound =
+    state.enabled &&
+    Notification.permission === "granted" &&
+    (await registration.pushManager.getSubscription());
+  return { state, registration, bound };
+}
+
+export function introPush(api, channel, render) {
+  const denied = "Дозволь сповіщення в параметрах пристрою.";
+  const active =
+    "Сповіщення увімкнено. Категорії можна змінити в налаштуваннях.";
+  const selected = (state) =>
+    state.enabled && Object.values(state.categories).some(Boolean);
+  async function prepare() {
+    const unavailable = pushUnavailable();
+    if (unavailable) return render(unavailable);
+    if (Notification.permission === "denied") return render(denied);
+    if (!channel.active()) return render("Немає з’єднання.");
+    render("Перевіряємо доступність…", { pending: true });
+    let ready, timer;
+    try {
+      ready = await Promise.race([
+        pushReadiness(channel),
+        new Promise((_, reject) => {
+          timer = setTimeout(reject, 8000);
+        }),
+      ]);
+    } catch {
+      if (channel.active())
+        render("Не вдалося перевірити стан сповіщень.", {
+          action: prepare,
+          label: "Повторити",
+        });
+      return;
+    } finally {
+      clearTimeout(timer);
+    }
+    if (!channel.active()) return;
+    if (!ready)
+      return render(
+        "Сповіщення зараз недоступні. Спробуй пізніше в налаштуваннях.",
+      );
+    const { state, registration, bound } = ready;
+    if (bound && selected(state)) {
+      const issue =
+        !["initializing", "active"].includes(state.status) &&
+        statusText[state.status];
+      return render(issue || active, { enabled: !issue });
+    }
+    const categories = selected(state)
+      ? state.categories
+      : Object.fromEntries(Object.keys(labels).map((k) => [k, true]));
+    async function enable() {
+      if (!channel.active() || channel.saving) return;
+      render("Вмикаємо сповіщення…", { pending: true });
+      try {
+        const result = bound
+          ? await channel.changeMany(categories)
+          : await subscribePush(api, channel, state, registration, categories);
+        if (!channel.active()) return;
+        if (!result || !selected(result)) throw Error("unconfirmed");
+        render(active, { enabled: true });
+      } catch {
+        if (!channel.active()) return;
+        if (Notification.permission === "denied") render(denied);
+        else
+          render("Не вдалося ввімкнути. Перевір дозвіл і з’єднання.", {
+            action: prepare,
+            label: "Перевірити ще раз",
+          });
+      }
+    }
+    render("Категорії можна змінити в налаштуваннях.", { action: enable });
+  }
+  void prepare();
+}
+
 export async function mountPushSettings(root, api, channel) {
   const box = root.querySelector(".push-settings");
   if (!box) return;
@@ -107,22 +246,7 @@ export async function mountPushSettings(root, api, channel) {
   const feedback = el("p", "", "muted settings-note");
   feedback.setAttribute("aria-live", "polite");
   box.replaceChildren(row, controls, test, feedback);
-  const supported =
-    "serviceWorker" in navigator &&
-    "PushManager" in window &&
-    "Notification" in window;
-  const ios =
-    /iPhone|iPad|iPod/.test(navigator.userAgent) ||
-    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-  const installed =
-    matchMedia("(display-mode: standalone)").matches ||
-    navigator.standalone === true;
-  const unavailable =
-    ios && !installed
-      ? "Додай SchoolToday+ на початковий екран і відкрий зі значка."
-      : !supported
-        ? "Цей браузер не підтримує сповіщення."
-        : "";
+  const unavailable = pushUnavailable();
   let state,
     registration,
     busy = false,
@@ -165,7 +289,7 @@ export async function mountPushSettings(root, api, channel) {
     return statusText[state.status] || "Увімкнено";
   }
   render({});
-  if (supported && !unavailable)
+  if (!unavailable)
     navigator.serviceWorker.ready
       .then((reg) => {
         registration = reg;
@@ -194,39 +318,16 @@ export async function mountPushSettings(root, api, channel) {
     }
     // Subscribe in the user gesture, before awaiting any network operations.
     busy = true;
-    channel.lock(true);
     updateControls();
     note.textContent = "Вмикаємо…";
-    let subscription;
     try {
-      subscription = await registration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: Uint8Array.from(
-          atob(state.publicKey.replace(/-/g, "+").replace(/_/g, "/")),
-          (c) => c.charCodeAt(0),
-        ),
-      });
-      if (!channel.active()) return;
-      const next = await api("/api/push/subscribe", {
-        method: "POST",
-        data: {
-          subscription: subscription.toJSON(),
-          categories,
-        },
-      });
-      if (!channel.active()) return;
-      if (!next?.available || !next.enabled) throw Error("unconfirmed");
-      channel.replace(next);
-      accountVersion++;
-      void tellWorker(next.binding).catch(() => {});
+      await subscribePush(api, channel, state, registration, categories);
     } catch {
       if (!channel.active()) return;
       reflect(null);
       note.textContent = "Не вдалося ввімкнути. Перевір дозвіл і з’єднання.";
-      await subscription?.unsubscribe().catch(() => {});
     } finally {
       busy = false;
-      channel.lock(false);
       updateControls();
     }
   }

@@ -105,7 +105,7 @@ export function settingsChannel({
       else {
         writing = false;
         publish(committed);
-        return;
+        return rejected ? undefined : confirmed;
       }
     }
   }
@@ -119,7 +119,7 @@ export function settingsChannel({
     }
     for (const [key, value] of Object.entries(changes)) pending.set(key, value);
     publish();
-    void flush();
+    return flush();
   }
   return {
     refresh,
@@ -137,7 +137,7 @@ export function settingsChannel({
       return refresh();
     },
     changeMany(changes) {
-      enqueue(changes, true);
+      return enqueue(changes, true);
     },
     change(key, value) {
       enqueue({ [key]: value }, false);

@@ -1250,7 +1250,7 @@ function renderPerformance(model, actions, { subject: key } = {}) {
   return root;
 }
 let otherRenderer, otherLoading;
-function loadOtherRenderer() {
+export function loadOtherRenderer() {
   if (!otherLoading)
     otherLoading = import("./other.js")
       .then((module) => {

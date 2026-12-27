@@ -6538,16 +6538,20 @@ test("new settings menu visits start at the top, retained pages keep their posit
   await expect.poll(() => headers.at(-1)).toBe("pwa-ipad");
 });
 
-test("first Push opt-in subscribes to exactly the chosen categories, pause keeps the binding", async ({
-  page,
-}, info) => {
-  await login(page, false);
-  await page.evaluate(() => {
+async function mockPush(page, mode = "settings") {
+  await page.evaluate((mode) => {
     const calls = (window.subscriptionCalls = []);
     const reg = {
       pushManager: {
+        getSubscription: async () =>
+          mode === "active" || mode === "paused" ? {} : null,
         subscribe: async () => {
           calls.push("subscribe");
+          if (mode === "decline") {
+            Notification.permission = "denied";
+            throw Error("denied");
+          }
+          Notification.permission = "granted";
           return {
             toJSON: () => ({}),
             unsubscribe: async () => calls.push("unsubscribe"),
@@ -6560,19 +6564,23 @@ test("first Push opt-in subscribes to exactly the chosen categories, pause keeps
       value: { ready: Promise.resolve(reg), getRegistration: async () => reg },
     });
     Object.defineProperty(window, "Notification", {
-      value: { permission: "granted" },
+      value: {
+        permission: ["active", "paused", "settings"].includes(mode)
+          ? "granted"
+          : "default",
+      },
     });
     Object.defineProperty(window, "PushManager", { value: class {} });
     const original = window.fetch;
     const state = {
       available: true,
-      enabled: false,
+      enabled: mode === "active" || mode === "paused",
       publicKey: "AA",
       categories: {
-        grades: true,
-        homework: true,
-        messages: true,
-        timetable: true,
+        grades: mode !== "paused",
+        homework: mode !== "paused",
+        messages: mode !== "paused",
+        timetable: mode !== "paused",
       },
     };
     window.fetch = async (path, options) => {
@@ -6580,14 +6588,91 @@ test("first Push opt-in subscribes to exactly the chosen categories, pause keeps
       if (path === "/api/push/subscribe" || path === "/api/push/preferences") {
         const { categories } = JSON.parse(options.body);
         calls.push([path, categories]);
-        state.enabled = true;
+        state.enabled = mode !== "failure";
         state.categories = categories;
         return Response.json(state);
       }
       if (path === "/api/push/disable") throw Error("Unexpected revocation");
       return original(path, options);
     };
-  });
+  }, mode);
+}
+test("onboarding Push asks only on a tap and respects an existing binding", async ({
+  page,
+}, info) => {
+  localVault.delete("account-binding");
+  const errors = await login(page, false, { skipGuide: false });
+  const mode = {
+    "webkit-phone": "decline",
+    "chromium-phone": "fresh",
+    "webkit-tablet": "fresh",
+    "chromium-tablet": "paused",
+    "webkit-desktop": "active",
+    "chromium-desktop": "failure",
+  }[info.project.name];
+  await mockPush(page, mode);
+  const guide = page.locator("#onboarding"),
+    next = guide.locator(".intro-next");
+  for (let i = 0; i < 4; i++) await next.click();
+  const calls = () => page.evaluate(() => window.subscriptionCalls);
+  const enable = guide.locator(".intro-enable");
+  const status = guide.getByRole("status");
+  if (mode === "active") {
+    await expect(status).toContainText("увімкнено");
+    await expect(enable).toBeHidden();
+    expect(await calls()).toEqual([]);
+  } else {
+    await expect(enable).toBeEnabled();
+    await expect(next).toHaveText("Пізніше");
+    await capture(page, info, "intro-push");
+    if (info.project.name.endsWith("-phone")) {
+      const portrait = page.viewportSize();
+      await page.setViewportSize({ width: 844, height: 390 });
+      await expect(guide.locator("#intro-heading")).toBeInViewport({
+        ratio: 1,
+      });
+      await expect(status).toBeInViewport({ ratio: 1 });
+      await expect(enable).toBeInViewport({ ratio: 1 });
+      await capture(page, info, "intro-landscape");
+      await page.setViewportSize(portrait);
+    }
+    await guide.locator(".intro-back").click();
+    await next.click();
+    expect(await calls()).toEqual([]);
+    await enable.click();
+    if (mode === "decline") {
+      await expect(status).toContainText("Дозволь");
+      expect(await calls()).toEqual(["subscribe"]);
+    } else if (mode === "failure") {
+      await expect(status).toContainText("Не вдалося");
+      await expect(enable).toHaveText("Перевірити ще раз");
+      await expect.poll(async () => (await calls()).at(-1)).toBe("unsubscribe");
+    } else {
+      await expect(status).toContainText("увімкнено");
+      const all = {
+        grades: true,
+        homework: true,
+        messages: true,
+        timetable: true,
+      };
+      expect(await calls()).toEqual(
+        mode === "paused"
+          ? [["/api/push/preferences", all]]
+          : ["subscribe", ["/api/push/subscribe", all]],
+      );
+      await expect(enable).toBeHidden();
+    }
+  }
+  await next.click();
+  await expect(guide).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("first Push opt-in subscribes to exactly the chosen categories, pause keeps the binding", async ({
+  page,
+}, info) => {
+  await login(page, false);
+  await mockPush(page);
   for (const name of [
     "Профіль",
     "Налаштування SchoolToday+",
@@ -6710,6 +6795,14 @@ test("onboarding first login, live choices, safe practice, replay and return", a
   await guide.locator(".intro-back").click();
   await expect(check).toHaveAttribute("aria-pressed", "true");
   await next.click();
+  await next.click();
+  await expect(guide.locator(".intro-alert")).toBeVisible();
+  await guide.locator(".intro-alert").click();
+  await expect(guide.locator(".intro-alert")).toContainText("Нова оцінка");
+  await guide.locator(".intro-back").click();
+  await expect(guide.getByText("Англійська з репетитором")).toBeVisible();
+  await next.click();
+  await expect(guide.locator(".intro-alert")).toContainText("Нова оцінка");
   await next.click();
   await expect(guide).toHaveCount(0);
   await expect(page.locator("#view .daybook-view")).toBeVisible();
@@ -7857,7 +7950,7 @@ test("shared period menu and phone statistics preserve the authorized selection"
   }
 });
 
-test("profile portraits, verified teacher and explicit classmate choice return to the directory", async ({
+test("profile portraits, verified teacher and direct classmate chat return to the directory", async ({
   page,
 }, info) => {
   extendedDirectory = true;
@@ -7884,21 +7977,83 @@ test("profile portraits, verified teacher and explicit classmate choice return t
     await search.fill("богд");
     await expect(page.locator(".profile-contact:visible")).toHaveCount(1);
     await page.locator(".profile-contact-message:visible").click();
-    await expect(page.locator(".chat-picker")).toBeVisible();
-    await expect(page.locator(".chat-composer")).toHaveCount(0);
-    await expect(page.locator(".chat-picker input[type=search]")).toHaveValue(
-      "Богдан Приклад",
-    );
-    await page
-      .locator(".chat-picker .chat-person")
-      .filter({ hasText: "Богдан Приклад" })
-      .click();
+    await expect(page.locator(".chat-composer")).toBeVisible();
+    await expect(page.locator(".chat-picker")).toHaveCount(0);
     await expect(page.locator("#view-title")).toContainText("Богдан Приклад");
     await page.locator("#back").click();
     await expect(search).toHaveValue("богд");
+    // A single remaining option is not a match for a different classmate.
+    await search.clear();
+    await page.locator(".profile-contact-message").nth(1).click();
+    await expect(page.locator(".chat-picker .chat-person")).toBeVisible();
+    await expect(page.locator(".chat-composer")).toHaveCount(0);
+    await page.locator("#back").click();
+    await expect(search).toBeVisible();
     expect(messageWrites).toBe(before);
     expect(errors).toEqual([]);
   } finally {
     extendedDirectory = false;
   }
+});
+
+test("tablet workspace transitions move both panes, reverse and respect reduced motion", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1194, height: 834 });
+  const errors = await login(page, false);
+  await page.locator("[data-primary=profile]").click();
+  const settings = page.getByRole("button", {
+    name: "Налаштування SchoolToday+",
+    exact: true,
+  });
+  await expect(settings).toBeVisible();
+  await page.evaluate(() => {
+    window.paneMoves = [];
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (frames, opts) {
+      if (/^translate3d\(-?(44|76)px,0px,0\)$/.test(frames[0]?.transform))
+        window.paneMoves.push(parseInt(frames[0].transform.slice(12)));
+      return animate.call(this, frames, opts);
+    };
+  });
+  const moves = () => page.evaluate(() => window.paneMoves.splice(0));
+  await page
+    .locator(".account-index")
+    .getByRole("button", { name: "Однокласники", exact: true })
+    .click();
+  await page.locator(".profile-contact-message").first().click();
+  await expect(page.locator(".chat-composer")).toBeVisible();
+  expect(await moves()).toEqual([44, 76]);
+  await page.locator("#back").click();
+  await expect(page.locator(".profile-contact").first()).toBeVisible();
+  expect(await moves()).toEqual([-44, -76]);
+  await settings.click();
+  await expect(page.locator(".workspace-sidebar .pref-menu")).toBeVisible();
+  expect(await moves()).toEqual([44, 76]);
+  await page.locator(".pref-menu [data-pane-id=settings-calendar]").click();
+  await expect(page.locator("[data-settings=settings-calendar]")).toBeVisible();
+  expect(await moves()).toEqual([]);
+  await page.locator("#back").click();
+  await expect(settings).toBeVisible();
+  expect(await moves()).toEqual([-44, -76]);
+  await page.locator("[data-primary=other]").click();
+  await expect(page.locator(".workspace-sidebar")).toBeVisible();
+  for (const [id, selector] of [
+    ["messages", ".chat-placeholder"],
+    ["courses", ".course-list-panel"],
+  ]) {
+    await page.locator("[data-pane-id=" + id + "]").click();
+    await expect(page.locator(selector)).toBeVisible();
+    expect(await moves()).toEqual([44, 76]);
+    await page.locator("#back").click();
+    await expect(page.locator(".workspace-sidebar")).toBeVisible();
+    expect(await moves()).toEqual([-44, -76]);
+  }
+  await page.locator("[data-primary=profile]").click();
+  await expect(settings).toBeVisible();
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await settings.click();
+  await expect(page.locator(".workspace-sidebar .pref-menu")).toBeVisible();
+  expect(await moves()).toEqual([]);
+  expect(errors).toEqual([]);
 });

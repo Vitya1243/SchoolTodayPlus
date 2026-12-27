@@ -2,7 +2,12 @@
 import { el, renderOther, primaryFor, groups } from "./ui.js";
 import { isHiddenSection } from "./other-availability.js";
 import { settingsMenu, settingsTitles } from "./settings.js";
-import { pinDiaryDates, pageOffset, restorePage } from "./experience.js";
+import {
+  motion,
+  pinDiaryDates,
+  pageOffset,
+  restorePage,
+} from "./experience.js";
 
 export const wide = matchMedia("(min-width: 760px) and (min-height: 440px)");
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
@@ -42,6 +47,47 @@ export function splitDiary(open, immediate = false) {
 
 export function standaloneSection(route) {
   return ["courses", "messages"].includes(route.parentSection || route.id);
+}
+
+// The rail and content move independently so the fixed header and glass
+// layers never acquire a transformed ancestor. Category changes stay local.
+export function workspaceKind(screen) {
+  if (!wide.matches || !screen) return;
+  if (html.dataset.panes) return html.dataset.panes;
+  if (screen.querySelector(".account-index")) return "profile";
+  if (screen.querySelector(".chat-rail,.course-list-panel"))
+    return "standalone";
+}
+
+const destinations = {
+  other: ["standalone"],
+  profile: ["standalone", "settings"],
+};
+
+export function animateWorkspace(from, screen) {
+  if (!from) return false;
+  const to = workspaceKind(screen);
+  const direction = destinations[from]?.includes(to)
+    ? 1
+    : destinations[to]?.includes(from)
+      ? -1
+      : 0;
+  if (!direction) return false;
+  const rail = html.dataset.panes
+    ? document.querySelector(".workspace-sidebar > :first-child")
+    : screen.querySelector(".account-index,.chat-rail,.course-list-panel");
+  const detail =
+    to === "profile"
+      ? screen.querySelector(".account-detail")
+      : to === "standalone"
+        ? screen.querySelector(
+            ".chat-placeholder,.course-detail,.chat-history,.chat-picker",
+          )
+        : screen;
+  if (!rail || !detail) return false;
+  motion(rail, { direction, kind: "rail" });
+  motion(detail, { direction, kind: "workspace" });
+  return true;
 }
 
 // Only open ordinary sections automatically. Reading a thread or an

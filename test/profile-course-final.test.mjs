@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { Window } from "happy-dom";
 import { parseMessages } from "../src/messages.mjs";
 import { messengerSource } from "./other-fixtures.mjs";
-import { recipients } from "../web/recipients.js";
+import { profileRecipient, recipients } from "../web/recipients.js";
 import { parseOther } from "../src/other-view.mjs";
 import { parseProfile, parseProfileContacts } from "../src/student-view.mjs";
 import { readUrl, validateOwnPupil } from "../src/policy.mjs";
@@ -421,4 +421,56 @@ test("profile recipients must come from an enabled selector with a consistent se
     )?.option.value,
     "456",
   );
+});
+
+test("only an unambiguous authorized classmate can bypass the picker", () => {
+  const person = { name: "Приклад Богдан" };
+  const source = messengerSource({});
+  const choice = (html = source, roster = [person]) =>
+    profileRecipient(
+      parseMessages(html, options("/Messages")),
+      person,
+      "classmates",
+      roster,
+    );
+  assert.equal(choice().option.value, "457");
+  assert.equal(
+    choice(source, [person, { name: "БОГДАН  Приклад" }]),
+    undefined,
+  );
+  for (const value of [
+    '<option value="457">Інший Учень</option><option value="457">',
+    '<option value="459">Приклад Богдан</option><option value="457">',
+    '<option disabled value="457">',
+    '<option value="123">',
+  ])
+    assert.equal(
+      choice(source.replace('<option value="457">', value)),
+      undefined,
+    );
+  assert.equal(
+    choice(
+      source.replace('id="senderID" value="123"', 'id="senderID" value="300"'),
+    ),
+    undefined,
+  );
+  assert.equal(
+    choice(source.replace("Богдан Приклад</option>", "Богдан Інший</option>")),
+    undefined,
+  );
+  assert.equal(
+    choice(source.replace("<label>Учні", "<label>Вчителі")),
+    undefined,
+  );
+  assert.equal(
+    choice(
+      source.replace(
+        "<label>Учні</label><select",
+        "<label>Учні</label><select disabled",
+      ),
+    ),
+    undefined,
+  );
+  person.message = { sender: "123", recipient: "459" };
+  assert.equal(choice(), undefined);
 });
